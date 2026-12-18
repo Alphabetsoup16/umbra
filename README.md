@@ -4,7 +4,7 @@
 
 When a test fails, will your agent inspect a caller, edit the code or run another check? Umbra learns from the steps it can observe in your Git projects, predicts what comes next and checks its forecast against what happens.
 
-**[v0.14.0 developer preview](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.14.0) · Apple Silicon macOS · Apache 2.0**
+**[v0.15.0 developer preview](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.15.0) · Apple Silicon macOS · Apache 2.0**
 
 Predict learns locally. In managed projects, it can share a short hint with your agent when a pattern consistently beats simpler guesses. It never runs a command or grants permission.
 
@@ -38,17 +38,33 @@ Umbra keeps these observations separate. It can also stay silent when the eviden
 On an Apple Silicon Mac with Git and Apple command line tools, Homebrew builds Umbra from the checksummed source release using Rust. Installation leaves your agent settings alone.
 
 ```sh
-brew install Alphabetsoup16/tap/umbra
+brew install alphabetsoup16/tap/umbra
 umbra --version
 ```
 
-Expect `umbra 0.14.0` for this preview. If Homebrew asks for trust, review the [formula](https://github.com/Alphabetsoup16/homebrew-tap/blob/main/Formula/umbra.rb) first. Prefer a manual build? The [v0.14.0 release](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.14.0) includes the source ZIP, SHA-256 checksum and build instructions.
+If Homebrew reports an **untrusted tap**, review the [formula](https://github.com/Alphabetsoup16/homebrew-tap/blob/main/Formula/umbra.rb). If you trust it, run `brew trust --formula alphabetsoup16/tap/umbra` and repeat the install. This limits trust to Umbra.
+
+Expect `umbra 0.15.0`. Try `umbra demo` before connecting any clients. Prefer a manual build? The [v0.15.0 release](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.15.0) includes the source ZIP, SHA-256 checksum and build instructions.
+
+### Upgrade from v0.14.0
+
+If you installed with Homebrew, update the tap and upgrade in place. Keep your existing installation method. Mixing Homebrew and a standalone copy can leave your shell and your agents using different versions.
+
+```sh
+brew update
+brew upgrade alphabetsoup16/tap/umbra
+umbra --version
+```
+
+If you connected an agent, run `umbra setup` to preview changes. Review them before running `umbra setup --apply`, then check `umbra doctor --setup` and start a fresh thread. If the version looks wrong, compare `type -a umbra` with `/opt/homebrew/opt/umbra/bin/umbra --version`.
+
+**Existing Predict stores stay silent.** To enable [automatic hints](docs/predict.md#automatic-hints), run `umbra predict --auto` inside a Git project. The setting covers managed projects in this data home. Check `umbra status` for progress. Use `umbra predict --shadow` to return to silent learning.
 
 ### Try a prediction
 
-From a build of this branch, run `umbra demo` anywhere. A check fails and Umbra predicts a read. Run `umbra demo --edit` to change the outcome while holding the forecast fixed. The example uses no account, model or project data.
+Run `umbra demo` anywhere. A check fails and Umbra predicts a read. Run `umbra demo --edit` to change the outcome while holding the forecast fixed. The example uses no account, model or project data.
 
-For the interactive version, [open the offline demo](docs/demo.md). The demo command and feedback summary are newer than the v0.14.0 release.
+For the interactive version, [open the offline demo](docs/demo.md).
 
 ### Locate a symbol without connecting an agent
 
@@ -101,7 +117,7 @@ If you connected a client, disconnect before uninstalling with Homebrew. Review 
 
 ### Let Umbra learn
 
-**On the current source branch** · The v0.14.0 Homebrew release still observes silently. New projects start in advisory mode. In a project where you want [managed coordination](docs/guide.md#coordination), run `umbra mode managed`. This also enables claim checks. It does not authorize tests.
+New projects start in advisory mode. In a project where you want [managed coordination](docs/guide.md#coordination), run `umbra mode managed`. This also enables claim checks. It does not authorize tests.
 
 | What you see in `umbra status` | What happens |
 | --- | --- |
@@ -122,7 +138,7 @@ umbra predict --stats
 umbra predict --readiness
 ```
 
-For a seven-day overview, use `umbra predict --summary` from a current source build. [See what the summary excludes](docs/alpha.md#your-local-report).
+For a seven-day overview, use `umbra predict --summary` with v0.15.0 or later. [See what the summary excludes](docs/alpha.md#your-local-report).
 
 Read one project, client and forecast type at a time.
 

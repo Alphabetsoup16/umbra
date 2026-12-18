@@ -17,7 +17,7 @@ Does the same predictor do better with a person’s permitted local history than
 
 ## Your local report
 
-In the Git project you used, run `umbra predict --summary` on a current source build. The command prints a rolling seven-day summary and sends nothing. Add `--json` for the same information in a structured format. For v0.14.0, use `umbra predict --readiness` locally and keep the full report private.
+In the Git project you used, run `umbra predict --summary` with v0.15.0 or later. The command prints a rolling seven-day summary and sends nothing. Add `--json` for the same information in a structured format. For v0.14.0, use `umbra predict --readiness` locally and keep the full report private.
 
 The summary shows the CLI version, eligible and excluded counts, and per-client collection status, events, contributing sessions, graded next actions, hits, accuracy, strongest simple baseline and coverage. Zero graded forecasts means accuracy is unknown. Zero hits on graded forecasts means none matched. An unavailable summary can mean collection is paused or this checkout is excluded. Check installation separately with `umbra doctor --setup`.
 
