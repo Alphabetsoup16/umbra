@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod audit;
 mod cli;
+mod demo;
 mod event;
 mod grants;
 mod history;
@@ -145,6 +146,9 @@ fn launch() -> io::Result<i32> {
         writeln!(io::stdout(), "{text}")?;
         return Ok(0);
     }
+    if let ["demo", args @ ..] = words.as_slice() {
+        return demo::run(args);
+    }
     let Some(home) = value("HOME").map(PathBuf::from).filter(|p| p.is_absolute()) else {
         return Err(io::Error::other("invalid home"));
     };
@@ -210,10 +214,19 @@ fn launch() -> io::Result<i32> {
         let prefix = read_bounded(io::stdin(), 8 * LIMIT);
         let ag = *host == "antigravity";
         let disabled = env::var("UMBRA_COORD").as_deref() == Ok("off");
-        let payload = prefix
+        let Some(payload) = prefix
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .unwrap_or_default();
+            .filter(Value::is_object)
+        else {
+            if *event == "PreToolUse" {
+                println!(
+                    "{}",
+                    hooks::decision(ag, Some("Cannot verify malformed tool input."))
+                );
+            }
+            return Ok(0);
+        };
         if *event == "PreToolUse" {
             let reply = hooks::pre(&store, host, &payload).unwrap_or_else(|_| {
                 hooks::decision(
@@ -288,6 +301,27 @@ fn launch() -> io::Result<i32> {
     if let Some(error) = cli::usage_error(&words) {
         eprintln!("Error: {error}");
         return Ok(2);
+    }
+    if matches!(
+        words.as_slice(),
+        ["predict", "--summary"]
+            | ["predict", "--summary", "--json"]
+            | ["predict", "--json", "--summary"]
+    ) {
+        match predict::inspect(&home, &store, policy, "--summary") {
+            Ok(report) if report["mode"] == "shadow" => {
+                if words.contains(&"--json") {
+                    println!("{report}")
+                } else {
+                    println!("{}", reports::summary_text(&report))
+                }
+                return Ok(0);
+            }
+            _ => {
+                eprintln!("Summary unavailable. Use a Git project with shadow collection enabled.");
+                return Ok(2);
+            }
+        }
     }
     let compact = words
         .iter()
@@ -390,7 +424,16 @@ fn launch() -> io::Result<i32> {
         }
         ["map", opts @ ..] => Some(cli::map(opts)),
         ["status" | "doctor", opts @ ..] => {
-            Some(status::read(&store, request[0] == "doctor", opts))
+            let mut report = status::read(&store, request[0] == "doctor", opts);
+            if request[0] == "status"
+                && store.join("predict/state.sqlite").is_file()
+                && let Ok(status) = &mut report
+                && let Ok(progress) = predict::inspect(&home, &store, policy, "--progress")
+                && progress["state"].is_string()
+            {
+                status["assistance"] = progress;
+            }
+            Some(report)
         }
         ["review"] => Some(cli::review(None)),
         ["review", symbol] => Some(cli::review(Some(symbol))),
@@ -399,7 +442,7 @@ fn launch() -> io::Result<i32> {
         | [
             "predict",
             "--why" | "--stats" | "--readiness" | "--replay" | "--research" | "--preferences"
-            | "--off" | "--shadow" | "--forget",
+            | "--off" | "--auto" | "--shadow" | "--forget",
         ] => Some(predict::inspect(
             &home,
             &store,

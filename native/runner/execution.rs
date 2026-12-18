@@ -28,6 +28,7 @@ impl Default for Outcome {
 
 pub(super) fn supervised(
     mut cmd: Command,
+    suite: bool,
     limit: Duration,
     max: usize,
     pulse: &dyn Fn() -> Result<()>,
@@ -68,8 +69,12 @@ pub(super) fn supervised(
             pulse()?;
         }
     })();
-    if result.is_err() {
+    // Test helpers must stop with their suite, including normal failure.
+    // A successful runtime launch (e.g. Rancher) has its own lifecycle.
+    if suite || result.is_err() {
         let _ = kill_process_group(group, Signal::KILL);
+    }
+    if result.is_err() {
         let _ = child.wait();
     }
     result
@@ -206,7 +211,7 @@ pub(super) fn suite(
         }
         cmd
     };
-    let run = |cmd| supervised(cmd, Duration::from_secs(185), 32 << 20, pulse);
+    let run = |cmd| supervised(cmd, true, Duration::from_secs(185), 32 << 20, pulse);
     let mut cmd = command();
     let counts = match job.profile {
         "python" => {
@@ -231,16 +236,14 @@ pub(super) fn suite(
         "node" => {
             let reporter = dir.join("node-report.mjs");
             write_file(&reporter, grants::reporter("node").as_bytes(), false)?;
-            if dest.join("bin/umbra.mjs").is_file()
-                && dest.join("package.json").is_file()
-                && serde_json::from_slice::<Value>(&fs::read(dest.join("package.json"))?)?["name"]
-                    == "umbra"
-            {
-                fs::create_dir_all(dir.join(".local/bin"))?;
-                std::os::unix::fs::symlink(
-                    dest.join("bin/umbra.mjs"),
-                    dir.join(".local/bin/umbra"),
-                )?;
+            if grants::self_test(
+                job.profile,
+                &plan.grant["targets"],
+                plan.grant["include"]
+                    .as_array()
+                    .is_some_and(|paths| paths.iter().any(|v| v == "test")),
+            ) {
+                cmd.env("UMBRA_TEST_CLI", std::env::current_exe()?);
             }
             cmd.args(plan::NODE_ARGS)
                 .arg(format!("--test-reporter={}", reporter.display()))
@@ -365,4 +368,35 @@ fn nested_go_counts() {
     let events=b"{\"Action\":\"start\",\"Package\":\"p\"}\n{\"Action\":\"skip\",\"Test\":\"TestA/sub\"}\n{\"Action\":\"pass\",\"Test\":\"TestA\"}\n{\"Action\":\"pass\",\"Package\":\"p\"}\n";
     let got = go(0, events).unwrap();
     assert_eq!((got.tests, got.skipped), (1, 1));
+}
+
+#[test]
+fn completed_suite_reaps_same_group_helpers() -> Result<()> {
+    for exit in [0, 1] {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c")
+            .arg(format!("sleep 10 >/dev/null 2>&1 & echo $!; exit {exit}"));
+        let (code, out) = supervised(cmd, true, Duration::from_secs(3), 128, &|| Ok(()))?;
+        assert_eq!(code, exit);
+        let pid = String::from_utf8(out)?.trim().to_owned();
+        for _ in 0..50 {
+            if !Command::new("/bin/kill")
+                .args(["-0", &pid])
+                .stderr(Stdio::null())
+                .status()?
+                .success()
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            !Command::new("/bin/kill")
+                .args(["-0", &pid])
+                .stderr(Stdio::null())
+                .status()?
+                .success()
+        );
+    }
+    Ok(())
 }

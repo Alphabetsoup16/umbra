@@ -14,6 +14,53 @@ fn overlap(choice: &V, actual: &V) -> bool {
     choice == actual
 }
 
+// Shadow only. Score the same cases as the recorded model. A result becomes
+// usable only after its resolving event, even when several sessions overlap.
+#[derive(Default)]
+struct Selector {
+    recent: std::collections::VecDeque<[i32; 3]>,
+    wins: [i32; 3],
+    choices: [usize; 3],
+    hits: usize,
+}
+impl Selector {
+    fn settle(&mut self, row: [i32; 3]) {
+        self.recent.push_back(row);
+        let expired = if self.recent.len() > 128 {
+            self.recent.pop_front().unwrap_or_default()
+        } else {
+            [0; 3]
+        };
+        for i in 0..3 {
+            self.wins[i] += row[i] - expired[i];
+        }
+    }
+    fn choose(&mut self, available: [bool; 3], outcomes: [i32; 3]) {
+        // Ties stay with the simple rule. A small lead on a short prefix
+        // isn't enough evidence to switch to the personalized forecast.
+        let best = if available[2] && (!available[1] || self.wins[2] > self.wins[1]) {
+            2
+        } else {
+            1
+        };
+        let use_model = !available[best]
+            || (self.recent.len() >= 20
+                && self.wins[0] - self.wins[best] >= 3.max((self.recent.len() as i32 + 19) / 20));
+        let index = if use_model { 0 } else { best };
+        self.choices[index] += 1;
+        self.hits += outcomes[index] as usize;
+    }
+    fn result(&self, labels: &[&str], best: f64) -> V {
+        let total = self.choices.iter().sum::<usize>();
+        let mut uses = json!({"model":self.choices[0]});
+        for (i, label) in labels.iter().enumerate() {
+            uses[*label] = json!(self.choices[i + 1]);
+        }
+        json!({"graded":total,"hits":self.hits,"accuracy":rate(self.hits,total),
+          "lift":(total>0).then(||rounded(self.hits as f64/total as f64-best,4)),"choices":uses})
+    }
+}
+
 pub(super) fn score(
     seq: &Series,
     name: &str,
@@ -31,11 +78,30 @@ pub(super) fn score(
     let mut leads = vec![];
     let mut hits = [0; 3];
     let mut sessions = Map::new();
+    let shadow = policy == "forecast";
+    let ordered = shadow
+        && seq
+            .events
+            .windows(2)
+            .all(|w| n(&w[0]["at"]) <= n(&w[1]["at"]));
+    let mut selector = Selector::default();
+    let mut pending = Map::<usize, Vec<[i32; 3]>>::new();
+    let mut cursor = 0;
     let mut frequency = Map::new();
     let mut common = &V::Null;
     let mut last = Map::new();
     for (i, &e) in seq.events.iter().enumerate() {
-        let line = seq.loc[i].0;
+        if ordered {
+            while cursor < i && n(&seq.events[cursor]["at"]) < n(&e["at"]) {
+                if let Some(rows) = pending.remove(&cursor) {
+                    for row in rows {
+                        selector.settle(row);
+                    }
+                }
+                cursor += 1;
+            }
+        }
+        let (line, pos) = seq.loc[i];
         let action = &e["action"];
         let count = frequency
             .entry(s(action))
@@ -54,8 +120,10 @@ pub(super) fn score(
         let has_pick =
             !pick.is_null() && pick != "" && (!pick.is_array() || !list(pick).is_empty());
         issued += usize::from(has_pick);
-        let mut window = vec![];
-        for other in seq.next(i, steps) {
+        let mut window = Vec::with_capacity(steps);
+        let mut resolved = i;
+        for (offset, other) in seq.next(i, steps).enumerate() {
+            resolved = seq.lines[line][pos + offset + 1];
             let age = n(&other["at"]) - n(&e["at"]);
             if matches!(name, "file" | "profile") {
                 if !(0..=seconds).contains(&age) {
@@ -86,6 +154,8 @@ pub(super) fn score(
         evaluated += 1;
         let (total, group) = sessions.entry(session(e)).or_insert((0usize, [0i64; 3]));
         *total += 1;
+        let mut row = [0; 3];
+        let mut available = [false; 3];
         for (j, label) in std::iter::once("model")
             .chain(labels.iter().copied())
             .enumerate()
@@ -97,6 +167,9 @@ pub(super) fn score(
                 "repeat" => action,
                 _ => common,
             };
+            available[j] = !choice.is_null()
+                && choice != ""
+                && (!choice.is_array() || !list(choice).is_empty());
             if let Some((_, age)) = window.iter().find(|(actual, _)| {
                 if label == "last" && name == "file" {
                     list(choice)
@@ -107,12 +180,17 @@ pub(super) fn score(
                     overlap(choice, actual)
                 }
             }) {
+                row[j] = 1;
                 hits[j] += 1;
                 group[j] += 1;
                 if j == 0 {
                     leads.push(*age)
                 }
             }
+        }
+        if ordered {
+            selector.choose(available, row);
+            pending.entry(resolved).or_default().push(row);
         }
     }
     let mut baseline = json!({});
@@ -162,7 +240,15 @@ pub(super) fn score(
             missing.push(label)
         }
     }
-    json!({"issued":issued,"opportunities":cases,"evaluated":evaluated,"hits":hits[0],"sessions":groups,"coverage":rounded(coverage,4),"accuracy":rate(hits[0],evaluated),"median_lead_seconds":lead,"baseline":baseline,"lift":(evaluated>0).then(||rounded(accuracy-best,4)),"session_lower_estimates":lower,"minimum_accuracy":target,"state":if missing.is_empty(){"review_candidate"}else{"collecting"},"missing":missing})
+    let mut report = json!({"issued":issued,"opportunities":cases,"evaluated":evaluated,"hits":hits[0],"sessions":groups,"coverage":rounded(coverage,4),"accuracy":rate(hits[0],evaluated),"median_lead_seconds":lead,"baseline":baseline,"lift":(evaluated>0).then(||rounded(accuracy-best,4)),"session_lower_estimates":lower,"minimum_accuracy":target,"state":if missing.is_empty(){"review_candidate"}else{"collecting"},"missing":missing});
+    if shadow {
+        report["selector"] = if ordered {
+            selector.result(labels, best)
+        } else {
+            json!({"status":"clock_reversal"})
+        };
+    }
+    report
 }
 
 pub(super) fn intent(events: &[&V]) -> V {

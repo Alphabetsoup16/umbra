@@ -6,6 +6,10 @@
     "  umbra <command> [arguments] [options]",
     "  umbra help [<command>]",
     "",
+    {
+      "command": "demo"
+    },
+    "",
     "Recommended Agent Workflow:",
     "  1. Pull context on demand:   umbra why <file>            (get pointer rows first)",
     "                               umbra transcript <path> --step <N>  (only if needed)",
@@ -240,7 +244,7 @@
         "limit"
       ],
       "details": [
-        "Read-only, no persistent index. Requires Python 3. Results are bounded to 25."
+        "Read-only, no persistent index. Results are bounded to 25."
       ]
     },
     "symbol": {
@@ -256,7 +260,7 @@
         "limit"
       ],
       "details": [
-        "Read-only, no persistent index. Requires Python 3. Results are bounded to 25."
+        "Read-only, no persistent index. Results are bounded to 25."
       ]
     },
     "lessons": {
@@ -511,11 +515,19 @@
         "  -h, --help      Show this help message"
       ]
     },
-    "predict": {
-      "summary": "Inspect shadow forecasts and readiness",
-      "usage": "umbra predict [--why | --stats | --readiness | --replay | --research | --preferences | --off | --shadow | --forget] [--json]",
+    "demo": {
+      "summary": "Explore a synthetic forecast and a three-agent handoff",
+      "usage": "umbra demo [--edit | --html]",
       "details": [
-        "See README for managed mode, trusted inputs and recovery."
+        "Use --edit to change the outcome. Redirect --html to a new file for the offline interactive walkthrough."
+      ]
+    },
+    "predict": {
+      "summary": "Inspect forecasts and control automatic hints",
+      "usage": "umbra predict [--why | --stats | --summary | --readiness | --replay | --research | --preferences | --off | --shadow | --auto | --forget] [--json]",
+      "details": [
+        "Managed projects can receive brief hints. --auto enables them when qualified, --shadow keeps learning silently and --off pauses Predict across this home.",
+        "--summary prints seven days of local aggregate counts for review. Nothing is sent."
       ]
     },
     "status": {

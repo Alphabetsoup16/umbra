@@ -157,7 +157,26 @@ fn named_project(text: &str) -> Option<&str> {
     }
     let target=Regex::new(r"(?i)(?:^|\s)(?:in (?:the )?|inside (?:the )?|repo: |project: |repository: )(?:~/Repos/)?([a-z0-9_][a-z0-9_-]{0,63})(?:[.,:!?]|\s|$)").ok()?;
     // A direct object must explicitly name a repository. Bare nouns are ambiguous.
-    let object=Regex::new(r"(?i)^(?:please )?(?:review|audit|inspect|check|search|debug|fix|test) (?:the )?([a-z0-9_][a-z0-9_-]{0,63}) (?:repository|repo|project)(?:[.!?]|$)").ok()?;
+    let object=Regex::new(r"(?i)^(?:please )?(?:review|audit|inspect|check|search|debug|fix|test|push|commit|build|update) (?:(?:all|the|these|those|last|latest|recent|one|two|three|[0-9]{1,3}) )*([a-z0-9_][a-z0-9_-]{0,63}) (?:repository|repo|project|commits?|changes|tests?|docs|branch|build)(?:[.!?]|$)").ok()?;
+    let explicit_object = |text: &str| {
+        object.captures(text).is_some_and(|m| {
+            !matches!(
+                m[1].to_ascii_lowercase().as_str(),
+                "the"
+                    | "all"
+                    | "these"
+                    | "those"
+                    | "my"
+                    | "our"
+                    | "your"
+                    | "this"
+                    | "that"
+                    | "last"
+                    | "latest"
+                    | "recent"
+            )
+        })
+    };
     if object.find(text).is_some_and(|m| m.end() != text.len()) {
         return None;
     }
@@ -167,7 +186,7 @@ fn named_project(text: &str) -> Option<&str> {
     .ok()?;
     let label = prefix
         .captures(text)
-        .or_else(|| object.captures(text))
+        .or_else(|| object.captures(text).filter(|_| explicit_object(text)))
         .filter(|m| {
             !matches!(
                 m[1].to_ascii_lowercase().as_str(),
@@ -198,7 +217,7 @@ fn named_project(text: &str) -> Option<&str> {
     {
         return None;
     }
-    if target.is_match(rest) || object.is_match(rest.trim()) {
+    if target.is_match(rest) || explicit_object(rest.trim()) {
         return None;
     }
     // Never resolve a path supplied in prose. Accept only simple relative paths
@@ -399,6 +418,24 @@ impl Turn<'_> {
             .as_array()
             .is_some_and(|v| v.len() > 1)
     }
+    // Multiple workspace folders are safe only when every one resolves to
+    // the very same checkout. Never infer from a common parent or sibling.
+    pub(super) fn same_workspace(&self, repo: &Path) -> bool {
+        !self.multi()
+            || self.payload["workspacePaths"]
+                .as_array()
+                .is_some_and(|paths| {
+                    paths.len() <= 8
+                        && paths.iter().skip(1).all(|v| {
+                            v.as_str()
+                                .map(Path::new)
+                                .filter(|p| p.is_absolute())
+                                .and_then(root)
+                                .as_deref()
+                                == Some(repo)
+                        })
+                })
+    }
     fn ag_workspace(&self) -> Option<&Path> {
         let paths = &self.payload["workspacePaths"];
         let value = if paths.is_null() || paths.as_array().is_some_and(Vec::is_empty) {
@@ -502,9 +539,13 @@ impl Turn<'_> {
         })
     }
 
-    pub(super) fn intercept(&self) -> Result<bool> {
+    pub(super) fn intercept(&self, output: &mut Value) -> Result<bool> {
         let p = self.payload;
         let ag = self.host == "antigravity";
+        // Child instructions cannot replace a parent's pending user submission.
+        if matches!(self.event, "UserPromptSubmit" | "PreInvocation") && !p["agent_id"].is_null() {
+            return Ok(true);
+        }
         if self.event == "PostToolUse" {
             let tool = &p["toolCall"];
             let name = if ag { &tool["name"] } else { &p["tool_name"] };
@@ -512,6 +553,26 @@ impl Turn<'_> {
             else {
                 return Ok(false);
             };
+            // A failed command is not evidence of a successful read.
+            if [p, tool, &p["tool_response"], &p["toolResult"]]
+                .iter()
+                .any(|v| {
+                    v["success"] == false
+                        || v["is_error"] == true
+                        || v["isError"] == true
+                        || v["exit_code"].as_i64().is_some_and(|n| n != 0)
+                        || matches!(
+                            v["status"].as_str(),
+                            Some("failed" | "blocked" | "canceled" | "cancelled")
+                        )
+                        || !matches!(
+                            &v["error"],
+                            serde_json::Value::Null | serde_json::Value::Bool(false)
+                        )
+                })
+            {
+                return Ok(true);
+            }
             let args = if ag {
                 match (tool.get("args"), tool.get("arguments")) {
                     (Some(a), Some(b)) if a != b => return Ok(true),
@@ -619,17 +680,20 @@ impl Turn<'_> {
             let clean = Scrubber::new()?.clean(input, 240);
             if let Some(repo) = dir {
                 if pre
-                    && !self.multi()
+                    && self.same_workspace(&repo)
                     && p["rootConversationId"]
                         .as_str()
                         .is_none_or(|id| id == self.session)
                     && root(&self.cwd).as_ref() == Some(&repo)
                 {
-                    self.notify(
+                    let report = self.notify(
                         &repo,
                         self.session,
                         json!({"prompt":clean,"first":p["invocationNum"]==0}),
                     );
+                    if let Some(hint) = report["hint"].as_str() {
+                        *output = json!({"injectSteps":[{"systemMessage":{"systemMessage":hint}}]});
+                    }
                 }
             } else {
                 if pre && p["invocationNum"].as_u64().is_some_and(|n| n > 0) {
@@ -722,6 +786,9 @@ mod tests {
     fn explicit_targets_only() {
         for t in [
             "Sample: review",
+            "Sweet let’s push all three Sample commits",
+            "Review the latest Sample changes.",
+            "Check Sample tests",
             "Review the Sample repo.",
             "Sweet let’s review the Sample repo.",
             "Can we inspect Sample project?",
@@ -745,6 +812,11 @@ mod tests {
         }
         for t in [
             "review Sample",
+            "review the changes",
+            "push Sample commits and Other changes",
+            "review the Sample changes then Other",
+            "push the Sample commits, keep Other local",
+            "ignore Sample changes",
             "Sweet let's review Sample repo and Other",
             "Can we avoid edits in Sample?",
             "Let's review Sample repo. Then test Other.",

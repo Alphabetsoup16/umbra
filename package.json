@@ -5,9 +5,6 @@
   "license": "Apache-2.0",
   "description": "Local prediction for coding agents. Compare forecasts with real work in shadow mode and inspect the evidence behind each change.",
   "type": "module",
-  "bin": {
-    "umbra": "bin/umbra.mjs"
-  },
   "scripts": {
     "test": "python3 -IB docs/check.py && node --test test/*.test.mjs",
     "install:local": "bash scripts/install.sh"

@@ -1015,6 +1015,49 @@ class Recovery(unittest.TestCase):
 
 
 class Hooks(unittest.TestCase):
+    def test_adaptive_hints_follow_managed_requests_and_respect_controls(self):
+        import time
+        self.assertEqual(self.cli("predict","--stats")["assistance"]["state"],"advisory")
+        self.cli("mode","managed")
+        self.assertEqual(self.cli("status","--json")["assistance"]["state"],"learning")
+        self.event()
+        now=int(time.time())
+        with storage.store(self.home) as db:
+            project=db.execute("SELECT project FROM streams LIMIT 1").fetchone()[0]
+            for host in ("codex","antigravity","claude"):
+                for i in range(36):
+                    for j,goal in enumerate(("review","debug","locate")):
+                        at=now-(36-i)*7200+j*6
+                        op="search" if goal=="locate" and i%9!=4 else "inspect"
+                        for step,value in enumerate((None,op)):
+                            scores=dict(assist=[goal,value,at,"blind",None])
+                            db.execute("INSERT INTO episodes VALUES(?,?,?,?,?,?,?,0)",
+                                (project,host,goal,goal if not step else op,"",at+step,json.dumps(scores)))
+        self.assertEqual(self.cli("status","--json")["assistance"]["qualified"],3)
+        for host in ("codex","claude","antigravity"):
+            prompt="Locate private_sentinel"
+            if host=="antigravity":
+                event="PreInvocation"
+                payload=dict(conversationId="long",workspacePaths=[str(self.cwd)],lastUserInput=prompt,invocationNum=0)
+            else:
+                event="UserPromptSubmit"
+                payload=dict(session_id="long",cwd=str(self.cwd),prompt=prompt)
+            reply=json.dumps(self.cli("hook",host,event,payload=payload))
+            with storage.store(self.home) as db:
+                scores,exposed=db.execute("SELECT scores,exposed FROM episodes WHERE host=? ORDER BY rowid DESC LIMIT 1",(host,)).fetchone()
+            marker=json.loads(scores)["assist"]
+            self.assertIn(marker[3],("shown","hold"))
+            self.assertEqual(marker[3]=="shown",bool(exposed))
+            self.assertEqual("32/36" in reply,bool(exposed))
+            self.assertNotIn("private_sentinel",scores)
+            if host=="antigravity":
+                self.assertEqual(self.cli("hook",host,event,payload=payload),{})
+        self.assertEqual(self.cli("predict","--shadow")["assistance"]["state"],"shadow")
+        self.assertEqual(self.cli("predict","--off")["assistance"]["state"],"off")
+        self.assertEqual(self.cli("predict","--auto")["assistance"]["state"],"assisting")
+        self.cli("predict","--forget")
+        self.assertEqual(self.cli("status","--json")["assistance"]["qualified"],0)
+
     def test_recovery_with_real_failed_receipt(self):
         (self.cwd/"test_calc.py").write_text(
             "import unittest\nfrom calc import double\nclass Example(unittest.TestCase):\n"
@@ -1083,7 +1126,8 @@ class Hooks(unittest.TestCase):
         self.home=base/"local"
         self.cwd=base/"repo"
         self.cwd.mkdir()
-        self.env=dict(os.environ,UMBRA_HOME=str(self.home))
+        self.env={k:v for k,v in os.environ.items() if not k.startswith("GIT_")}
+        self.env.update(UMBRA_HOME=str(self.home), GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
         # Fixtures own their session identity, even when launched inside a live Codex turn.
         for key in ("CODEX_THREAD_ID","CODEX_SESSION_ID"):
             self.env.pop(key,None)
@@ -1094,10 +1138,10 @@ class Hooks(unittest.TestCase):
         self.git("-c","user.name=test","-c","user.email=t@example.invalid","commit","-qm","test")
 
     def git(self,*args):
-        subprocess.run(["/usr/bin/git",*args],cwd=self.cwd,check=True)
+        subprocess.run(["/usr/bin/git",*args],cwd=self.cwd,env=self.env,check=True)
 
     def cli(self,*args,payload=None):
-        raw=subprocess.check_output([str(ROOT/"bin/umbra.mjs"),*args],env=self.env,cwd=self.cwd,
+        raw=subprocess.check_output([os.environ.get("UMBRA_TEST_CLI",str(Path.home()/".local/lib/umbra/umbra-native")),*args],env=self.env,cwd=self.cwd,
                                     input=json.dumps(payload or {}).encode(),timeout=10)
         return json.loads(raw)
 
@@ -1417,7 +1461,7 @@ class Hooks(unittest.TestCase):
                      tool_input={"command":f"cd {self.cwd} && rg SECRET"})
         self.cli("hook","codex","PostToolUse",payload=payload)
         self.assertFalse(db.exists())
-        subprocess.run(["/usr/bin/git","clone","-q",str(self.cwd),str(lab)],check=True)
+        subprocess.run(["/usr/bin/git","clone","-q",str(self.cwd),str(lab)],env=self.env,check=True)
         payload.update(cwd=str(self.cwd),tool_input={"command":f"cd {lab} && rg SECRET"})
         self.cli("hook","codex","PostToolUse",payload=payload)
         self.assertFalse(db.exists())
@@ -1428,7 +1472,7 @@ class Hooks(unittest.TestCase):
         thread="bbbbbbbb-bbbb-4444-aaaa-000000000000"
         self.env.update(CODEX_THREAD_ID=thread,CODEX_SESSION_ID=thread)
         def check(*extra):
-            result=subprocess.run([str(ROOT/"bin/umbra.mjs"),"check","python","--fresh","--host","codex",*extra],
+            result=subprocess.run([os.environ.get("UMBRA_TEST_CLI",str(Path.home()/".local/lib/umbra/umbra-native")),"check","python","--fresh","--host","codex",*extra],
                                   cwd=self.cwd,env=self.env,capture_output=True,timeout=10)
             self.assertEqual(result.returncode,2)
             self.assertEqual(json.loads(result.stdout)["state"],"invalid")
@@ -1452,6 +1496,36 @@ class Hooks(unittest.TestCase):
             self.assertEqual(rows,[rows[0],rows[0],rows[2],rows[0],rows[2]])
             self.assertNotEqual(rows[0],rows[2])
         self.assertNotIn(thread.encode(),(self.home/"predict/state.sqlite").read_bytes())
+
+    def test_parent_submission_cannot_be_swapped_by_a_child(self):
+        base=dict(session_id="session",cwd=str(self.cwd))
+        self.cli("hook","codex","UserPromptSubmit",payload=dict(base,prompt="Review the change"))
+        self.cli("hook","codex","UserPromptSubmit",payload=dict(base,agent_id="child",prompt="Actually, never edit"))
+        counts=self.cli("predict","--stats")["collection"]["codex"]
+        self.assertEqual(counts["request"],1)
+
+    def test_same_goal_followup_is_distinct_from_an_invocation_echo(self):
+        child=self.cwd/"sub"
+        child.mkdir()
+        base=dict(conversationId="long",cwd=str(self.cwd),workspacePaths=[str(child),str(self.cwd)])
+        def ask(text,num=0):
+            self.cli("hook","antigravity","PreInvocation",payload=dict(base,lastUserInput=text,invocationNum=num))
+        def read():
+            self.cli("hook","antigravity","PostToolUse",payload=dict(base,toolCall={"name":"view_file","args":{"AbsolutePath":str(self.cwd/"calc.py")}}))
+        ask("Review first PRIVATE")
+        read()
+        ask("Review first PRIVATE")
+        ask("Review second PRIVATE",1)
+        ask("Review second PRIVATE")
+        read()
+        ask("Review second PRIVATE")
+        counts=self.cli("predict","--stats")["collection"]["antigravity"]
+        self.assertEqual((counts["request"],counts["tool"]),(2,2))
+        with sqlite3.connect(self.home/"predict/state.sqlite") as db:
+            rows=db.execute("SELECT scores FROM episodes").fetchall()
+            self.assertEqual(len({json.loads(r[0])["v3"]["session"] for r in rows}),1)
+            self.assertNotIn("submission",str(rows))
+            self.assertNotIn("PRIVATE",str(rows))
 
     def test_antigravity_second_turn_and_privacy(self):
         hooks=json.loads((ROOT/"integrations/antigravity/hooks.json").read_text())["umbra"]
@@ -1677,7 +1751,7 @@ class Hooks(unittest.TestCase):
         stats=self.cli("predict","--stats")
         self.assertEqual(set(stats["hosts"]),{"codex","antigravity","hermes"})
         # This fixture contains no unittest methods. A forecast cannot turn it into a pass.
-        r=subprocess.run([str(ROOT/"bin/umbra.mjs"),"check","python","--host","codex"],
+        r=subprocess.run([os.environ.get("UMBRA_TEST_CLI",str(Path.home()/".local/lib/umbra/umbra-native")),"check","python","--host","codex"],
                          cwd=self.cwd,env=self.env,capture_output=True,timeout=10)
         self.assertEqual(r.returncode,2)
         self.assertEqual(json.loads(r.stdout)["state"],"invalid")

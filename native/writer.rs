@@ -109,15 +109,18 @@ fn guard(db: &rusqlite::Connection, s: &Scope, owner: &str, a: &Args) -> Result<
         Ok(ActiveClaim(serde_json::from_str(&raw)?))
     };
     let claimed = current_claim()?;
+    let tree = git(&s.root, &["write-tree"])?;
     let changes = git(
         &s.root,
         &[
             "diff",
-            "--cached",
+            "--no-ext-diff",
             "--no-renames",
             "--name-only",
             "-z",
-            "HEAD",
+            &s.head,
+            &tree,
+            "--",
         ],
     )?;
     if changes.is_empty()
@@ -131,7 +134,6 @@ fn guard(db: &rusqlite::Connection, s: &Scope, owner: &str, a: &Args) -> Result<
             return Err("unclaimed change".into());
         }
     }
-    let tree = git(&s.root, &["write-tree"])?;
     let fields = packed(&[&s.branch, &s.head, &tree])?;
     let token = format!(
         "{:x}",

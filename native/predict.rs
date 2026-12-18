@@ -81,8 +81,15 @@ pub fn inspect(user: &Path, home: &Path, category: &str, view: &str) -> Result<V
             Ok((r.get(0)?, r.get(1)?))
         })?;
     let project = token(&salt, &[&s.project])?;
+    if view == "--summary" {
+        if !enabled || paused {
+            return Err("inactive".into());
+        }
+        tx.commit()?;
+        return crate::reports::report(&db, &project, now()? as i64, view);
+    }
     let scope = token(&project, &[&s.tree, &s.branch, &s.head])?;
-    let control = matches!(view, "--off" | "--shadow" | "--forget");
+    let control = matches!(view, "--off" | "--auto" | "--shadow" | "--forget");
     if control {
         // Invalidate outside-repo requests before changing collection or forgetting.
         tx.execute_batch(
@@ -107,10 +114,53 @@ pub fn inspect(user: &Path, home: &Path, category: &str, view: &str) -> Result<V
             if paused {
                 tx.execute("DELETE FROM streams", [])?;
             }
+            if !paused {
+                crate::learning::assist::configure(&tx, view == "--auto")?;
+            }
             tx.execute("UPDATE meta SET paused=?", [paused])?;
         }
     }
     let mut result = json!({"mode":if enabled&&!paused{"shadow"}else{"off"},"limit_bytes":CAP});
+    if matches!(
+        view,
+        "--stats" | "--readiness" | "--progress" | "--auto" | "--off" | "--shadow"
+    ) {
+        let active = enabled && !paused;
+        let auto = crate::learning::assist::enabled(&tx)?;
+        let managed = coordination == "managed";
+        let mut hosts = json!({});
+        let at = now()? as i64;
+        let mut qualified = 0;
+        if active && managed && tx.table_exists(None, "assistance")? {
+            for host in ["codex", "antigravity", "claude"] {
+                let goals =
+                    crate::learning::assist::History::load(&tx, &project, host, at)?.report(at);
+                if let Some(map) = goals.as_object().filter(|m| !m.is_empty()) {
+                    qualified += map.values().filter(|g| g["state"] == "qualified").count();
+                    hosts[host] = goals;
+                }
+            }
+        }
+        let state = if !active {
+            "off"
+        } else if !auto {
+            "shadow"
+        } else if !managed {
+            "advisory"
+        } else if qualified > 0 {
+            "assisting"
+        } else {
+            "learning"
+        };
+        result["assistance"] =
+            json!({"state":state,"automatic":auto,"qualified":qualified,"by_host":hosts});
+        if state == "assisting" {
+            result["mode"] = json!("assisting");
+        }
+        if view == "--progress" {
+            return Ok(result["assistance"].take());
+        }
+    }
     if matches!(view, "--stats" | "--readiness" | "--replay" | "--research") {
         tx.commit()?;
         let fields = if view == "--research" && (!enabled || paused) {

@@ -71,7 +71,7 @@ For manual upgrades, pause clients, preserve the last verified binary, install t
 
 ## Public release decision
 
-Start a new repository from the independently reviewed source export. Keep its Git history separate. Confirm redistribution terms, a private reporting route with a successful harmless test, and owner approval of the exact artifacts. Record a clean-account run, an actual upgrade and rollback, one real event per promoted client, and successful installation from the intended tap. Keep unsupported adapters experimental. Predict stays silent regardless of publication.
+Start a new repository from the independently reviewed source export. Keep its Git history separate. Confirm redistribution terms, a private reporting route with a successful harmless test, and owner approval of the exact artifacts. Record a clean-account run, an actual upgrade and rollback, one real event per promoted client, and successful installation from the intended tap. Keep unsupported adapters experimental. Verify silent upgrades and automatic hints in a disposable managed checkout before publication.
 
 ### Repository settings for the clean export
 

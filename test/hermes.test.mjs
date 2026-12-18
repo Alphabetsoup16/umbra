@@ -1,3 +1,4 @@
+import { cli } from "./isolated-git.mjs";
 import test from "node:test";
 import {execFileSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
@@ -25,7 +26,7 @@ with tempfile.TemporaryDirectory() as tmp:
     home=Path(tmp).resolve()
     cli=home/".local/bin/umbra"
     cli.parent.mkdir(parents=True)
-    cli.symlink_to(src/"bin/umbra.mjs")
+    cli.symlink_to(sys.argv[2])
     os.environ.update(HOME=str(home),HERMES_HOME=str(home))
     os.environ.pop("UMBRA_COORD",None)
     repo=home/"fixture"
@@ -93,8 +94,13 @@ with tempfile.TemporaryDirectory() as tmp:
                 stop("s","t",3)
                 assert not store.exists(),marker
         start("s","t",4,"find compute_total in demo SENTINEL")
-        ctx.hooks["post_tool_call"]("umbra_search","s","t",4)
-        ctx.hooks["post_tool_call"]("repo_evidence","s","t",4)
+        observe=ctx.hooks["post_tool_call"]
+        observe("repo_map","s","t",4,args={"repo":"second"})
+        observe("repo_map","s","t",4,args={"repo":"demo"},result={"repo":"second"})
+        observe("repo_map","s","t",4,args={"repo":"demo"},status="failed")
+        observe("repo_map","s","t",4)
+        observe("umbra_search","s","t",4,args={"repo":"demo"})
+        observe("repo_evidence","s","t",4,result='{"repo":"demo"}')
         stop("s","t",4)
         report=json.loads(subprocess.check_output([str(cli),"predict","--stats","--json"],cwd=repo))
         assert report["collection"]["hermes"]["coverage"]=="observed",report
@@ -115,5 +121,5 @@ with tempfile.TemporaryDirectory() as tmp:
     repo.rename(home/"moved")
     repo.symlink_to(home/"moved")
     assert "error" in call(query="compute_total")
-`,root],{stdio:"pipe",env:{...process.env,GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1"}});
+`,root,cli],{stdio:"pipe",env:{...process.env,GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1"}});
 });

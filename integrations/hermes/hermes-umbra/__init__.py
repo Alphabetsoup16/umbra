@@ -228,9 +228,23 @@ def register(ctx):
             return {"context":hint}
 
     def observe(tool_name,session_id,task_id,turn_id,**kwargs):
+        if kwargs.get("status") in ("blocked","failed","canceled","cancelled"):
+            return
+        args=kwargs.get("args")
+        result=kwargs.get("result")
+        if isinstance(result,str):
+            if len(result)>65536:
+                return
+            try:
+                result=json.loads(result)
+            except (ValueError,RecursionError):
+                return
+        if isinstance(result,dict) and (result.get("error") or result.get("success") is False):
+            return
+        aliases=[d["repo"] for d in (args,result) if isinstance(d,dict) and "repo" in d]
         with lock:
             item=active.get((session_id,task_id,turn_id))
-            if item and kwargs.get("status") not in ("blocked","canceled","cancelled"):
+            if item and aliases and all(alias==item[0] for alias in aliases):
                 observe_tool(item[1],tool_name)
 
     def finish(session_id,task_id,turn_id,**kwargs):

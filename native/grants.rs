@@ -201,7 +201,25 @@ pub(crate) fn scoped_key(
         include_str!("../src/languages.py"),
         reporter
     ]));
+    if self_test(profile, targets, inputs.contains("test")) {
+        // The self-test suite executes this binary. Its bytes are an approved input too.
+        let digest = self_digest()?;
+        return Ok(hash(json!([base, digest])));
+    }
     Ok(base)
+}
+pub(crate) fn self_test(profile: &str, targets: &Value, test_dir: bool) -> bool {
+    test_dir
+        && profile == "node"
+        && targets
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v == "test/umbra.test.mjs"))
+}
+fn self_digest() -> Result<String> {
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(std::fs::read(std::env::current_exe()?)?)
+    ))
 }
 pub(crate) fn decode(raw: &str) -> Result<Value> {
     if raw.is_empty() {

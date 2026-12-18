@@ -3,7 +3,6 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
-import subprocess
 import sys
 from xml.etree import ElementTree
 
@@ -61,9 +60,7 @@ def main():
                 require(anchor in slugs, f"{page.name} missing heading {link}")
             links += 1
 
-    script = 'import {COMMAND_HELP} from "./src/help.mjs"; console.log(JSON.stringify(Object.keys(COMMAND_HELP)))'
-    public = set(json.loads(subprocess.check_output(
-        ["node", "--input-type=module", "-e", script], cwd=ROOT))) - {"hook"}
+    public = set(json.loads((ROOT/"src/help.json").read_text())["commands"]) - {"hook"}
     missing = public - commands
     unknown = commands - public - {"help", "hook"}
     require(not (missing or unknown), f"Undocumented commands {sorted(missing)}, unknown examples {sorted(unknown)}")

@@ -11,7 +11,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 # Commit the new digest only after reviewing the path diff (docs/release.md).
-MANIFEST = "3c9d06d019d168dddefcb3cbdcdadb0e42a154c1a1879b1216ca8527b97422bb"
+MANIFEST = "fdbfe30047c35ad3fc6ffa3e93eff24247d2230444151fb5f182a1e7cb3b6ddd"
 
 
 def git(*args):
@@ -65,7 +65,7 @@ def build():
             name = raw.decode("ascii")
             if kind != "blob" or mode not in {"100644", "100755"} or name.lower() in names:
                 raise SystemExit(f"Review unexpected entry {name!r}")
-            executable = name in {"bin/umbra.mjs", "scripts/install.sh"}
+            executable = name == "scripts/install.sh"
             if (mode == "100755") != executable:
                 raise SystemExit(f"Review executable mode for {name}")
             names.add(name.lower())

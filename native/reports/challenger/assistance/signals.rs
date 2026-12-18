@@ -85,7 +85,7 @@ impl Trail<'_> {
 fn reference(e: &V) -> Option<&str> {
     let items = match s(&e["action"]) {
         "edit" if e["tracked"] == true => &e["edits"],
-        "inspect" | "search" => &e["refs"],
+        "inspect" => &e["observed"],
         _ => return None,
     };
     (list(items).len() == 1 && super::has_reference(items)).then(|| s(&items[0]))

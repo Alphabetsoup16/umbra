@@ -301,7 +301,7 @@ pub fn observe(
     payload: &V,
     hints: &V,
     result: &V,
-) -> Result<()> {
+) -> Result<Option<String>> {
     if !matches!(
         host,
         "codex" | "antigravity" | "hermes" | "claude" | "human"
@@ -317,7 +317,7 @@ pub fn observe(
                 | "signal"
         )
     {
-        return Ok(());
+        return Ok(None);
     }
     let prompt = if matches!(event, "UserPromptSubmit" | "SessionStart" | "PreInvocation") {
         s(&payload["prompt"])
@@ -399,7 +399,7 @@ pub fn observe(
         "signal" => {
             let action = s(&payload["signal"]);
             if !matches!(action, "search" | "inspect" | "attempt") {
-                return Ok(());
+                return Ok(None);
             }
             if action == "inspect" {
                 operand = payload["read"].as_str().map(str::to_owned);
@@ -409,19 +409,16 @@ pub fn observe(
         "check" => {
             let profile = fallback(s(&result["profile"]), "group");
             if !matches!(profile, "group" | "node" | "go" | "python") {
-                return Ok(());
+                return Ok(None);
             }
-            let mut outcome = match result["exit"].as_i64() {
-                Some(0) => "passed",
-                Some(1) => "failed",
-                _ => "inconclusive",
-            };
-            if profile != "group"
-                && (result["source"] != "executed"
-                    || result["state"] != outcome
-                    || outcome == "passed" && (n(&result["tests"]) <= 0 || result["skipped"] != 0))
-            {
-                outcome = "inconclusive";
+            let outcome = verified_outcome(result);
+            if profile == "group" && outcome == "passed" {
+                e["passed_profiles"] = V::Array(
+                    arr(&result["results"])
+                        .iter()
+                        .map(|r| r["profile"].clone())
+                        .collect(),
+                );
             }
             if outcome == "failed" && profile != "group" {
                 operand = failure(home, scope, result)?;
@@ -438,7 +435,7 @@ pub fn observe(
     if event == "PreInvocation"
         && (prompt.is_empty() || host != "antigravity" || matches!(session, "" | "unknown-session"))
     {
-        return Ok(());
+        return Ok(None);
     }
     let mut conn = store::open(home, "predict", store::uid())?;
     let (salt, paused): (Vec<u8>, bool) =
@@ -446,9 +443,14 @@ pub fn observe(
             Ok((r.get(0)?, r.get(1)?))
         })?;
     if paused {
-        return Ok(());
+        return Ok(None);
     }
     let project = token(&salt, &[&scope.project])?;
+    // Only the active stream gets a keyed equality check. Neither raw
+    // prompt text nor this digest is exported to episodes or reports.
+    if host == "antigravity" && !prompt.is_empty() {
+        e["submission"] = json!(id(&project, &[session, prompt])?);
+    }
     let key = token(&project, &[&scope.tree, &scope.branch, &scope.head])?;
     let actor = match session {
         "" => String::new(),
@@ -460,18 +462,18 @@ pub fn observe(
     }
     prepare(&scope.root, &project, payload, hints, &mut e)?;
     if event == "PostToolUse" && arr(&e["edits"]).is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     // Never hold a writer lock across Git. Recheck pause and invalidation at the write boundary.
     let db = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if !db.query_row("SELECT NOT paused AND salt=? FROM meta", [&salt], |r| {
         r.get::<_, bool>(0)
     })? {
-        return Ok(());
+        return Ok(None);
     }
     if linked {
         let Some(at) = payload["linkedAt"].as_i64() else {
-            return Ok(());
+            return Ok(None);
         };
         if db.table_exists(None, "link_boundary")?
             && at
@@ -479,7 +481,7 @@ pub fn observe(
                     r.get::<_, i64>(0)
                 })?
         {
-            return Ok(());
+            return Ok(None);
         }
     }
     let t = store::now()? as i64;
@@ -496,7 +498,7 @@ pub fn observe(
     if batch || event == "PreInvocation" {
         let active = db
             .query_row(
-                "SELECT seen, json_extract(body,'$.goal'), json_extract(body,'$.last_operation')
+                "SELECT seen, json_extract(body,'$.goal'), json_extract(body,'$.last_operation'), json_extract(body,'$.submission')
              FROM streams WHERE scope=? AND actor=? AND host=? AND seen BETWEEN ? AND ?
              AND json_extract(body,'$.closed')=0 AND json_extract(body,'$.request_seen')=1",
                 params![key, actor, host, t - 3600, t],
@@ -505,13 +507,14 @@ pub fn observe(
                         r.get::<_, i64>(0)?,
                         r.get::<_, Option<String>>(1)?,
                         r.get::<_, Option<bool>>(2)?,
+                        r.get::<_, Option<String>>(3)?,
                     ))
                 },
             )
             .optional()?;
         if batch {
-            let Some((seen, _, _)) = active else {
-                return Ok(());
+            let Some((seen, _, _, _)) = active else {
+                return Ok(None);
             };
             let signals = arr(&payload["signals"]);
             // An entirely stale batch belongs to an older client. It cannot
@@ -524,22 +527,26 @@ pub fn observe(
             {
                 frame.delivery(0, signals.len().min(16) as i64)?;
                 db.commit()?;
-                return Ok(());
+                return Ok(None);
             }
-        } else if let Some((_, goal, worked)) = active {
-            // Repeated invocations can echo the current prompt. Require a new
-            // first invocation, intervening work and a clear task change.
+        } else if let Some((_, goal, worked, prior)) = active {
+            // Same-goal follow-ups are common in long sessions. A new first
+            // invocation must differ from the last submission and follow work.
+            let different = prior
+                .as_deref()
+                .zip(e["submission"].as_str())
+                .map(|(a, b)| a != b);
             let changed = goal
                 .as_deref()
                 .zip(e["intent"].as_str())
                 .is_some_and(|(a, b)| a != "unknown" && a != b);
             if payload["first"] != true
                 || worked != Some(true)
-                || !(changed || e["restart"] == true)
+                || !different.unwrap_or(changed || e["restart"] == true)
             {
                 frame.delivery(0, 1)?;
                 db.commit()?;
-                return Ok(());
+                return Ok(None);
             }
         }
     }
@@ -562,7 +569,16 @@ pub fn observe(
             rejected += 1;
         }
     }
-    let recorded = frame.step(&actor, &e, false)?.is_some();
+    e["channel"] = json!(
+        payload["assist"] == true
+            && !matches!(session, "" | "unknown-session")
+            && !linked
+            && !prompt.is_empty()
+            && !re!(r"\b(do not|don['’]t|never|without|avoid|no|skip|only|instead|stop)\b")
+                .is_match(&text)
+    );
+    let step = frame.step(&actor, &e, false)?;
+    let recorded = step.is_some();
     if event != "Stop" {
         accepted += i64::from(recorded);
         rejected += i64::from(!recorded);
@@ -571,5 +587,50 @@ pub fn observe(
         frame.delivery(accepted, rejected)?;
     }
     db.commit()?;
-    Ok(())
+    Ok(step.and_then(|v| v["hint"].as_str().map(str::to_owned)))
+}
+
+fn verified_outcome(result: &V) -> &'static str {
+    let rows = result["results"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_else(|| std::slice::from_ref(result));
+    let valid =
+        |r: &V| r["source"] == "executed" && matches!(s(&r["profile"]), "node" | "python" | "go");
+    if rows.is_empty() || !rows.iter().all(valid) {
+        return "inconclusive";
+    }
+    match result["exit"].as_i64() {
+        Some(0)
+            if rows.iter().all(|r| {
+                r["state"] == "passed" && r["exit"] == 0 && n(&r["tests"]) > 0 && r["skipped"] == 0
+            }) =>
+        {
+            "passed"
+        }
+        Some(1)
+            if rows
+                .iter()
+                .any(|r| r["state"] == "failed" && r["exit"] == 1) =>
+        {
+            "failed"
+        }
+        _ => "inconclusive",
+    }
+}
+#[test]
+fn grouped_pass_requires_every_suite_to_have_run() {
+    let good = json!({"exit":0,"source":"executed","profile":"node","state":"passed","tests":2,"skipped":0});
+    assert_eq!(verified_outcome(&good), "passed");
+    let mut report = json!({"exit":0,"results":[good,good]});
+    assert_eq!(verified_outcome(&report), "passed");
+    for (key, value) in [
+        ("skipped", json!(1)),
+        ("tests", json!(0)),
+        ("source", json!("observed")),
+    ] {
+        report["results"][1] = good.clone();
+        report["results"][1][key] = value;
+        assert_eq!(verified_outcome(&report), "inconclusive");
+    }
 }

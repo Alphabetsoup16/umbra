@@ -15,9 +15,10 @@ const HOSTS: [&str; 4] = ["antigravity", "claude", "codex", "hermes"];
 const MIN_EVENTS: usize = 1000;
 const MIN_CASES: usize = 200;
 const MIN_SESSIONS: usize = 20;
+const NEXT: (&str, usize, i64, f64) = ("next", 1, 30, 0.75);
 const HORIZONS: [(&str, usize, i64, f64); 6] = [
     ("immediate", 1, 5, 0.75),
-    ("next", 1, 30, 0.75),
+    NEXT,
     ("workflow", 3, 300, 0.75),
     ("session", 8, 3600, 0.75),
     ("file", 8, 300, 0.65),
@@ -176,7 +177,7 @@ fn collect(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<(V, V
             if view == "--stats" {
                 observed(&mut out, &host, &action, exposed, &scores)
             }
-            let mut e = scores["v3"].take();
+            let mut e = scores.get_mut("v3").map(V::take).unwrap_or_default();
             let c = &mut collection[if host.is_empty() { "unknown" } else { &host }];
             retained += 1;
             inc(c, "retained");
@@ -211,6 +212,11 @@ fn collect(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<(V, V
                 ("turn_starts", e["turn_start"] == true),
                 ("task_resets", e["boundary"] == "task"),
                 ("linked", e["linked"] == true),
+                ("edit_echoes", e["route"] == "edit_echo"),
+                (
+                    "named_requests",
+                    e["origin"] == "request" && e["route"] == "named",
+                ),
             ] {
                 if yes {
                     inc(c, key)
@@ -320,6 +326,9 @@ pub fn report(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<V>
         return research::run(db, project, at);
     }
     let (mut out, mut events) = collect(db, project, at, view)?;
+    if view == "--summary" {
+        return Ok(summary(&out, &events));
+    }
     let replay = view == "--replay";
     // Preserve ingestion order across hosts for discounted project-level evidence.
     if replay {
@@ -356,6 +365,96 @@ pub fn report(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<V>
         out["by_host"][host] = summary;
     }
     Ok(out)
+}
+
+// Score the illustration with the same blind next-action window as a real report.
+pub(crate) fn demo_hit(actual: &str) -> bool {
+    let start = json!({"action":"check","at":0,"forecast":{"next":"inspect"}});
+    let end = json!({"action":actual,"at":1});
+    next_score(&Series::new(vec![&start, &end]))["hits"] == 1
+}
+
+fn next_score(seq: &Series) -> V {
+    let (name, steps, seconds, target) = NEXT;
+    timelines::score(seq, name, steps, seconds, target, "forecast")
+}
+
+// Construct a fresh allowlist. Never forward raw host names, error messages or
+// arbitrary nested fields from the store into a potentially shared summary.
+fn summary(out: &V, events: &[V]) -> V {
+    let mut result = json!({"version":env!("CARGO_PKG_VERSION"),"mode":"shadow",
+        "window_days":out["window_days"],"eligible_events":out["eligible_events"],
+        "excluded_events":out["excluded_events"],"by_host":{},"automatic_promotion":false});
+    for host in HOSTS {
+        let c = &out["collection"][host];
+        if c.is_null() {
+            continue;
+        }
+        let seq = Series::new(events.iter().filter(|e| e["host"] == host).collect());
+        let score = next_score(&seq);
+        let best = ["repeat", "common"]
+            .into_iter()
+            .filter_map(|k| score["baseline"][k].as_f64())
+            .reduce(f64::max);
+        result["by_host"][host] = json!({
+            "events":seq.events.len(),"collection":c["coverage"],
+            "sessions":score["sessions"],"graded":score["evaluated"],"hits":score["hits"],
+            "accuracy":score["accuracy"],"baseline":best,
+            "coverage":rate(n(&score["evaluated"]) as usize,n(&score["opportunities"]) as usize)
+        });
+    }
+    result
+}
+
+pub(crate) fn summary_text(v: &V) -> String {
+    use std::fmt::Write;
+    let percent = |v: &V| {
+        v.as_f64()
+            .map(|x| format!("{:.1}%", 100. * x))
+            .unwrap_or_else(|| "unmeasured".into())
+    };
+    let mut text = format!(
+        "Umbra {} · shadow · {} days\nEligible {} · excluded {}\n",
+        s(&v["version"]),
+        v["window_days"],
+        v["eligible_events"],
+        v["excluded_events"]
+    );
+    for host in HOSTS {
+        let h = &v["by_host"][host];
+        if h.is_null() {
+            continue;
+        }
+        let _ = writeln!(
+            text,
+            "{host} · {} · events {} · graded sessions {}",
+            s(&h["collection"]),
+            h["events"],
+            h["sessions"]
+        );
+        if h["graded"] == 0 {
+            let _ = writeln!(
+                text,
+                "  Accuracy unmeasured · coverage {}",
+                percent(&h["coverage"])
+            );
+        } else {
+            let _ = writeln!(
+                text,
+                "  Next action {}/{} ({}) · best baseline {} · coverage {}",
+                h["hits"],
+                h["graded"],
+                percent(&h["accuracy"]),
+                percent(&h["baseline"]),
+                percent(&h["coverage"])
+            );
+        }
+    }
+    if v["eligible_events"] == 0 {
+        text.push_str("No eligible events. Check client trust and hook delivery.\n");
+    }
+    text.push_str("Review before sharing. Small counts may reveal activity. Nothing sent.");
+    text
 }
 
 #[cfg(test)]

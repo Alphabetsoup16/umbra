@@ -1,12 +1,10 @@
-import {PYTHON} from "../src/runtime.mjs";
+import { cli, PYTHON } from "./isolated-git.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {spawnSync,execFileSync,execFile} from "node:child_process";
 import {mkdtempSync,rmSync,writeFileSync,readFileSync,realpathSync,symlinkSync,mkdirSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
-import {fileURLToPath} from "node:url";
-const cli=fileURLToPath(new URL("../bin/umbra.mjs",import.meta.url));
 
 function fixture(t,body="self.assertEqual(double(2),4)") {
   const dir=realpathSync(mkdtempSync(join(process.env.UMBRA_LAB || tmpdir(),"umbra-pilot-")));
@@ -96,6 +94,7 @@ for(const [name,body,code] of [["success",undefined,0],["failure","self.fail()",
     if(name==="success"){
       const [job]=run(["status"]).jobs;
       const observers=jobs.filter(j=>j.source==="observed").length;
+      assert.equal(observers,2);
       trace(t,"Checks",[
         {state:{phase:"Idle"}},
         {action:"Start",state:{job:job.id}},
@@ -460,4 +459,21 @@ test("Claude handles native reads, ignores child signals and fences competing ed
     assert.equal(out.hookSpecificOutput.permissionDecision,"deny");
   }
   assert.deepEqual(call("PreToolUse",read),{});
+});
+
+test("managed multi-repository edits reserve all paths or none",t=>{
+  const {run,cwd,dir}=fixture(t);
+  const other=join(dir,"second");
+  execFileSync("git",["clone","-q",cwd,other]);
+  run(["mode","managed"],0,{},other);
+  const patch={cwd,session_id:"c1",tool_name:"apply_patch",tool_input:{
+    command:"*** Begin Patch\n*** Update File: calc.py\n*** Update File: "+join(other,"calc.py")+"\n*** End Patch"}};
+  const pre=["hook","codex","PreToolUse"];
+  assert.equal(run(pre,0,{...patch,session_id:""}).hookSpecificOutput.permissionDecision,"deny");
+  const locked=run(["claim",...bob,"calc.py"],0,{},other);
+  assert.equal(run(pre,0,patch).hookSpecificOutput.permissionDecision,"deny");
+  assert.equal(run(["status",...alice]).generation,null);
+  run(["release",...bob,"--generation",String(locked.generation)],0,{},other);
+  assert.deepEqual(run(pre,0,patch),{});
+  for(const repo of [cwd,other])assert.ok(run(["status",...alice],0,{},repo).generation);
 });

@@ -311,6 +311,15 @@ fn evaluate(
     )
 }
 fn search(events: &[Event], past: &[V], host: &str, start: Instant) -> Checked<V> {
+    let excluded: Set<_> = events
+        .iter()
+        .filter(|e| e.exposed)
+        .map(|e| &e.sid)
+        .collect();
+    let events: Vec<_> = events
+        .iter()
+        .filter(|e| !excluded.contains(&e.sid))
+        .collect();
     if events.windows(2).any(|p| p[0].at > p[1].at) {
         return Ok(json!({"status":"clock_reversal"}));
     }
@@ -320,17 +329,13 @@ fn search(events: &[Event], past: &[V], host: &str, start: Instant) -> Checked<V
     let first = events[events.len() * 3 / 5].at;
     let cutoff = events[events.len() * 4 / 5].at;
     let mut starts = Map::new();
-    let mut excluded = Set::new();
-    for e in events {
+    for e in &events {
         starts.entry(&e.sid).or_insert(e.at);
-        if e.exposed {
-            excluded.insert(&e.sid);
-        }
     }
     let mut groups: Map<&str, Vec<Case>> = Map::new();
     for e in events {
         let c = &e.decision;
-        if excluded.contains(&e.sid) || c.get("key").is_none() {
+        if c.get("key").is_none() {
             continue;
         }
         let key = Key::parse(c).ok_or("rejected")?;
@@ -535,4 +540,21 @@ mod tests {
         assert_eq!(prior_mask(&prior), 0);
         assert_eq!(prior_mask(&V::Null), 0);
     }
+}
+
+#[test]
+fn exposed_streams_cannot_move_research_windows() {
+    let mut rows:Vec<_>=(1..=20).map(|i|Event{at:i*10,sid:i.to_string(),exposed:false,
+ decision:json!({"key":["agent","debug","search",0,"none",0],"actual":"inspect","top":"inspect","reason":"ranked","seconds":1,"brier":0.01})}).collect();
+    let before = search(&rows, &[], "codex", Instant::now()).unwrap();
+    assert!(before["roles"]["agent"]["cases"].is_array());
+    for i in 0..12 {
+        rows.push(Event {
+            at: 201 + i,
+            sid: "preview".into(),
+            exposed: i == 11,
+            decision: V::Null,
+        });
+    }
+    assert_eq!(before, search(&rows, &[], "codex", Instant::now()).unwrap());
 }

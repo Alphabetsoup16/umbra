@@ -59,19 +59,25 @@ def parity(binary, home):
     run("git", "add", ".")
     run("git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "base")
     isolation(binary, home)
-    install = ("node", ROOT / "scripts/install.mjs")
-    original = ("node", ROOT / "bin/umbra.mjs")
+    # Malformed events cannot authorize a write or snapshot the ambient checkout.
+    for invalid in (b"{", b"null", b"[]"):
+        response=run(binary,"hook","codex","PreToolUse",data=invalid)
+        equal_decision=json.loads(response.stdout)["hookSpecificOutput"]["permissionDecision"]
+        if equal_decision!="deny":
+            raise RuntimeError("Invalid pre-tool payload accepted")
+        run(binary,"hook","codex","SessionStart",data=invalid)
+    if run("git","for-each-ref","refs/umbra").stdout:
+        raise RuntimeError("Malformed hook created checkpoint")
     cli = home / ".local/bin/umbra"
-    if run(*install,check=False).returncode==0 or cli.exists():
-        raise RuntimeError("Installer needs a verified native executable")
     publish(binary, home)
-    run(*install)
-    if str(home/BINARY) not in cli.read_text() or b"Already current" not in run(*install, "--native").stdout:
+    run(home/BINARY,"setup","--apply")
+    if str(home/BINARY) not in cli.read_text() or b"Already current" not in run(home/BINARY,"doctor","--setup").stdout:
         raise RuntimeError("Launcher activation failed")
+    launcher=(cli,)
     # Bootstrap both schemas with no Node or Python bindings.
     run(binary,"status","--json")
     run(binary,"predict","--json")
-    run(*original, "status", "--json")
+    run(*launcher, "status", "--json")
     cases = ["--version", "status --json", "doctor --json", "review sample --json",
              "predict --stats --json", "predict --readiness --json", "search sample --json",
              "status --help", "status --bad-flag", "search --history --help", "predict --help",
@@ -80,10 +86,10 @@ def parity(binary, home):
         def result(*prefix):
             p = run(*prefix, *case.split(), check=False, data=b"{}")
             return p.returncode, json.loads(p.stdout) if "--json" in case and p.stdout else p.stdout, p.stderr
-        before, after = result(*original), result(cli)
+        before, after = result(*launcher), result(cli)
         if case in ("status --bad-flag","unknown"):
             marker=b"--bad-flag" if case.startswith("status") else b'Unknown command "unknown"'
-            if before[0]!=2 or after[0]!=2 or before[1] or marker not in before[2] or marker not in after[2]+after[1]:
+            if before[0]!=2 or after[0]!=2 or before != after or marker not in after[2]+after[1]:
                 raise RuntimeError(f"Invalid usage accepted for {case}: {after}")
             continue
         if before != after or (case not in ("status --bad-flag", "unknown") and after[0]):
@@ -94,9 +100,9 @@ def parity(binary, home):
         for i in range(10):
             for j in [i % 2, 1 - i % 2]:
                 start = time.perf_counter()
-                run(*(original, (cli,))[j], *args)
+                run(*(launcher, (cli,))[j], *args)
                 timings[j].append((time.perf_counter() - start) * 1000)
-        print(args[0], "Node / Rust median ms", *(round(median(t), 2) for t in timings))
+        print(args[0], "Launcher / direct median ms", *(round(median(t), 2) for t in timings))
     # Neither interpreter can service a request in this lane.
     native = (binary,)
     def answer(prefix, *args, payload=None):
@@ -151,13 +157,13 @@ def parity(binary, home):
         def commit():
             run("git","-c","user.name=Fixture","-c","user.email=test@example.invalid","commit","-qm","fixture")
         commit()
-        isolated(original,"trust","node","test/a.test.mjs","--include","test")
+        isolated(launcher,"trust","node","test/a.test.mjs","--include","test")
         for expected in (True,False):
-            left=isolated(original,"status","--json")
+            left=isolated(launcher,"status","--json")
             right=isolated(native,"status","--json")
             equal(left,right)
             equal(right["profiles"]["node"]["current"],expected)
-            equal(isolated(original,"predict","--preferences","--json"),isolated(native,"predict","--preferences","--json"))
+            equal(isolated(launcher,"predict","--preferences","--json"),isolated(native,"predict","--preferences","--json"))
             if expected:
                 test.write_text("// changed\n")
                 run("git","add","test")
@@ -167,23 +173,23 @@ def parity(binary, home):
     print("Native offline audit and scoped approval drift checks passed")
 
     run(binary,"mode","managed")
-    equal(answer(original,"status","--json")["mode"],"managed")
+    equal(answer(launcher,"status","--json")["mode"],"managed")
     for cmd in ["--version","--help","help predict","status --help","hook --help"]:
-        equal(run(*native,*cmd.split()).stdout,run(*original,*cmd.split()).stdout)
-    equal(run(*native,"search","sample").stdout, run(*original,"search","sample").stdout)
+        equal(run(*native,*cmd.split()).stdout,run(*launcher,*cmd.split()).stdout)
+    equal(run(*native,"search","sample").stdout, run(*launcher,"search","sample").stdout)
     for args in [("review","sample","--json"),("symbol","sample","--json"),("search","sample","--json"),("search","sample","--similar","--json"),("status","--json"), ("doctor","--json"), ("map","--json"), ("review", "--json"), ("sweep", "--json"), ("predict", "--json")]:
-        equal(answer(original, *args), answer(native, *args))
-    run(*original, "event", "--context", "--json", "--host", "codex", "--session", "synthetic",
+        equal(answer(launcher, *args), answer(native, *args))
+    run(*launcher, "event", "--context", "--json", "--host", "codex", "--session", "synthetic",
         "--", "UserPromptSubmit", data=b'{"prompt":"review the change"}')
     for args in [("predict", "--why", "--json"), ("predict", "--json")]:
         actual = answer(native, *args)
-        expected = answer(original, *args)
+        expected = answer(launcher, *args)
         if abs(actual.pop("age_seconds") - expected.pop("age_seconds")) > 1:
             raise RuntimeError("Incorrect horizon clock")
         equal(actual, expected)
     with sqlite3.connect(home / "state/predict/state.sqlite") as db:
         equal(db.execute("SELECT json_extract(body,'$.exposed') FROM streams").fetchall(), [(1,)])
-    run(*original, "event", "--context", "--json", "--host", "codex", "--session", "prepared",
+    run(*launcher, "event", "--context", "--json", "--host", "codex", "--session", "prepared",
         "--", "PostToolUse", data=b'{"paths":["sample.py"]}')
     sample = repo / "test_sample.py"
     before = sample.read_bytes()
@@ -191,7 +197,7 @@ def parity(binary, home):
         if changed:
             sample.write_text("def sample(): return 2\n")
         actual = answer(native, "predict", "--why", "--json")
-        expected = answer(original, "predict", "--why", "--json")
+        expected = answer(launcher, "predict", "--why", "--json")
         equal(actual["prepared"], [] if changed else ["test_sample.py"])
         actual.pop("age_seconds")
         expected.pop("age_seconds")
@@ -199,11 +205,11 @@ def parity(binary, home):
     sample.write_bytes(before)
     # Score a populated store before injecting malformed or sparse legacy rows.
     for view in ("--stats","--readiness","--replay"):
-        expected = answer(original,"predict",view,"--json")
+        expected = answer(launcher,"predict",view,"--json")
         actual = answer(native,"predict",view,"--json")
         if view=="--replay":
             for host in actual["by_host"].values():
-                extra=host.pop("challengers")
+                extra=host["challengers"]
                 equal(extra["automatic_promotion"],False)
                 equal(extra["scope"],"adjacent_tools_30s")
         equal(actual,expected)
@@ -220,7 +226,7 @@ def parity(binary, home):
                         int(time.time())-(8*86400 if i==9 else 0),json.dumps({"v3":event}),int(i==8)))
     args=("predict","--preferences","--json")
     signals=answer(native,*args)
-    equal(signals,answer(original,*args))
+    equal(signals,answer(launcher,*args))
     equal(signals["inferred_candidates"],{"read_only":3})
     equal(signals["linked_correction_signals"],{"read_only":1})
     with sqlite3.connect(home / "state/predict/state.sqlite") as db:
@@ -231,7 +237,7 @@ def parity(binary, home):
                    (b"sibling", "codex", "debug", "read", "edit", int(time.time()), 1))
     for view, mode in [("--off", "off"), ("--shadow", "shadow"), ("--forget", "shadow")]:
         equal(answer(native, "predict", view, "--json")["mode"], mode)
-        equal(answer(original,"predict","--json")["mode"], mode)
+        equal(answer(launcher,"predict","--json")["mode"], mode)
     with sqlite3.connect(home / "state/predict/state.sqlite") as db:
         equal(db.execute("SELECT project FROM patterns").fetchall(), [(b"sibling",)])
         equal(db.execute("SELECT count(*) FROM streams").fetchone(), (0,))
@@ -255,6 +261,13 @@ def parity(binary, home):
     equal(run(binary,"rewind",snap,"--apply",check=False).returncode,1)
     equal(protected.read_text(),"preserve")
     equal(run("git","write-tree").stdout,index)
+    run("git","add","-f","local.txt")
+    staged=run("git","write-tree").stdout
+    protected.write_text("unstaged")
+    equal(run(binary,"rewind",snap,"--apply",check=False).returncode,1)
+    equal(protected.read_text(),"unstaged")
+    equal(run("git","write-tree").stdout,staged)
+    run("git","restore","--staged","--","local.txt")
     (repo / ".gitignore").unlink()
     run(binary,"rewind",snap,"--apply")
     equal(protected.read_text(),"fixture")
@@ -265,9 +278,9 @@ def parity(binary, home):
     # Exercise both history writers against the same disposable SQLite store.
     for key in ["compatibility", "regression"]:
         saved = answer(native, "learn", key)
-        equal(saved, answer(original, "learn", key))
-    equal(answer(native, "recall"), answer(original, "recall"))
-    equal(answer(native, "lessons", "--json"), answer(original, "lessons", "--json"))
+        equal(saved, answer(launcher, "learn", key))
+    equal(answer(native, "recall"), answer(launcher, "recall"))
+    equal(answer(native, "lessons", "--json"), answer(launcher, "lessons", "--json"))
     state = Path(env["UMBRA_HOME"])
     common = dict(harness="codex", repo_root=str(repo), repo_name=repo.name, session_id="s",
                   created_at="2026-01-01T12:34:56.123Z", prompt_excerpt="line 1\n'quoted' π 🪴")
@@ -275,14 +288,14 @@ def parity(binary, home):
     checkpoint = dict(common, type="checkpoint", id="c1", turn_num=1, git_ref="refs/umbra/fixture",
                       tree_sha="a"*40, commit_sha="b"*40, base_head="c"*40)
     spool = state / "spool.jsonl"
-    for prefix, row in [(native,edit),(original,checkpoint),(native,checkpoint),(original,edit)]:
+    for prefix, row in [(native,edit),(launcher,checkpoint),(native,checkpoint),(launcher,edit)]:
         spool.write_text(json.dumps(row)+"\n")
         equal(answer(prefix, "sync"), {"drained":1})
     for args in [("why","sample.py"),("stats",),("search","--history","quoted"),("checkpoints",)]:
-        equal(answer(native,*args,"--json"),answer(original,*args,"--json"))
-        equal(run(*native,*args).stdout,run(*original,*args).stdout)
+        equal(answer(native,*args,"--json"),answer(launcher,*args,"--json"))
+        equal(run(*native,*args).stdout,run(*launcher,*args).stdout)
     for name in json.loads((ROOT/"src/help.json").read_text())["commands"]:
-        equal(run(*native,"help",name).stdout,run(*original,"help",name).stdout)
+        equal(run(*native,"help",name).stdout,run(*launcher,"help",name).stdout)
     equal(answer(native, "stats","--json")["checkpointCount"],1)
     equal(answer(native, "why","sample.py","--json")[0]["prompt_excerpt"],common["prompt_excerpt"])
     print("Native lesson and SQLite history interoperability passed")
@@ -299,12 +312,12 @@ def parity(binary, home):
             ('c2','codex','/test','test','s',2,'refs/umbra/test','a','b','c','','','','','2026-01-01 12:34:56.123');""")
         def migrate():
             return answer(native,"sync","--import-duckdb")
-        original_bytes = source.read_bytes()
+        archive_bytes = source.read_bytes()
         for n in [1,0]:
             receipt = migrate()
             equal(receipt["verified"],dict(edits=1,checkpoints=1))
             equal(receipt["inserted"],dict(edits=n,checkpoints=n))
-            equal(source.read_bytes(),original_bytes)
+            equal(source.read_bytes(),archive_bytes)
         legacy("""INSERT INTO edit_provenance SELECT * REPLACE ('e3' AS id) FROM edit_provenance;
                UPDATE turn_checkpoints SET git_ref='conflict';""")
         equal(run(*native,"sync","--import-duckdb",check=False).returncode,2)
@@ -320,7 +333,7 @@ def parity(binary, home):
     who = ("--host", "codex", "--session", "writer")
     # The two runtimes must agree on normalized keys while Git sees the actual spelling.
     name="Café-Straße-Σ.py"
-    grant=answer(original,"claim",*who,name,"--json")
+    grant=answer(launcher,"claim",*who,name,"--json")
     generation=str(grant["generation"])
     equal(answer(native,"claim",*who,"Cafe\u0301-STRASSE-ς.py","--json")["generation"],grant["generation"])
     with sqlite3.connect(home/"state/live/state.sqlite") as db:
@@ -328,12 +341,12 @@ def parity(binary, home):
     (repo/name).write_text("pass\n")
     run("git","add","--",name)
     guard=(*who,"--generation",generation,"--json")
-    equal(answer(native,"guard",*guard),answer(original,"guard",*guard))
+    equal(answer(native,"guard",*guard),answer(launcher,"guard",*guard))
     run("git","restore","--staged","--",name)
     (repo/name).unlink()
     answer(native,"release",*guard)
     run("git","switch","--detach")
-    equal(answer(native,"status","--json"),answer(original,"status","--json"))
+    equal(answer(native,"status","--json"),answer(launcher,"status","--json"))
     run("git","switch","main")
     print("Unicode claims, guarded paths and detached HEAD passed")
     grant = answer(native, "claim", *who, "sample.py", "--json")
@@ -348,12 +361,12 @@ def parity(binary, home):
     file.write_text("def sample(): return 7\n")
     run("git", "add", "sample.py")
     report = answer(native, "guard", *fence, "--json")
-    equal(report, answer(original, "guard", *fence, "--json"))
+    equal(report, answer(launcher, "guard", *fence, "--json"))
     pinned = ("guard", *fence, "--expect", report["review"], "--json")
     equal(answer(native, *pinned)["matched"], True)
     file.write_text("def sample(): return 8\n")
     run("git", "add", "sample.py")
-    for prefix in (native, (cli,), original):
+    for prefix in (native, launcher):
         equal(run(*prefix, *pinned, check=False).returncode, 2)
         equal(run(*prefix, "release", *fence, check=False).returncode, 2)
     run("git", "restore", "--source=HEAD", "--staged", "--worktree", "--", "sample.py")
@@ -371,41 +384,41 @@ def parity(binary, home):
     cmd = ("hook", "codex", "PreToolUse")
     payload = dict(session_id="fixture", cwd=str(repo), tool_name="Edit", tool_input=dict(file_path="sample.py"))
     equal(answer(native, *cmd, payload=payload), {})
-    equal(answer(original, *cmd, payload=payload), {})
+    equal(answer(launcher, *cmd, payload=payload), {})
     rename = dict(payload, tool_name="apply_patch", tool_input={"command":"*** Begin Patch\n*** Update File: sample.py\n*** Move to: nested/new.py\n*** End Patch"})
     equal(answer(native, *cmd, payload=rename), {})
     with sqlite3.connect(home / "state/live/state.sqlite") as db:
         paths = json.loads(db.execute("SELECT paths FROM leases").fetchone()[0])
         equal(len(paths), 2)
-        equal(answer(original, *cmd, payload=rename), {})
+        equal(answer(launcher, *cmd, payload=rename), {})
         equal(json.loads(db.execute("SELECT paths FROM leases").fetchone()[0]), paths)
-    equal(answer(original, "doctor", "--json"), answer(native, "doctor", "--json"))
+    equal(answer(launcher, "doctor", "--json"), answer(native, "doctor", "--json"))
     for host, event in [("claude", dict(payload, session_id="other")),
                         ("antigravity", dict(cwd=str(repo), conversationId="other",
                             toolCall=dict(name="write_to_file", args=dict(TargetFile=str(repo / "sample.py")))))]:
         args = ("hook", host, "PreToolUse")
-        expected = answer(original, *args, payload=event)
+        expected = answer(launcher, *args, payload=event)
         if "deny" not in json.dumps(expected):
             raise RuntimeError("The conflict fixture failed")
         equal(answer(native, *args, payload=event), expected)
     with sqlite3.connect(home / "state/live/state.sqlite") as db:
         equal(db.execute("SELECT count(*) FROM leases").fetchone(), (1,))
         db.execute("UPDATE leases SET seen=0")
-    equal(answer(native, *cmd, payload=payload), answer(original, *cmd, payload=payload))
+    equal(answer(native, *cmd, payload=payload), answer(launcher, *cmd, payload=payload))
     with sqlite3.connect(home / "state/live/state.sqlite") as db:
         db.execute("DELETE FROM leases")
         db.execute("UPDATE sessions SET seen=0")
-    equal(answer(native, "sweep", "--json"), answer(original, "sweep", "--json"))
+    equal(answer(native, "sweep", "--json"), answer(launcher, "sweep", "--json"))
     expired = answer(native, "sweep", "--apply", "--json")
-    if not expired["removed"] or answer(original, "sweep", "--json")["expired"]:
+    if not expired["removed"] or answer(launcher, "sweep", "--json")["expired"]:
         raise RuntimeError("Sweep did not expire fixture sessions")
     (repo / "sample.py").write_text("changed")
-    equal(answer(native, *cmd, payload=payload), answer(original, *cmd, payload=payload))
-    equal(answer(native, "review", "--json"), answer(original, "review", "--json"))
+    equal(answer(native, *cmd, payload=payload), answer(launcher, *cmd, payload=payload))
+    equal(answer(native, "review", "--json"), answer(launcher, "review", "--json"))
     for size in [0, 1024 * 1024 + 10]:
         event = dict(payload, tool_name="apply_patch", tool_input=dict(
             patch="*** Update File: sample.py\n", padding="x" * size))
-        equal(answer((cli,), *cmd, payload=event), answer(original, *cmd, payload=event))
+        equal(answer(native, *cmd, payload=event), answer(launcher, *cmd, payload=event))
     print("Native lease, conflict, expiry, preview, review and large input checks passed")
     # Force a real race between independent native processes on the same checkout.
     run("git", "restore", "--", "sample.py")
@@ -437,30 +450,28 @@ def parity(binary, home):
     for command in ["map --limit 4", "map --path src", "search sample", "search --similar sample",
                     "search orders", "symbol sample", "symbol sample --limit 2", "review"]:
         args = [*command.split(), "--json"]
-        expected, actual = answer(original, *args), answer(native, *args)
+        expected, actual = answer(launcher, *args), answer(native, *args)
         equal(actual, expected)
         if command.startswith(("symbol", "search")):
             equal(actual["skipped"], 3)
-    print("Eight concurrent writers and eight mixed source comparisons passed")
+    print("Eight concurrent writers and eight launcher comparisons passed")
     (home / BINARY).unlink()
     if run(cli,"status","--json",check=False).returncode==0:
         raise RuntimeError("Missing native executable fell back silently")
-    if run(*install,"--node",check=False).returncode==0:
-        raise RuntimeError("Unexpected reference runtime")
-    run(*install, "--rollback")
+    run(binary,"setup","--remove","--apply")
     if cli.exists():
         raise RuntimeError("Launcher rollback failed")
 
 
 def integration(binary, lab):
-    """Run the original integration suites through a disposable native launcher."""
+    """Exercise the native executable with a disposable home."""
     if any((p/".git").exists() for p in (lab,*lab.parents)):
         raise RuntimeError("Choose TMPDIR outside Git for cross-repository hook tests")
     home=lab/"isolated"
     tmp=home/"tmp"
     tmp.mkdir(parents=True)
     checkout=home/"source"
-    for folder in ("src","bin","test","scripts","integrations"):
+    for folder in ("src","test","scripts","integrations"):
         directory=ROOT/folder
         shutil.copytree(directory,checkout/folder,symlinks=True,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"))
@@ -468,21 +479,8 @@ def integration(binary, lab):
     env=dict(HOME=str(home),TMPDIR=str(tmp),UMBRA_LAB=str(tmp),UMBRA_HOME=str(home/"state"),
              PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",GIT_CONFIG_NOSYSTEM="1")
     publish(binary,home)
-    subprocess.run(["node","scripts/install.mjs","--native"],cwd=checkout,env=env,check=True)
-    launcher=home/".local/bin/umbra"
-    if str(home/BINARY) not in launcher.read_text():
-        raise RuntimeError("Expected native launcher")
-    # Never rewrite the checkout's tests or point to an inherited executable.
+    env["UMBRA_TEST_CLI"]=str(home/BINARY)
     suites=sorted((checkout/"test").glob("*.test.mjs"))
-    for suite in suites:
-        source=suite.read_text()
-        suite.write_text(source.replace("../bin/umbra.mjs","../../.local/bin/umbra")
-                         .replace('src/"bin/umbra.mjs"', 'src.parent/".local/bin/umbra"'))
-    predict=checkout/"test/test_predict.py"
-    source=predict.read_text()
-    if 'ROOT/"bin/umbra.mjs"' not in source:
-        raise RuntimeError("Review Predict CLI routing")
-    predict.write_text(source.replace('ROOT/"bin/umbra.mjs"','ROOT.parent/".local/bin/umbra"'))
     subprocess.run(["node","--test",*suites],cwd=checkout,env=env,check=True,timeout=360)
 
 

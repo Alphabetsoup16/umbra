@@ -173,3 +173,113 @@ fn recovery_respects_resets_and_requires_a_matching_probe() {
     assert_eq!(r["next_step_recheck"]["inspect"]["failed"], 1);
     assert_eq!(r["sent"], 0);
 }
+
+#[test]
+fn demo_scores_the_same_pick_against_both_outcomes() {
+    assert!(demo_hit("inspect"));
+    assert!(!demo_hit("edit"));
+}
+
+#[test]
+fn summary_filters_identifiers_and_matches_blind_readiness() -> Result<()> {
+    let db = isolated_store()?;
+    let summary = |at| report(&db, b"p", at, "--summary");
+    assert_eq!(summary(100)?["by_host"], json!({}));
+    for (i, action) in ["search", "inspect", "edit"].iter().enumerate() {
+        insert(
+            &db,
+            "codex",
+            10 + i as i64,
+            json!({"assigned":true,"action":action,"sid":"PRIVATE","origin":"tool","forecast":{"next":"inspect"},"refs":["PRIVATE_FILE"]}),
+            false,
+        )?;
+    }
+    insert(
+        &db,
+        "PRIVATE_HOST",
+        12,
+        json!({"assigned":true,"action":"PRIVATE_ACTION"}),
+        false,
+    )?;
+    insert(
+        &db,
+        "hermes",
+        11,
+        json!({"assigned":true,"action":"PRIVATE"}),
+        true,
+    )?;
+    let r = summary(100)?;
+    let h = &r["by_host"]["codex"];
+    let full = report(&db, b"p", 100, "--readiness")?;
+    let reference = &full["by_host"]["codex"]["capabilities"]["next"];
+    for key in ["accuracy", "hits", "sessions", "coverage"] {
+        assert_eq!(h[key], reference[key])
+    }
+    assert_eq!(h["graded"], 2);
+    assert_eq!(h["accuracy"], 0.5);
+    assert_eq!(r["by_host"]["hermes"]["accuracy"], V::Null);
+    assert_eq!(r["by_host"]["hermes"]["coverage"], V::Null);
+    assert_eq!(r["excluded_events"], 1);
+    for view in [r.to_string(), summary_text(&r)] {
+        assert!(!view.contains("PRIVATE"));
+        assert!(!view.contains("inspect"));
+    }
+    assert_eq!(summary(100 + 7 * DAY)?["eligible_events"], 0);
+    Ok(())
+}
+
+#[test]
+fn late_resolutions_do_not_cross_the_training_cutoff() {
+    let mut rows:Vec<_>=(1..=10).map(|i|json!({"decision_v":1,"sid":i.to_string(),"session":i.to_string(),"at":i*10,
+ "decision":{"key":["agent","debug","search",0,"none",0],"actual":"inspect","top":"inspect","reason":"ranked","seconds":10,"brier":0.2}})).collect();
+    let hold = |rows: &[V]| {
+        decisions::report(&Series::new(rows.iter().collect()), true)["holdout"].clone()
+    };
+    assert_eq!(hold(&rows)["roles"]["agent"]["opportunities"], 2);
+    rows[8]["at"] = json!(1);
+    assert_eq!(hold(&rows)["status"], "clock_reversal");
+}
+
+#[test]
+fn selector_uses_only_earlier_resolved_outcomes() {
+    let rows = |same_time: bool| {
+        (0..50)
+            .map(|i| {
+                let (a, b) = if i % 2 == 0 {
+                    ("search", "inspect")
+                } else {
+                    ("inspect", "search")
+                };
+                json!({"at":if same_time{1}else{i},"sid":"x","action":a,"forecast":{"next":b}})
+            })
+            .collect::<Vec<_>>()
+    };
+    let score = |r: &[V]| next_score(&Series::new(r.iter().collect()));
+    let same = score(&rows(true));
+    assert_eq!(same["selector"]["choices"]["model"], 0);
+    let mut r = rows(false);
+    let v = score(&r);
+    // At t=20 the twentieth label has just arrived, so promotion waits until t=21.
+    assert_eq!(v["selector"]["choices"]["model"], 28);
+    assert_eq!(v["selector"]["graded"], v["evaluated"]);
+    assert_eq!(v["hits"], 49);
+    r[49]["action"] = json!("edit");
+    assert_eq!(score(&r)["selector"]["choices"], v["selector"]["choices"]);
+    r[48]["at"] = json!(0);
+    assert_eq!(score(&r)["selector"]["status"], "clock_reversal");
+}
+
+#[test]
+fn selector_respects_resets_and_prefers_stronger_baselines() {
+    let rows: Vec<_> = (0..180)
+        .map(|i| {
+            json!({"at":i,"sid":if i%2==0{"a"}else{"b"},"reset":i==100,
+       "action":"edit","forecast":{"next":"search"}})
+        })
+        .collect();
+    let s = next_score(&Series::new(rows.iter().collect()));
+    assert_eq!(s["selector"]["hits"], 177);
+    assert_eq!(s["selector"]["choices"]["model"], 0);
+    assert_eq!(s["hits"], 0);
+    assert_eq!(s["state"], "collecting");
+}

@@ -7,7 +7,7 @@
 <style>
 *{box-sizing:border-box}
 :root{color-scheme:dark;--night:#10192b;--paper:#edf3fd;--slate:#a2b5cc;--mint:#74ebd3;--blue:#99b7f5;--warm:#ffc397;--rule:#30405a}
-body{margin:0;background:var(--night);color:var(--paper);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100svh;display:grid;place-items:center}
+body{margin:0;background:radial-gradient(ellipse at 82% 15%,#182944,transparent 60%),var(--night);color:var(--paper);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100svh;display:grid;place-items:center}
 main{width:min(100%,1400px);padding:clamp(18px,2vw,36px) 5%}
 header,footer,nav,.brand,.actions,.bar{display:flex;align-items:center;gap:12px}
 header,footer{justify-content:space-between}
@@ -39,6 +39,11 @@ button:disabled{opacity:.45;cursor:default}
 .bar i{background:var(--mint);transform:scaleX(0);transform-origin:left}
 .bar [aria-current=step],.bar button:hover{color:var(--mint)}
 footer{color:var(--slate);font-size:14px}
+#choices{display:flex;gap:10px}
+#choices[hidden]{display:none}
+#choices button{font-weight:600;border-color:var(--slate)}
+#choices button:first-child{border-color:var(--mint);color:var(--mint)}
+#choices button:hover{background:#253a54}
 #branch{color:var(--warm);padding:8px 15px}
 .actions{margin-top:22px;min-height:38px}
 #note{letter-spacing:0;text-transform:none}
@@ -59,7 +64,7 @@ footer{color:var(--slate);font-size:14px}
 </header>
 <article>
  <section aria-live="polite"><div class="mono" id="chapter"></div><h1></h1><p></p>
- <div class="actions"><button id="branch" hidden></button><span id="note" class="mono"></span></div></section>
+ <div class="actions"><div id="choices" role="group" aria-label="Choose the next action"><button id="read">Inspect ↗</button><button id="edit">Edit ↘</button></div><button id="branch" hidden></button><span id="note" class="mono"></span></div></section>
  <figure><svg id="map" viewBox="0 0 640 378" role="img" aria-label="Workflow diagram"></svg></figure>
 </article>
 <div class="bar" aria-label="Chapters"></div>
@@ -71,7 +76,7 @@ footer{color:var(--slate);font-size:14px}
 'use strict';
 const $=id=>document.getElementById(id);
 const scenes=[
- ['Predict','Illustration','A check fails.','What comes next?','Umbra forecasts a read before the next action arrives. It keeps that guess private. The agent still decides what to do.','Forecast locked · inspect'],
+ ['Predict','Illustration','A check fails.','What comes next?','Umbra predicts the agent will inspect the caller. The forecast is locked. Choose what the agent does next.',''],
  ['Compare','Illustration','The agent reads.','A match.','The agent inspects the caller. That matches the forecast. Whether reading the file helped is still an open question.',''],
  ['Reserve','Coordination test','Three agents.','One writer.','Codex reserves calc.py. Antigravity waits to edit. Hermes can still locate the relevant line while the file is reserved.','Hermes finds calc.py:1'],
  ['Share','Coordination test','Three requests.','One test run.','The writer releases the file. All three clients request the same approved Python check at once. Two join the running job.','1 execution · 2 observers'],
@@ -90,12 +95,13 @@ function diagram(){
  const actors=['Codex','Antigravity','Hermes'],ys=[84,187,290];
  if(step<2){
    const low=step===1&&miss;
+   v+='<defs><radialGradient id="halo"><stop stop-color="#ffc397" stop-opacity=".25"/><stop offset="1" stop-color="#ffc397" stop-opacity="0"/></radialGradient></defs><circle cx="195" cy="188" r="91" fill="url(#halo)"/><g fill="none" stroke="#ffc397" stroke-opacity=".25"><circle cx="195" cy="188" r="56" stroke-dasharray="2 7"/><circle cx="195" cy="188" r="71" stroke-opacity=".09"/></g>';
    v+=label(35,39,'01   OBSERVED','hint','start')+label(600,39,'02   POSSIBLE NEXT STEPS','hint','end');
    v+=line('M76 188 H195 C308 188 272 111 390 111 H484','warm',true)+line('M195 188 C308 188 272 267 390 267 H484','slate',true);
    const path=low?'M76 188 H195 C308 188 272 267 390 267 H432':'M76 188 H195 C308 188 272 111 390 111 H432';
-   v+=dot(76,188)+label(76,227,'Failed')+dot(195,188,'warm')+label(210,152,'Guess','maybe');
+   v+=dot(76,188)+label(76,227,'Failed')+dot(195,188,'warm')+label(195,154,'Locked','maybe');
    v+=box(433,87,163,'Inspect',step===1&&!miss?'mint':'warm')+box(433,243,163,'Edit',low?'mint':'slate');
-   v+=label(514,72,'FORECAST','maybe')+label(514,step===1&&miss?325:169,step===0?'WAITING':miss?'MISS':'MATCH',step===0?'hint':'strong');
+   v+=label(514,72,'FORECAST','maybe')+label(514,step===1&&miss?325:169,step===0?'WAITING':miss?'MISS':'MATCH',step===0?'hint':miss?'maybe':'strong');
    v+=line(path,step===0?'warm':'mint').replace('<path','<path class="trace"');
  }else if(step<4){
    v+=label(25,35,'CLIENT','hint','start')+label(600,35,step===2?'CHECKOUT':'APPROVED INPUTS','hint','end');
@@ -133,7 +139,7 @@ function draw(){
  $('chapter').textContent='0'+(step+1)+' / 05   ·   '+s[1];
  document.querySelector('h1').innerHTML=s[2]+' <em>'+s[3]+'</em>';
  document.querySelector('p').textContent=s[4];
- $('note').textContent=s[5];$('branch').hidden=step!==1;
+ $('choices').hidden=step!==0;$('note').textContent=s[5];$('branch').hidden=step!==1;
  $('branch').textContent=miss?'Try a read instead ↗':'Try an edit instead ↘';
  $('prev').disabled=step===0;$('next').textContent=step===4?'Restart ↺':'Next →';
  tabs.forEach((t,i)=>t.setAttribute('aria-current',i===step?'step':'false'));
@@ -156,13 +162,15 @@ function tick(now){
  paint();frame=requestAnimationFrame(tick);
 }
 function stop(){running=false;cancelAnimationFrame(frame);$('play').textContent=elapsed>=duration?'Replay':'Play';paint()}
-function go(i){stop();step=i;elapsed=0;miss=false;$('play').textContent='Play';draw()}
-$('branch').onclick=()=>{stop();miss=!miss;draw()};
+function go(i,edit=false){stop();step=i;elapsed=0;miss=edit;$('play').textContent='Play';draw()}
+$('read').onclick=()=>go(1);
+$('edit').onclick=()=>go(1,true);
+$('branch').onclick=()=>{stop();miss=!miss;elapsed=0;draw()};
 $('prev').onclick=()=>go(Math.max(0,step-1));$('next').onclick=()=>go((step+1)%5);
 $('play').onclick=()=>{
  if(running){stop();return}
  if(elapsed>=duration)go(0);
- running=true;last=performance.now();$('play').textContent='Pause';frame=requestAnimationFrame(tick);
+ running=true;last=performance.now();$('play').textContent='Pause';paint();frame=requestAnimationFrame(tick);
 };
 document.addEventListener('keydown',e=>{
  if(e.altKey||e.ctrlKey||e.metaKey)return;

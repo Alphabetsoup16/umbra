@@ -18,7 +18,11 @@ fn report(rows: &[V], cut: usize) -> V {
 fn file(at: i64, action: &str, key: &str) -> V {
     let mut e = step(at, action);
     e["tracked"] = json!(true);
-    e[if action == "edit" { "edits" } else { "refs" }] = json!([key.repeat(32)]);
+    e[if action == "edit" {
+        "edits"
+    } else {
+        "observed"
+    }] = json!([key.repeat(32)]);
     e
 }
 

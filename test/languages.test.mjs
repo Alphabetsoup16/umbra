@@ -1,4 +1,4 @@
-import {PYTHON} from "../src/runtime.mjs";
+import { cli, PYTHON } from "./isolated-git.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {execFile,execFileSync,spawnSync} from "node:child_process";
@@ -6,7 +6,6 @@ import {mkdtempSync,realpathSync,mkdirSync,rmSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
-const cli=fileURLToPath(new URL("../bin/umbra.mjs",import.meta.url));
 const programs={
   node:"import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';test('edge',async()=>{await new Promise(r=>setTimeout(r,900));assert.equal(process.env.PRIVATE_INPUT,undefined);assert.ok(!fs.existsSync('.local'));});",
   go:'package lab\nimport ("testing";"os";"time")\nfunc TestEdge(t *testing.T){time.Sleep(900*time.Millisecond);if os.Getenv("PRIVATE_INPUT")!="" {t.Fatal()};t.Run("nested",func(t *testing.T){})}\n'

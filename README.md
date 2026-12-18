@@ -6,7 +6,9 @@ When a test fails, will your agent inspect a caller, edit the code or run anothe
 
 **[v0.14.0 developer preview](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.14.0) · Apple Silicon macOS · Apache 2.0**
 
-Predict runs locally in shadow mode. It never acts on a forecast. You can already trace changes, recover earlier work and see which forecasts beat a simple baseline.
+Predict learns locally. In managed projects, it can share a short hint with your agent when a pattern consistently beats simpler guesses. It never runs a command or grants permission.
+
+[Public roadmap](ROADMAP.md) · [First-week feedback](https://github.com/Alphabetsoup16/umbra/issues/new?template=feedback.yml)
 
 | I want to… | Start here |
 | --- | --- |
@@ -42,6 +44,12 @@ umbra --version
 
 Expect `umbra 0.14.0` for this preview. If Homebrew asks for trust, review the [formula](https://github.com/Alphabetsoup16/homebrew-tap/blob/main/Formula/umbra.rb) first. Prefer a manual build? The [v0.14.0 release](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.14.0) includes the source ZIP, SHA-256 checksum and build instructions.
 
+### Try a prediction
+
+From a build of this branch, run `umbra demo` anywhere. A check fails and Umbra predicts a read. Run `umbra demo --edit` to change the outcome while holding the forecast fixed. The example uses no account, model or project data.
+
+For the interactive version, [open the offline demo](docs/demo.md). The demo command and feedback summary are newer than the v0.14.0 release.
+
 ### Locate a symbol without connecting an agent
 
 In a trusted Git checkout with at least one commit, replace `snapshot` with a function you know. No model, account or hooks are required.
@@ -63,7 +71,7 @@ For a daily installation from source, add rustfmt, Clippy, Node.js 22.13+ and Py
 
 ### Connect your agent
 
-Read [what stays on your machine](docs/privacy.md) before connecting. Hooks are **account-wide** and can retain prompt excerpts, file paths and untracked file contents in Git checkpoints. Predict stays in shadow mode.
+Read [what stays on your machine](docs/privacy.md) before connecting. Hooks are **account-wide** and can retain prompt excerpts, file paths and untracked file contents in Git checkpoints. A qualified hint can enter the conversation and reach the client’s model provider. [Review the controls](docs/predict.md#automatic-hints).
 
 Preview which clients and files would change. This command writes nothing.
 
@@ -91,6 +99,20 @@ If you connected a client, disconnect before uninstalling with Homebrew. Review 
 
 [Replay a three-agent handoff](docs/demo.md) in a disposable repository.
 
+### Let Umbra learn
+
+**On the current source branch** · The v0.14.0 Homebrew release still observes silently. New projects start in advisory mode. In a project where you want [managed coordination](docs/guide.md#coordination), run `umbra mode managed`. This also enables claim checks. It does not authorize tests.
+
+| What you see in `umbra status` | What happens |
+| --- | --- |
+| Learning | Umbra scores first steps across real requests. One long conversation can count. |
+| Assisting | A reliable pattern can add a brief hint when the next similar request arrives. |
+| Shadow | Forecasts stay local. Run `umbra predict --auto` to enable automatic hints after upgrading. |
+
+New Predict stores use automatic mode. Each pattern needs at least 30 scored comparisons across three active days, plus [quality checks](docs/predict.md#automatic-hints). There’s no countdown. When evidence weakens, hints stop.
+
+> Example · In 32 of 36 similar requests here, the first observed step was code search.
+
 ### See what Umbra can measure
 
 After an ordinary agent session, run these in the same Git project.
@@ -99,6 +121,8 @@ After an ordinary agent session, run these in the same Git project.
 umbra predict --stats
 umbra predict --readiness
 ```
+
+For a seven-day overview, use `umbra predict --summary` from a current source build. [See what the summary excludes](docs/alpha.md#your-local-report).
 
 Read one project, client and forecast type at a time.
 

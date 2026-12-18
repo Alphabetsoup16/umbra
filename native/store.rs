@@ -235,6 +235,9 @@ pub fn open(home: &Path, name: &str, owner: u32) -> Result<Connection> {
                 for stmt in schema[name].as_array().ok_or("schema")? {
                     tx.execute_batch(stmt.as_str().ok_or("SQL")?)?;
                 }
+                if name == "predict" && n == 0 {
+                    crate::learning::assist::configure(&tx, true)?;
+                }
             }
             n if n == expected => (),
             _ => return Err("unsupported schema".into()),

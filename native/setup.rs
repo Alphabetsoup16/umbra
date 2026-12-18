@@ -94,7 +94,7 @@ fn read(home: &Path, p: &Path) -> Result<Image> {
 }
 // Only the Node launcher could have been a link in the old ledger.
 // Never follow a link at a managed destination or recreate an arbitrary link.
-fn legacy_entry(home: &Path, target: &Path) -> Result<()> {
+fn legacy_entry(home: &Path, target: &Path) -> Result<bool> {
     if !target.starts_with(home)
         || !target.ends_with("bin/umbra.mjs")
         || target
@@ -103,14 +103,38 @@ fn legacy_entry(home: &Path, target: &Path) -> Result<()> {
         || target
             .to_str()
             .is_none_or(|s| s.chars().any(char::is_control))
-        || !read(home, target)?
-            .is_some_and(|f| f.mode & 0o100 != 0 && f.text == include_str!("../bin/umbra.mjs"))
     {
-        return Err(
-            "Review the legacy Umbra launcher in its original checkout before restoring it.".into(),
-        );
+        return Err("Invalid legacy launcher path".into());
     }
-    Ok(())
+    match read(home, target)? {
+        Some(f)
+            if f.mode & 0o100 != 0
+                && format!("{:x}", Sha256::digest(f.text.as_bytes()))
+                    == "0786fc7d9a928799249c07662c686a728d1e7914fb6adbd4931482274746be9b" =>
+        {
+            Ok(true)
+        }
+        None => {
+            // A migrated checkout no longer ships the target. Never manufacture a
+            // broken executable link or change the original rollback record.
+            let root = target
+                .parent()
+                .and_then(Path::parent)
+                .ok_or("Missing legacy checkout")?;
+            if read(home, &root.join("Cargo.toml"))?
+                .is_some_and(|m| m.text.starts_with("[package]\nname = \"umbra-native\"\n"))
+                && read(home, &root.join("native/setup.rs"))?.is_some()
+                && read(home, &root.join("src/cli.mjs"))?.is_none()
+            {
+                Ok(false)
+            } else {
+                Err("Review the missing legacy checkout before removal.".into())
+            }
+        }
+        _ => Err(
+            "Review the legacy Umbra launcher in its original checkout before restoring it.".into(),
+        ),
+    }
 }
 struct Change {
     restore_link: Option<PathBuf>,
@@ -138,7 +162,9 @@ impl Change {
         };
         check()?;
         if !undo && let Some(target) = &self.restore_link {
-            legacy_entry(home, target)?;
+            if !legacy_entry(home, target)? {
+                return Err("Legacy launcher disappeared".into());
+            }
             let tmp = p.with_file_name(format!(".umbra-{}.tmp", std::process::id()));
             std::os::unix::fs::symlink(target, &tmp)?;
             let result = check().and_then(|_| Ok(fs::rename(&tmp, p)?));
@@ -349,6 +375,7 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
     };
     let targets = targets(home, remove)?;
     let mut legacy = None;
+    let mut retired = false;
     let mut seen = std::collections::BTreeSet::new();
     for r in &records {
         let path = Path::new(r["file"].as_str().ok_or("Invalid installation record")?);
@@ -360,8 +387,14 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
                 return Err("Unexpected link in installation record".into());
             }
             let target = PathBuf::from(link.as_str().ok_or("Invalid legacy link")?);
-            legacy_entry(home, &target)?;
-            legacy = Some(target);
+            if legacy_entry(home, &target)? {
+                legacy = Some(target);
+            } else {
+                retired = true;
+                if remove {
+                    println!("Retired Node launcher. No obsolete link will be restored.");
+                }
+            }
         } else {
             image(&r["before"])?;
         }
@@ -374,7 +407,7 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
     let mut changes = vec![];
     if !remove && targets.len() > 1 {
         println!(
-            "Account-wide hooks can retain prompt excerpts, paths and untracked files in Git snapshots. Predict stays silent."
+            "Account-wide hooks can retain prompt excerpts, paths and untracked files in Git snapshots. New Predict stores can add brief pattern hints in managed projects. Use umbra predict --shadow for silent collection."
         )
     }
     for (path, template) in targets {
@@ -390,7 +423,7 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
         } else {
             None
         };
-        let after = if restore_link.is_some() {
+        let after = if restore_link.is_some() || (remove && retired && path == bin) {
             None
         } else if remove {
             image(&saved.unwrap()["before"])?

@@ -46,7 +46,7 @@ Use [offline research](predict.md#offline-policy-research) for a bounded compari
 
 The recorder captures alternatives actually available when a check fails. The [replay comparison](predict.md#after-a-failed-check) evaluates fixed rules and removes redundant choices for that comparison. Review the proportion of missing targets and ungraded reads before interpreting any advantage. A changed host can change visibility of reads even if user behavior is unchanged.
 
-A trial with people is a separate decision. No prompts are changed. No trial assignments, unsolicited reads, retries, handoffs, generated policies or new permissions are involved. The first proposed experiment requires separate approval after two independent passing windows. It would compare time to useful evidence with silent controls. File matches cannot answer that question.
+These offline policies cannot change prompts. The [first-step hint trial](predict.md#automatic-hints) has separate gates. No trial assignments, unsolicited reads, retries, handoffs, generated policies or new permissions are involved. The first proposed experiment requires separate approval after two independent passing windows. It would compare time to useful evidence with silent controls. File matches cannot answer that question.
 
 ### Next experiments
 

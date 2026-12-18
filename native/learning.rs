@@ -11,6 +11,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
+pub(crate) mod assist;
 mod decision;
 mod forecast;
 mod input;
@@ -92,7 +93,7 @@ pub fn replay(db: &Connection, e: &V) -> Result<V> {
     };
     let refs: Vec<_> = arr(&e["refs"]).iter().map(|x| json!([x, ""])).collect();
     let mut input = json!({"action":e["action"],"intent":e["intent"],"needs":e["needs"],"refs":refs,
- "edits":e["edits"],"outcome":e["outcome"],"profile":e["profile"],"omit":e["omit"],"preferences":e["preferences"]});
+ "edits":e["edits"],"outcome":e["outcome"],"passed_profiles":e["passed_profiles"],"profile":e["profile"],"omit":e["omit"],"preferences":e["preferences"]});
     if e["tracked"] == true {
         input["current"] = json!([e["edits"][0], ""]);
     }
@@ -192,7 +193,7 @@ impl Frame<'_> {
             }
             return Ok(None);
         }
-        if linked {
+        if linked || (st["closed"] == true && origin != "request") {
             st = if st["exposed"] == true {
                 json!({"exposed":true})
             } else {
@@ -232,11 +233,26 @@ impl Frame<'_> {
                 ]),
             )?
         };
+        let fp = if !replay && action == "inspect" && e["target"].is_string() {
+            fingerprint(project, json!([fp, e["target"]]))?
+        } else {
+            fp
+        };
         if !replay && action != "check" && st["closed"] != true && st["last"] == fp && t - seen <= 1
         {
             return Ok(None);
         }
-        let exposed = st["exposed"] == true;
+        let settlement = if replay {
+            None
+        } else {
+            assist::settle(&st, e, t)
+        };
+        let (trial, hint) = if !replay && assigned && origin == "request" && st["exposed"] != true {
+            self.trial(e).unwrap_or((V::Null, None))
+        } else {
+            (V::Null, None)
+        };
+        let exposed = st["exposed"] == true || hint.is_some();
         let blind = assigned && !exposed;
         // Grade a closed turn before dropping its state at the next task boundary.
         let mut follow = V::Null;
@@ -306,8 +322,11 @@ impl Frame<'_> {
             }
         }
         let expected = s(&st["profile"]);
+        let matched = !expected.is_empty()
+            && (profile == expected
+                || (profile == "group" && has(&e["passed_profiles"], expected)));
         if action == "check" {
-            if outcome == "passed" && (expected.is_empty() || profile == expected) {
+            if outcome == "passed" && matched {
                 gaps.retain(|g| *g != "check");
             } else if !gaps.contains(&"check") {
                 gaps.insert(0, "check");
@@ -315,7 +334,7 @@ impl Frame<'_> {
         }
         let direct = refs.len();
         let last_edit = if action == "edit" {
-            self.companions(goal, &st["last_edit"], current, &mut refs, exposed)?
+            self.companions(goal, &st["last_edit"], current, &mut refs, !blind)?
         } else {
             st.get("last_edit").cloned().unwrap_or(json!([]))
         };
@@ -400,6 +419,14 @@ impl Frame<'_> {
                 "boundary": boundary,
                 "origin": origin_label
             });
+            if action == "inspect"
+                && let Some(target) = e["target"].as_str()
+            {
+                v["observed"] = json!([target]);
+            }
+            if let Some(profiles) = e.get("passed_profiles") {
+                v["passed_profiles"] = profiles.clone();
+            }
             if let Some(route) = e.get("route") {
                 v["route"] = route.clone()
             }
@@ -424,6 +451,11 @@ impl Frame<'_> {
             if !follow.is_null() {
                 v["follow"] = follow;
             }
+            if trial.is_object() {
+                scores["assist"] = json!([trial["goal"], null, t, trial["arm"], trial["pick"]]);
+            } else if let Some(sample) = settlement {
+                scores["assist"] = sample;
+            }
             scores["v3"] = v;
             db.execute(
                 "INSERT INTO episodes VALUES(?,?,?,?,?,?,?,?)",
@@ -443,7 +475,7 @@ impl Frame<'_> {
             pending.push(json!({"at":t,"steps":0,"picks":picks,"base":action,"refs":files}));
         }
         let observed = match action {
-            "check" if !replay && (expected.is_empty() || profile != expected) => "inconclusive",
+            "check" if !matched => "inconclusive",
             "check" => outcome,
             "edit" => "",
             _ => s(&st["observed_check"]),
@@ -480,8 +512,21 @@ impl Frame<'_> {
             };
             data["targets"] = json!(targets[..targets.len().min(3)]);
             data["shadow"] = shadow;
+            if host == "antigravity" {
+                let submission = if continuing {
+                    &st["submission"]
+                } else {
+                    &e["submission"]
+                };
+                if submission.is_string() {
+                    data["submission"] = submission.clone();
+                }
+            }
             if host == "antigravity" && TOOLS.contains(&action) {
                 data["last_operation"] = json!(true);
+            }
+            if trial.is_object() {
+                data["trial"] = trial;
             }
             data["assigned"] = json!(assigned);
             data["request_seen"] =
@@ -518,7 +563,9 @@ impl Frame<'_> {
         if !replay {
             self.trim()?;
         }
-        Ok(Some(json!({"candidate":prediction,"cold":branches})))
+        Ok(Some(
+            json!({"candidate":prediction,"cold":branches,"hint":hint}),
+        ))
     }
 
     fn trim(&self) -> Result<()> {

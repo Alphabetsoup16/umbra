@@ -436,7 +436,7 @@ impl Turn<'_> {
                 let report = self.notify(
                     &info.dir,
                     self.session,
-                    json!({"prompt":if p["lastUserInput"].is_string(){prompt}else{""}}),
+                    json!({"prompt":if self.host=="antigravity" && self.same_workspace(&info.dir) && p["rootConversationId"].as_str().is_none_or(|v|v==self.session) && p["lastUserInput"].is_string(){prompt}else{""}}),
                 );
                 if let Some(guide) = report["guidance"].as_str().filter(|g| !g.is_empty()) {
                     hints.push(guide.to_owned())
@@ -464,8 +464,9 @@ impl Turn<'_> {
         if !m.is_dir() || m.uid() != uid() || m.mode() & 0o022 != 0 {
             return Err("invalid home".into());
         }
-        if self.intercept()? {
-            return Ok(json!({}));
+        let mut output = json!({});
+        if self.intercept(&mut output)? {
+            return Ok(output);
         }
         let actor = self.request_actor();
         let k = format!("{}:{}", self.host, actor);

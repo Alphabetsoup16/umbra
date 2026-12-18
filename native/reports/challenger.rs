@@ -585,12 +585,14 @@ mod tests {
             let mut request = probe(i, 0, "start");
             let mut inspect = probe(i, 2, "inspect");
             let mut edit = probe(i, 3, "edit");
-            inspect["refs"] = json!(["0123456789abcdef0123456789abcdef"]);
+            inspect["observed"] = json!(["0123456789abcdef0123456789abcdef"]);
             match i {
                 21 => request["preferences"] = json!([["instruction", "ask_before_changes"]]),
                 22 => request["omit"] = json!(["edit"]),
                 23 => inspect["omit"] = json!(["edit"]),
-                24 => inspect["refs"] = json!([]), // Future edit supplies no earlier evidence.
+                24 => {
+                    inspect["refs"] = inspect["observed"].take();
+                } // Future edit supplies no earlier evidence.
                 25 => edit["at"] = json!(2),
                 26 => edit["at"] = json!(33),
                 27 => edit["at"] = json!(32),

@@ -367,3 +367,71 @@ fn in_flight_upgrade_preserves_operation_deduplication() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn tool_targets_and_turn_boundaries_are_observed_not_inferred() -> Result<()> {
+    let db = memory()?;
+    let f = Frame {
+        db: &db,
+        project: b"test",
+        scope: b"fixture",
+        host: "codex",
+        t: 100,
+    };
+    f.step(
+        "a",
+        &json!({"action":"inspect","refs":[["candidate",""]]}),
+        false,
+    )?;
+    assert!(latest(&db)?["v3"]["observed"].is_null());
+    for key in ["a", "b"] {
+        f.step("a", &json!({"action":"inspect","target":key}), false)?;
+        assert_eq!(latest(&db)?["v3"]["observed"], json!([key]));
+    }
+    f.step("a", &json!({"action":"stop"}), false)?;
+    f.step("a", &json!({"action":"search"}), false)?;
+    assert_eq!(latest(&db)?["v3"]["reset"], true);
+    let unknown = id(b"test", &["unassigned", "codex"])?;
+    for key in ["a", "b"] {
+        f.step(
+            &unknown,
+            &json!({"action":"edit","current":[key,"blob"]}),
+            false,
+        )?;
+    }
+    let body: String = db.query_row("SELECT body FROM streams WHERE actor=?", [unknown], |r| {
+        r.get(0)
+    })?;
+    assert_eq!(serde_json::from_str::<V>(&body)?["last_edit"], json!([]));
+    Ok(())
+}
+
+#[test]
+fn only_a_matching_profile_resolves_the_check_gap() -> Result<()> {
+    let db = memory()?;
+    let f = Frame {
+        db: &db,
+        project: b"test",
+        scope: b"fixture",
+        host: "codex",
+        t: 100,
+    };
+    for (actor, profile) in [("a", ""), ("b", "go")] {
+        f.step(actor, &json!({"action":"edit","profile":profile}), false)?;
+        for checked in ["node", "go"] {
+            f.step(
+                actor,
+                &json!({"action":"check","outcome":"passed","profile":checked}),
+                false,
+            )?;
+            let raw: String =
+                db.query_row("SELECT body FROM streams WHERE actor=?", [actor], |r| {
+                    r.get(0)
+                })?;
+            let st: V = serde_json::from_str(&raw)?;
+            assert_eq!(has(&st["gaps"], "check"), profile != checked);
+            assert_eq!(st["observed_check"] == "passed", profile == checked);
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,40 @@
+name: Share your first week
+description: Tell us what helped, where you stopped or what you wish Umbra had anticipated.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This report is public.** A few words are enough. Use invented examples only.
+        Leave out real paths, names, prompts, logs, screenshots, code and credentials.
+        For privacy or security concerns, stop here and follow SECURITY.md.
+  - type: dropdown
+    id: stage
+    attributes:
+      label: How far did you get?
+      options:
+        - Tried the demo
+        - Started installing
+        - Used the CLI without hooks
+        - Connected a client
+        - Came back for another session
+        - Disconnected or removed Umbra
+    validations:
+      required: true
+  - type: textarea
+    id: moment
+    attributes:
+      label: What happened when you tried it?
+      description: One thing that helped, confused you or made you stop.
+      placeholder: I expected a prediction after one session. The report did not explain why it was too early.
+    validations:
+      required: true
+  - type: textarea
+    id: next
+    attributes:
+      label: What would bring you back?
+      description: What should your agent have anticipated, or when should it have stayed quiet?
+  - type: input
+    id: version
+    attributes:
+      label: Umbra version and client, if relevant
+      description: Product names and versions only. No report or diagnostic output needed.

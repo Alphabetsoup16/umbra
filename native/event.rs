@@ -203,11 +203,21 @@ impl Event<'_> {
         if !managed {
             data.as_object_mut().unwrap().remove("linked");
         }
+        data["assist"] = json!(
+            managed
+                && data["named"] != true
+                && data["thread"] != true
+                && (matches!(
+                    (host, name),
+                    ("codex" | "claude", "UserPromptSubmit") | ("antigravity", "SessionStart")
+                ) || host == "antigravity" && name == "PreInvocation" && data["first"] == true)
+        );
         let prompt = data["prompt"].as_str().unwrap_or("");
         let signal = name == "PostToolUse" && data.get("signal").is_some();
         if signal || name == "PreInvocation" {
+            let mut hint = None;
             if signal || host == "antigravity" && !prompt.is_empty() {
-                let _ = crate::learning::observe(
+                hint = crate::learning::observe(
                     home,
                     user,
                     policy,
@@ -218,9 +228,15 @@ impl Event<'_> {
                     &data,
                     &json!([]),
                     &Value::Null,
-                );
+                )
+                .ok()
+                .flatten();
             }
-            return Ok(json!({"mode":setting}));
+            let mut result = json!({"mode":setting});
+            if let Some(hint) = hint {
+                result["hint"] = json!(hint);
+            }
+            return Ok(result);
         }
         let owner = digest(&[host, session])?;
         let hints = if name == "SessionStart" || managed && name == "UserPromptSubmit" {
@@ -298,8 +314,8 @@ impl Event<'_> {
         }
         self.remember(&tx, &s, &owner, &data, &hints, at)?;
         tx.commit()?;
-        if name != "PreToolUse" {
-            let _ = crate::learning::observe(
+        if name != "PreToolUse"
+            && let Ok(Some(hint)) = crate::learning::observe(
                 home,
                 user,
                 policy,
@@ -310,7 +326,10 @@ impl Event<'_> {
                 &data,
                 &hints,
                 &Value::Null,
-            );
+            )
+        {
+            let existing = report["guidance"].as_str().unwrap_or("");
+            report["guidance"] = json!(format!("{existing} {hint}"));
         }
         Ok(report)
     }
@@ -349,7 +368,18 @@ pub fn run(home: &Path, user: &Path, policy: &str, args: &[&str]) -> Result<Valu
 }
 pub fn receipt(home: &Path, user: &Path, policy: &str, args: &[&str], report: &Value) {
     let get = |flag: &str| args.windows(2).find(|p| p[0] == flag).map(|p| p[1]);
-    let host = get("--host").unwrap_or("human");
+    let host = args
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(i, k)| {
+            if *k == "--host" {
+                args.get(i + 1).copied()
+            } else {
+                k.strip_prefix("--host=")
+            }
+        })
+        .unwrap_or("human");
     let Some(executed) = crate::runner::Executed::from_report(report) else {
         // Followers received an existing result. Never feed this through step(),
         // even for a group containing a mixture of owned and joined jobs.

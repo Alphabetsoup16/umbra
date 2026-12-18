@@ -307,7 +307,7 @@ impl<'a> Replay<'a> {
                 e["origin"] == "runner" && profile(&e["profile"]) && e["outcome"] == "failed",
                 true,
             )),
-            "inspect" => Some((Situation::Edit, searched, has_reference(&e["refs"]))),
+            "inspect" => Some((Situation::Edit, searched, has_reference(&e["observed"]))),
             _ => None,
         };
         if let Some((kind, specific, grounded)) = candidate {

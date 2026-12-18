@@ -1,3 +1,4 @@
 #!/bin/sh
 set -eu
-exec node "$(dirname "$0")/install.mjs" "$@"
+# Keep the existing npm shortcut on the same native validation and rollback path.
+exec "$HOME/.local/lib/umbra/umbra-native" setup "$@"

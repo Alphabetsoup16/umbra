@@ -1,15 +1,14 @@
+import { cli } from "./isolated-git.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 test("map and symbol use visible tracked working files without following links", t => {
   const cwd = mkdtempSync(join(tmpdir(), "umbra-nav-"));
   t.after(() => rmSync(cwd, {recursive:true, force:true}));
-  const cli = fileURLToPath(new URL("../bin/umbra.mjs", import.meta.url));
   const run = (...args) => JSON.parse(execFileSync(cli, [...args, "--json"],
     {cwd, encoding:"utf8", stdio:["ignore","pipe","pipe"]}));
   const put = (path, text) => writeFileSync(join(cwd, path), text);

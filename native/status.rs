@@ -235,6 +235,16 @@ pub fn print_status(reply: &Value) {
         field(&reply["mode"]),
         reply["activity"].as_array().map_or(0, Vec::len)
     );
+    let help = &reply["assistance"];
+    if let Some(state) = help["state"].as_str() {
+        let detail = match state {
+            "advisory" => " · hints require managed mode".to_owned(),
+            "assisting" => format!(" · {} qualified patterns", help["qualified"]),
+            "learning" => " · waiting for reliable patterns".to_owned(),
+            _ => String::new(),
+        };
+        println!("Predict {state}{detail}");
+    }
     for (name, p) in reply["profiles"].as_object().into_iter().flatten() {
         let current = if p["current"] == true {
             "approved"

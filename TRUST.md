@@ -2,7 +2,7 @@
 
 [Overview](README.md) · [Predict](docs/predict.md) · [Privacy](docs/privacy.md) · [Report a security issue](SECURITY.md)
 
-**A forecast grants no authority.** Predict runs in shadow mode. It measures what followed an observation. Even a perfect forecast cannot establish what a person wanted, whether a suggestion would help or whether a command may run.
+**A forecast grants no authority.** In managed projects, Predict can share a fixed description of a local pattern and two counts with the connected agent. That context can reach its provider. Use `umbra predict --shadow` to keep forecasts silent. It measures what followed an observation. Even a perfect forecast cannot establish what a person wanted, whether a suggestion would help or whether a command may run.
 
 ## Follow one prediction
 

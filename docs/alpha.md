@@ -1,12 +1,8 @@
-# Umbra private alpha
+# Your first week with Umbra
 
-[Overview](../README.md) · [Privacy](privacy.md) · [Method](predict-roadmap.md)
+[Overview](../README.md) · [Privacy](privacy.md) · [Roadmap](../ROADMAP.md)
 
-**Status — preparation only.** No enrollment, public release or live suggestions. A [reviewed build](release.md) and owner permission are required before distribution. One person, one supported client and one Git project are enough.
-
-## Before accepting an invitation
-
-Complete the [private contact check](../SECURITY.md#report-privately) with the repository owner first. Keep that conversation available for security reports. If the check is incomplete, wait to accept a build or repository access.
+The developer preview is public. Participation is voluntary. You can try the [offline demo](demo.md) without connecting a client. Nothing is automatically sent to maintainers.
 
 ## What we want to learn
 
@@ -21,17 +17,11 @@ Does the same predictor do better with a person’s permitted local history than
 
 ## Your local report
 
-From the project being studied, run `umbra predict --readiness`. Check [how to interpret the results](predict.md#read-a-report) before sharing any findings.
+In the Git project you used, run `umbra predict --summary` on a current source build. The command prints a rolling seven-day summary and sends nothing. Add `--json` for the same information in a structured format. For v0.14.0, use `umbra predict --readiness` locally and keep the full report private.
 
-For a shorter summary, the optional Node helper requires the development checkout and the native executable at `~/.local/lib/umbra/umbra-native`. Replace the example checkout path.
+The summary shows the CLI version, eligible and excluded counts, and per-client collection status, events, contributing sessions, graded next actions, hits, accuracy, strongest simple baseline and coverage. Zero graded forecasts means accuracy is unknown. Zero hits on graded forecasts means none matched. An unavailable summary can mean collection is paused or this checkout is excluded. Check installation separately with `umbra doctor --setup`.
 
-```sh
-node ~/src/umbra/scripts/alpha.mjs
-```
-
-The script prints a rolling seven-day summary. It reads readiness once and uploads nothing. It includes recognized host names, event totals, graded next-action counts, contributing sessions, accuracy, strongest simple baseline and coverage. No prompts, repository names, identifiers, exact times, commands, individual preferences or file contents. Small counts can still reveal work patterns. Review the output before sharing. Missing observations and zero accuracy are different.
-
-Optional feedback in your own words is enough. Which step was confusing? What did you expect the agent to anticipate? Would you keep it installed? Share no source, raw reports, logs or customer details.
+It omits paths, project names, session identifiers, prompts, preferences, commands and exact times. Small counts can still reveal work patterns. Read it privately and share only what you choose. [Tell us about one moment](https://github.com/Alphabetsoup16/umbra/issues/new?template=feedback.yml) in your own words. No report or logs are required.
 
 ## Pilot design for maintainers
 

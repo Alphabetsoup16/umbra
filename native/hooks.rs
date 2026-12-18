@@ -21,9 +21,7 @@ pub fn pre(home: &Path, host: &str, v: &Value) -> Result<Value> {
     let session = v[if ag { "conversationId" } else { "session_id" }]
         .as_str()
         .unwrap_or("");
-    if session.is_empty()
-        || session == "unknown-session"
-        || std::env::var("UMBRA_COORD").as_deref() == Ok("off")
+    if std::env::var("UMBRA_COORD").as_deref() == Ok("off")
         || host == "claude"
             && v["hook_event_name"]
                 .as_str()
@@ -61,6 +59,7 @@ pub fn pre(home: &Path, host: &str, v: &Value) -> Result<Value> {
     }
     let owner = digest(&[host, session])?;
     let mut db = open(home, "live", uid())?;
+    let mut plans = Vec::new();
     for (root, files) in groups {
         let s = Scope::at(Path::new(&root))?;
         if mode(&db, &s.project)? != "managed" {
@@ -71,15 +70,27 @@ pub fn pre(home: &Path, host: &str, v: &Value) -> Result<Value> {
             .map(|p| crate::writer::key(&s.root, &cwd, p))
             .collect::<Result<BTreeSet<_>>>()?;
         let clean = git(&s.root, &["status", "--porcelain", "--untracked-files=all"])?.is_empty();
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        plans.push((s, keys, clean));
+    }
+    if plans.is_empty() {
+        return Ok(decision(ag, None));
+    }
+    if matches!(session.trim(), "" | "unknown-session") {
+        return Ok(decision(ag, Some("Missing session for a managed edit.")));
+    }
+    // Git work stays outside the write lock. A denial rolls back every reservation.
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let mut overlaps = false;
+    for (s, keys, clean) in plans {
         let (reason, overlap) = crate::writer::reserve(&tx, &s, host, &owner, &keys, clean)?;
-        tx.commit()?;
         if reason.is_some() {
             return Ok(decision(ag, reason));
         }
-        if overlap > 0 {
-            eprintln!("Umbra overlap in a separate checkout.")
-        }
+        overlaps |= overlap > 0;
+    }
+    tx.commit()?;
+    if overlaps {
+        eprintln!("Umbra overlap in a separate checkout.");
     }
     Ok(decision(ag, None))
 }

@@ -282,6 +282,11 @@ fn holdout(seq: &Series) -> V {
         .filter_map(|(i, e)| e.get("decision_v").map(|_| i))
         .collect::<Vec<_>>();
     let split = events.len() * 7 / 10;
+    let at = |i: usize| n(&seq.events[i]["at"]);
+    if events.windows(2).any(|p| at(p[0]) > at(p[1])) {
+        return json!({"status":"clock_reversal"});
+    }
+    let cutoff = split.checked_sub(1).map(|j| at(events[j]));
     let mut train = Tables::default();
     let mut seen = Set::new();
     for &i in &events[..split] {
@@ -314,7 +319,13 @@ fn holdout(seq: &Series) -> V {
         let e = seq.events[i];
         let c = &e["decision"];
         let Some(k) = Key::parse(c) else { continue };
-        if seen.contains(session(e)) {
+        if seen.contains(session(e))
+            || cutoff.is_some_and(|t| {
+                c["seconds"]
+                    .as_i64()
+                    .is_none_or(|delay| delay < 0 || at(i).saturating_sub(delay) <= t)
+            })
+        {
             continue;
         }
         sessions.insert(session(e));

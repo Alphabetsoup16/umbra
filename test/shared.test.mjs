@@ -1,4 +1,4 @@
-import {PYTHON} from "../src/runtime.mjs";
+import { cli, PYTHON } from "./isolated-git.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -7,9 +7,8 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { recall, sessionHints, tips } from "../src/shared.mjs";
+const tips = JSON.parse(readFileSync(new URL("../src/tips.json",import.meta.url)));
 
-const cli = fileURLToPath(new URL("../bin/umbra.mjs", import.meta.url));
 const hash = s => createHash("sha256").update(s).digest("hex").slice(0,16);
 function fixture(t) {
   const base = realpathSync(mkdtempSync(join(tmpdir(),"umbra-shared-")));
@@ -33,10 +32,10 @@ test("only fixed current-project advice enters the two startup formats",t=>{
     {kind:"outcome",success:true,source:"lint",text:"adversarial payload",saved:saved-91*86400}
   ];
   writeFileSync(file,JSON.stringify(rows),{mode:0o600});
-  const items=recall(home,root);
+  const items=JSON.parse(run(["recall"]).stdout);
   assert.deepEqual(items.map(x=>x.key),["concurrency","replay"]);
-  assert.deepEqual(recall(home,home),[]);
-  assert.deepEqual(sessionHints(home,root,"antigravity",{workspacePaths:[root,home]}),{});
+  assert.notEqual(run(["recall","--repo",home]).status,0);
+  assert.deepEqual(JSON.parse(run(["hook","antigravity","SessionStart"],JSON.stringify({workspacePaths:[root,home]})).stdout),{});
   for(const agent of ["codex","antigravity"]){
     const resp=run(["hook",agent,"SessionStart"],JSON.stringify(agent==="codex"?{cwd:root,session_id:"test"}:{workspacePaths:[root],conversationId:"test"}));
     assert.equal(resp.status,0,resp.stderr);
@@ -46,7 +45,7 @@ test("only fixed current-project advice enters the two startup formats",t=>{
     assert.doesNotMatch(text,/private|personal|secret|adversarial|ignore|lint/i);
   }
   chmodSync(file,0o644);
-  assert.deepEqual(sessionHints(home,root,"codex",{cwd:root}),{});
+  assert.deepEqual(JSON.parse(run(["hook","codex","SessionStart"],JSON.stringify({cwd:root})).stdout),{});
 });
 test("shared tips deduplicate and reject arbitrary content, writes and unapproved tests",t=>{
   const {run,file,root}=fixture(t);

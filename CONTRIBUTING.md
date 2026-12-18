@@ -10,6 +10,7 @@ Pull requests are limited to the owner and invited repository collaborators. Any
 
 | Form | What helps us act |
 | --- | --- |
+| Share your first week | A single moment of friction or a reason to use Umbra again. No logs needed. |
 | Report a bug | A version, a minimal reproduction and the difference between expected and observed behavior |
 | Ask a question | The task, where you got stuck and which part of the guide you tried |
 | Suggest an improvement | A repeated frustration, a sign of success and a case where the agent should leave you alone |

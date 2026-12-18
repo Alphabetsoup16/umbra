@@ -6,6 +6,7 @@
 
 | What you have | First step |
 | --- | --- |
+| Homebrew on Apple Silicon | [Install from the source formula](../README.md#install-with-homebrew) |
 | A reviewed macOS binary ZIP | [Verify and install the package](release.md#try-the-private-package) |
 | A source checkout | [Build and test the executable](#rust-launcher) |
 | An existing installation | Run `umbra doctor --setup` to compare files with the running build. |
@@ -30,7 +31,7 @@ In a new session ask “Check my Umbra setup without changing it.” Review the 
 
 Read [privacy and removal](privacy.md) first. The installer detects clients by their directories at `~/.codex`, `~/.gemini/config` and `~/.claude`. If none exist, setup offers only the launcher. Initialize a missing client and rerun the preview to add it later.
 
-**Preview** from the stable installation path. This lists intended changes without writing files.
+**Preview** from the stable installation path. The examples below use a manual installation. With Homebrew, substitute `/opt/homebrew/opt/umbra/bin/umbra` for `~/.local/lib/umbra/umbra-native`. This lists intended changes without writing files.
 
 ```sh
 ~/.local/lib/umbra/umbra-native setup
@@ -47,7 +48,7 @@ Read [privacy and removal](privacy.md) first. The installer detects clients by t
 
 **Undo** with `umbra setup --remove` for a preview, then `umbra setup --remove --apply` after review. If a managed file has changed, stop and reconcile the difference. Keep `~/.local/share/umbra/installation.json` private. It can hold original settings across multiple installs. Removal leaves history and approvals intact.
 
-**Upgrading from Node.** Some older installs backed up a link to the original checkout. Keep that checkout available. The removal preview shows the exact target. Check that you still trust that checkout and its dependencies before restoring the link. The native installer accepts only a user-owned, executable copy of the known Node launcher under your home directory with safe parent directories. If validation fails, stop and review the original checkout and installation record. Never replace the backup just to make the check pass.
+**Upgrading from Node.** Some older installs backed up a link to the original checkout. Keep that checkout available. If it has migrated to native Umbra and the retired launcher and JavaScript CLI are both absent, removal previews the missing link and removes only the managed launcher and integrations. No broken link is recreated. The removal preview shows the exact target. Check that you still trust that checkout and its dependencies before restoring the link. The native installer accepts only a user-owned, executable copy of the known Node launcher under your home directory with safe parent directories. If validation fails, stop and review the original checkout and installation record. Never replace the backup just to make the check pass.
 
 The experimental [Claude Code adapter](../integrations/claude/hooks.json) merges command hooks into the default [user settings](https://code.claude.com/docs/en/settings). Verify the five events in [the hook inspector](https://code.claude.com/docs/en/hooks). Managed edit conflicts cover Edit, Write and NotebookEdit. Shell writes and custom tools can bypass these checks.
 
@@ -214,7 +215,7 @@ Only use `umbra audit --public npm:decimal.js@10.6.0` (also PyPI or Go) for an e
 
 See the [bounded verification guide](../formal/README.md) for the writer and shared check state machines, generated lifecycle diagram and optional trace checks. Run these when changing lease, recovery or publication behavior.
 
-Follow the [design guide](../DESIGN.md) for voice, diagrams and examples. When behavior changes, update the affected reference and check the example in the same change. In a full checkout, `npm test` starts with an offline check of local links, command coverage, diagrams and Predict review criteria. Run `python3 -IB docs/check.py` for that check alone. The scoped shared Node runner excludes documentation.
+Follow the [design guide](../DESIGN.md) for voice, diagrams and examples. When behavior changes, update the affected reference and check the example in the same change. In a full checkout, `npm test` starts with an offline check of local links, command coverage, diagrams and Predict review criteria. Run `python3 -IB docs/check.py` for that check alone. The scoped shared Node runner excludes documentation. The integration tests use the installed native executable. Set `UMBRA_TEST_CLI` to the absolute path of a freshly built executable to test a candidate. Umbra’s own scoped suite binds approval to the native executable digest as well as its tracked inputs. A different binary requires review.
 
 To measure the installed native binary, run `python3 -IB scripts/bench.py` on a trusted checkout. It creates and removes a synthetic repository with isolated stores. Two warm-ups precede twelve timed read hooks. Compare medians on the same machine under similar load. Peak child RSS includes fixture setup and excludes the parent. Store bytes are logical file sizes. These measurements cannot estimate time saved during real tasks. The regression suite checks Git call counts and nested checkout attribution without a timing cutoff.
 
@@ -248,7 +249,7 @@ To exercise all four guests after provisioning, run `python3 -IB test/test_execu
 
 ## Rust launcher
 
-Hooks, ownership, search, recovery, test coordination and Predict run in one executable. Predict stays in shadow mode. Viewing a forecast marks it exposed. For synthetic events use a disposable home and store outside your real projects.
+Hooks, ownership, search, recovery, test coordination and Predict run in one executable. [Automatic hints](predict.md#automatic-hints) require managed mode. Viewing a forecast marks it exposed. For synthetic events use a disposable home and store outside your real projects.
 
 | Operation | Extra runtime |
 | --- | --- |
@@ -257,7 +258,7 @@ Hooks, ownership, search, recovery, test coordination and Predict run in one exe
 | Public advisory lookup | System curl for explicitly supplied public package pins. Ordinary audit reads the local cache. |
 | Papers, structure and verification | Python and the appropriate installed Hermes plugins |
 
-Node and Python support reference tests and optional integrations. The core launcher runs the native executable directly. The older Node installer remains available for compatibility with legacy backups.
+The native executable owns installation and rollback, including recognition of the original launcher. Node runs test fixtures and the structured test reporter. Python supports validation and optional integrations.
 
 Run from a reviewed checkout with the [build prerequisites](../README.md#try-it). Choose one command.
 

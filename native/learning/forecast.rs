@@ -166,13 +166,13 @@ impl Frame<'_> {
         old: &V,
         current: &V,
         refs: &mut Vec<V>,
-        exposed: bool,
+        withheld: bool,
     ) -> Result<V> {
-        if current.is_null() {
+        if withheld || current.is_null() {
             return Ok(json!([]));
         }
         let source = s(&current[0]);
-        if !exposed && old[0] != source && age(self.t, &old[1], 300) {
+        if old[0] != source && age(self.t, &old[1], 300) {
             self.learn(
                 goal,
                 &format!("file/{}", s(&old[0])),

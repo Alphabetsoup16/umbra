@@ -32,6 +32,13 @@ def check(binary, root):
         def setup(*args, **kw):
             return run(native, "setup", *args, **kw)
 
+        # The demo works before setup, even outside Git. No dependencies or files.
+        before = set(home.rglob("*"))
+        assert "MATCH" in run(native, "demo")
+        assert "MISS" in run(native, "demo", "--edit")
+        assert run(native, "demo", "--html") == (Path(__file__).resolve().parents[1]/"docs/demo.html").read_text()
+        run(native,"demo","--write",code=2)
+        assert set(home.rglob("*")) == before
         run(native, "doctor", "--setup", code=1)
         setup()
         assert not cli.exists() and not ledger.parent.exists()
@@ -43,6 +50,11 @@ def check(binary, root):
         run("git", "-c", "user.name=Fixture", "-c", "user.email=f@example.invalid",
             "commit", "--allow-empty", "-qm", "initial")
         assert json.loads(run(cli, "predict", "--stats", "--json"))["mode"] == "shadow"
+        assert "Eligible 0" in run(cli,"predict","--summary")
+        assert json.loads(run(cli,"predict","--summary","--json"))["by_host"] == {}
+        run(cli,"predict","--off")
+        assert not run(cli,"predict","--summary",code=2)
+        run(cli,"predict","--shadow")
         config.parent.mkdir()
         plugin.parent.mkdir(parents=True)
         claude.parent.mkdir()
@@ -100,10 +112,7 @@ def check(binary, root):
             "fixture", native, code=1)
         assert not cli.exists() and config.read_text() == prior and not ledger.exists()
         assert len(list(config.parent.glob(".umbra-*.tmp"))) == 1
-        # Check the prior installer's real format, including JS hashing and quoting.
-        node = shutil.which("node")
-        subprocess.run([node, Path(__file__).resolve().parent / "install.mjs"], cwd=home,
-                       env=env, check=True, capture_output=True, timeout=15)
+        setup("--apply")
         run(native, "doctor", "--setup")
         setup("--remove", "--apply")
         assert config.read_text() == prior and not cli.exists()
@@ -115,10 +124,10 @@ def check(binary, root):
             profile = Path(single).resolve()
             env.update(HOME=str(profile), UMBRA_HOME=str(profile/"isolated"))
             code = profile / "old checkout"
-            source = Path(__file__).resolve().parents[1]
-            for folder in ("bin", "integrations", "scripts"):
-                shutil.copytree(source / folder, code / folder)
             entry = code / "bin/umbra.mjs"
+            entry.parent.mkdir(parents=True)
+            entry.write_bytes(b'#!/usr/bin/env node\nimport { main } from "../src/cli.mjs";\n\nmain();\n')
+            entry.chmod(0o700)
             launcher = profile / ".local/bin/umbra"
             app = profile / ".local/lib/umbra/umbra-native"
             record = profile / ".local/share/umbra/installation.json"
@@ -128,13 +137,20 @@ def check(binary, root):
             launcher.parent.mkdir(parents=True)
             app.parent.mkdir(parents=True)
             shutil.copy2(native, app)
+            # Refuse unmanaged links. Then model an existing native installation
+            # whose rollback record was written by the retired installer.
             launcher.symlink_to(entry)
-            run(node, code / "scripts/install.mjs")
+            run(app, "setup", "--apply",code=1)
+            assert launcher.readlink()==entry
+            launcher.unlink()
+            run(app, "setup", "--apply")
             assert not launcher.is_symlink()
             old = record.read_bytes()
             saved = json.loads(old)
             item = next(r for r in saved if r["file"] == str(launcher))
-            assert item["before"] == {"link": str(entry)}
+            item["before"] = {"link":str(entry)}
+            old=json.dumps(saved).encode()
+            record.write_bytes(old)
             run(launcher, "doctor", "--setup")
             assert record.read_bytes() == old
             for bad in (str(hooks), "../bin/umbra.mjs", str(code/"missing/bin/umbra.mjs")):
@@ -152,7 +168,20 @@ def check(binary, root):
             original = entry.read_bytes()
             entry.write_text("changed")
             run(app, "setup", "--remove", "--apply", code=1)
+            entry.unlink()
+            run(app,"doctor","--setup",code=1)
+            source=Path(__file__).resolve().parents[1]
+            (code/"native").mkdir()
+            for name in ("Cargo.toml","native/setup.rs"):
+                shutil.copyfile(source/name,code/name)
+            run(app,"doctor","--setup")
+            assert "No obsolete link" in run(app,"setup","--remove")
+            assert record.read_bytes()==old and not launcher.is_symlink()
+            entry.symlink_to(hooks)
+            run(app,"setup","--remove","--apply",code=1)
+            entry.unlink()
             entry.write_bytes(original)
+            entry.chmod(0o700)
             assert record.read_bytes() == old
             assert str(entry) in run(app, "setup", "--remove")
             assert not launcher.is_symlink()
@@ -163,5 +192,12 @@ def check(binary, root):
             run(app, "setup", "--remove", "--apply")
             assert launcher.is_symlink() and launcher.readlink() == entry
             assert hooks.read_text() == prior and not record.exists()
+            launcher.unlink()
+            entry.unlink()
+            run(app,"setup","--apply")
+            record.write_bytes(old)
+            run(app,"setup","--remove","--apply")
+            assert hooks.read_text()==prior and not record.exists()
+            assert not launcher.exists() and not launcher.is_symlink()
             assert not (profile / ".gemini").exists() and not (profile / ".claude").exists()
     print("Packaged CLI setup, drift, upgrade, migration and removal passed")

@@ -1,12 +1,12 @@
+import {copyFileSync,realpathSync} from "node:fs";
+import { cli as CLI } from "./isolated-git.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 
-const CLI = fileURLToPath(new URL("../bin/umbra.mjs", import.meta.url));
 
 const GIT_BIN = existsSync("/usr/bin/git") ? "/usr/bin/git" : "git";
 
@@ -572,22 +572,22 @@ test("parallel prompts and edits survive rotation and committed batch replay", a
   assert.equal(readFileSync(statePath, "utf8"), "{");
 });
 
-// Installer unit tests run independently of Cargo. The cross-runtime suite
-// separately exercises the real release executable through its launcher.
 function installFixture(home) {
   const file = path.join(home, ".local/lib/umbra/umbra-native");
   mkdirSync(path.dirname(file), {recursive:true});
-  writeFileSync(file, '#!/bin/sh\n[ "$1" = "--version" ]\n', {mode:0o700});
+  copyFileSync(CLI, file);
+  return (...args) => spawnSync(file, ["setup",
+    ...(args.includes("--rollback") ? ["--remove"] : []),
+    ...(args.includes("--dry-run") ? [] : ["--apply"])],
+    {env:{HOME:home,UMBRA_LAB:home}, encoding:"utf8"});
 }
 
 test("installer preserves existing hooks, quotes paths and safely reverses a repeat install", t => {
   const base = mkdtempSync(path.join(os.tmpdir(), "umbra-install-"));
   t.after(() => rmSync(base, { recursive: true, force: true }));
-  const HOME = path.join(base, "Test User's Home");
-  installFixture(HOME);
-  const installer = fileURLToPath(new URL("../scripts/install.mjs", import.meta.url));
-  const env = { ...process.env, HOME };
-  const run = (...args) => spawnSync(process.execPath, [installer, ...args], { env, encoding: "utf8" });
+  const HOME = path.join(realpathSync(base), "Test User's Home");
+  const env={HOME,UMBRA_LAB:HOME};
+  const run = installFixture(HOME);
   const bin = path.join(HOME, ".local/bin/umbra");
   const codex = path.join(HOME, ".codex/hooks.json");
   const ag = path.join(HOME, ".gemini/config/plugins/umbra/hooks.json");
@@ -610,15 +610,15 @@ test("installer preserves existing hooks, quotes paths and safely reverses a rep
   const matcher = original.hooks.PostToolUse[0].matcher;
   assert.ok(matcher.includes("exec_command"));
   const legacy = "apply_patch|Write|Edit|write_file|edit_file|create_file|Bash|shell";
-  for (const [old, expected, shared] of [[legacy, matcher, false], ["custom", "custom", false], [legacy, legacy, true]]) {
+  for (const [old, shared] of [[legacy, false], ["custom", false], [legacy, true]]) {
     const copy = JSON.parse(saved);
     const group = copy.hooks.PostToolUse[0];
     group.matcher = old;
     if (shared) group.hooks.push({ type: "command", command: "echo keep" });
     writeFileSync(codex, JSON.stringify(copy));
     const preview = run("--dry-run");
-    assert.equal(preview.status, 0);
-    assert.equal(preview.stdout.includes(codex), old !== expected);
+    assert.equal(preview.status, 1);
+    assert.match(preview.stderr,/Changed since installation/);
     assert.equal(JSON.parse(read(codex)).hooks.PostToolUse[0].matcher, old);
   }
   writeFileSync(codex, saved);
@@ -633,8 +633,8 @@ test("installer preserves existing hooks, quotes paths and safely reverses a rep
     if (shared) group.hooks.push({type:"command",command:"echo keep"});
     writeFileSync(ag,JSON.stringify(copy));
     const preview = run("--dry-run");
-    assert.equal(preview.status,0);
-    assert.equal(preview.stdout.includes(ag),!shared && old === oldAg);
+    assert.equal(preview.status,1);
+    assert.match(preview.stderr,/Changed since installation/);
     assert.equal(JSON.parse(read(ag)).umbra.PostToolUse[0].matcher,old);
     if (!shared && old === oldAg) assert.notEqual(run().status,0,"preserve installer drift guard");
   }
@@ -663,15 +663,13 @@ test("installer preserves existing hooks, quotes paths and safely reverses a rep
 });
 
 test("clean home installs CLI alone, detects each host later and keeps the original rollback", t => {
-  const HOME = mkdtempSync(path.join(os.tmpdir(), "umbra-clean-"));
+  const HOME = realpathSync(mkdtempSync(path.join(os.tmpdir(), "umbra-clean-")));
   t.after(() => rmSync(HOME, { recursive: true, force: true }));
-  installFixture(HOME);
-  const installer = fileURLToPath(new URL("../scripts/install.mjs", import.meta.url));
-  const run = (...args) => spawnSync(process.execPath, [installer, ...args], { env:{HOME}, encoding:"utf8" });
+  const run = installFixture(HOME);
   const bin = path.join(HOME, ".local/bin/umbra");
   const codex = path.join(HOME, ".codex/hooks.json");
   const ag = path.join(HOME, ".gemini/config/plugins/umbra/hooks.json");
-  assert.match(run("--dry-run").stdout, /no detected hosts/);
+  assert.doesNotMatch(run("--dry-run").stdout, /Detected |Account-wide hooks/);
   assert.ok(!existsSync(bin));
   assert.equal(run().status, 0);
   assert.ok(existsSync(bin) && !existsSync(codex) && !existsSync(ag));
@@ -702,37 +700,6 @@ test("clean home installs CLI alone, detects each host later and keeps the origi
   assert.equal(run("--rollback").status, 0);
   assert.equal(readFileSync(settings,"utf8"),previous);
   assert.ok(!existsSync(bin) && !existsSync(codex) && !existsSync(ag));
-});
-
-test("alpha note emits aggregate counters only and refuses paused collection", t => {
-  const home = mkdtempSync(path.join(os.tmpdir(), "umbra-report-"));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const cwd = path.join(home, "PRIVATE_PROJECT");
-  mkdirSync(cwd);
-  execFileSync(GIT_BIN, ["init", "-q"], { cwd });
-  execFileSync(GIT_BIN, ["-c","user.name=Test","-c","user.email=test@example.invalid","commit","--allow-empty","-qm","initial"],{cwd});
-  const env = { ...process.env, HOME:home, UMBRA_HOME:path.join(home, "store") };
-  const report = fileURLToPath(new URL("../scripts/alpha.mjs", import.meta.url));
-  const note = () => execFileSync(process.execPath, [report], {cwd, env, encoding:"utf8"});
-  // A clean home must never reach the user's installed binary.
-  const missing = spawnSync(process.execPath,[report],{cwd,env,encoding:"utf8"});
-  assert.equal(missing.status,1);
-  assert.equal(missing.stdout,"");
-  const binary = path.join(home,".local/lib/umbra/umbra-native");
-  mkdirSync(path.dirname(binary),{recursive:true});
-  symlinkSync(CLI,binary);
-  assert.match(note(), /Eligible 0/);
-  const args = ["--host","codex","--session","PRIVATE_SESSION","--context"];
-  const receipt = runCli(["event","SessionStart",...args], {cwd,env,input:JSON.stringify({prompt:"Review PRIVATE_REQUEST"})});
-  assert.equal(receipt.status,0);
-  const output = note();
-  assert.match(output,/codex · events 1/);
-  assert.match(output,/Accuracy unmeasured/);
-  assert.doesNotMatch(output,/PRIVATE|prompt|path|session_id|grants|preferences/i);
-  assert.equal(runCli(["predict","--off"],{cwd,env}).status,0);
-  const denied = spawnSync(process.execPath,[report],{cwd,env,encoding:"utf8"});
-  assert.equal(denied.status,1);
-  assert.equal(denied.stdout,"");
 });
 
 test("paused prediction keeps prompts, identity and legacy session names out of new Git metadata", t => {
@@ -794,15 +761,7 @@ test("read hook asks Git only for the checkout root and records the nested proje
   });
   assert.equal(result.status,0,result.stderr);
   assert.deepEqual(JSON.parse(result.stdout),{});
-  // Rust clears trace variables on every Git subprocess. The legacy JS
-  // frontend passes them through only for the initial root lookup.
-  if (!CLI.endsWith(".mjs")) {
-    assert.equal(existsSync(trace),false);
-  } else {
-    const calls = readFileSync(trace,"utf8").trim().split("\n").map(line=>JSON.parse(line))
-      .filter(entry=>entry.event==="start").map(entry=>entry.argv.slice(1));
-    assert.deepEqual(calls,[["rev-parse","--show-toplevel"]]);
-  }
+  assert.equal(existsSync(trace),false);
   for (const [cwd,count] of [[nested,1],[repo,0]]) {
     const report = runCli(["predict","--stats","--json"],{cwd,env});
     assert.equal(report.status,0,report.stderr);

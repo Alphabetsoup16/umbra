@@ -288,7 +288,14 @@ pub(super) fn postgres<T>(
             cmd.env("POSTGRES_PASSWORD", secret);
         }
         let (code, bytes) =
-            execution::supervised(cmd, Duration::from_secs(timeout), 1 << 20, &|| pulse(clean))?;
+            execution::supervised(cmd, false, Duration::from_secs(timeout), 1 << 20, &|| {
+                if clean {
+                    let _ = pulse(true);
+                    Ok(())
+                } else {
+                    pulse(false)
+                }
+            })?;
         if code == 0 {
             Ok(Some(String::from_utf8(bytes)?.trim().to_owned()))
         } else {

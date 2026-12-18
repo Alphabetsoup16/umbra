@@ -272,8 +272,9 @@ fn restore(cp: &Point, current: &str) -> Result<()> {
         ],
     )?;
     let index = Index::create()?;
-    index.run(repo, &["read-tree", &cp.tree])?;
-    let ignored = git(
+    // Match the safety tree, even when the real index force-tracks an ignored file.
+    index.run(repo, &["read-tree", current])?;
+    let ignored = index.run(
         repo,
         &[
             "ls-files",
@@ -304,6 +305,7 @@ fn restore(cp: &Point, current: &str) -> Result<()> {
             }
         }
     }
+    index.run(repo, &["read-tree", &cp.tree])?;
     let head = git(repo, &["rev-parse", "--verify", "HEAD"])?;
     let (name, sha) = snapshot(repo, current, &head, true)?;
     println!("Safety snapshot saved at {name} ({}).", &sha[..8]);
