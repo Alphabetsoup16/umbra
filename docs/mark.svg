@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="96" height="96" role="img" aria-labelledby="title description">
+<title id="title">Umbra</title>
+<desc id="description">A mint U curves toward an apricot dot, with a periwinkle arc above it.</desc>
+<rect fill="#10192b" width="120" height="120" rx="28"/><g transform="translate(10 10)">
+<path fill="#74ebd3" d="M12 31v21a38 38 0 0 0 76 0V31L72 47v5a22 22 0 0 1-44 0V15Z"/>
+<path fill="#99b7f5" d="M36 34V12a40 40 0 0 1 29 1L52 26a26 26 0 0 0-16 8Z"/>
+<circle cx="75" cy="24" r="8" fill="#ffc397"/>
+</g></svg>

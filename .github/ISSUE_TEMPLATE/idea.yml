@@ -1,0 +1,22 @@
+name: Suggest an improvement
+description: Describe a workflow where Umbra could help or stay out of the way.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keep examples fictional. Omit real prompts, paths, transcripts and credentials.
+        For a potential vulnerability or privacy leak, follow SECURITY.md instead.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to accomplish?
+      description: Describe the moment you lose time or need to correct the agent.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: How would you know it helped?
+      description: A concrete before-and-after example is enough. Mention when Umbra should stay silent.
+    validations:
+      required: true

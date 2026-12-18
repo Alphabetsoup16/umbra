@@ -1,0 +1,34 @@
+{
+  "live": [
+    "CREATE TABLE IF NOT EXISTS config(project PRIMARY KEY, mode, trusted)",
+    "CREATE TABLE IF NOT EXISTS sessions(project, tree, owner, host, branch, base, state, seen, PRIMARY KEY(project,tree,owner))",
+    "CREATE TABLE IF NOT EXISTS leases(gen INTEGER PRIMARY KEY AUTOINCREMENT, project, tree UNIQUE, owner, branch, base, paths, seen)",
+    "CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, project, key, host, base, started, seen, state, code, tests, skipped, resource, profile text default 'python')",
+    "CREATE INDEX IF NOT EXISTS active ON jobs(state,key)",
+    "CREATE TABLE IF NOT EXISTS tasks(project,tree,branch,base,owner,host,kind,files,seen,PRIMARY KEY(project,tree,owner))",
+    "CREATE TABLE IF NOT EXISTS failures(job INTEGER PRIMARY KEY,tree,branch,locations)",
+    "CREATE TRIGGER IF NOT EXISTS expire_failure AFTER DELETE ON jobs BEGIN DELETE FROM failures WHERE job=old.id; END",
+    "PRAGMA user_version=2"
+  ],
+  "predict": [
+    "CREATE TABLE meta(salt BLOB, paused INTEGER)",
+    "INSERT INTO meta VALUES(randomblob(32),0)",
+    "CREATE TABLE streams(project BLOB, scope BLOB, actor BLOB, host TEXT, seen INTEGER, body TEXT, PRIMARY KEY(scope,actor))",
+    "CREATE INDEX active ON streams(scope,host,seen)",
+    "CREATE TABLE episodes(project BLOB, host TEXT, goal TEXT, action TEXT, outcome TEXT, seen INTEGER, scores TEXT, exposed INTEGER)",
+    "CREATE INDEX recent ON episodes(project,seen)",
+    "CREATE TABLE patterns(project BLOB, host TEXT, goal TEXT, context TEXT, action TEXT, seen INTEGER, weight REAL, PRIMARY KEY(project,host,goal,context,action))",
+    "CREATE INDEX matching ON patterns(project,goal,context,seen)",
+    "CREATE INDEX streams_expiry ON streams(seen)",
+    "CREATE INDEX episodes_expiry ON episodes(seen)",
+    "CREATE INDEX patterns_expiry ON patterns(seen)",
+    "PRAGMA user_version=1"
+  ],
+  "history": [
+    "CREATE TABLE IF NOT EXISTS edit_provenance ( id TEXT PRIMARY KEY NOT NULL, harness TEXT NOT NULL, repo_root TEXT NOT NULL, repo_name TEXT NOT NULL, file_path TEXT NOT NULL, tool_name TEXT NOT NULL, git_branch TEXT NOT NULL DEFAULT '', git_head TEXT NOT NULL DEFAULT '', hunk_headers TEXT NOT NULL DEFAULT '', session_id TEXT NOT NULL, step_idx INTEGER NOT NULL DEFAULT -1, transcript_path TEXT NOT NULL DEFAULT '', prompt_excerpt TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL )",
+    "CREATE TABLE IF NOT EXISTS turn_checkpoints ( id TEXT PRIMARY KEY NOT NULL, harness TEXT NOT NULL, repo_root TEXT NOT NULL, repo_name TEXT NOT NULL, session_id TEXT NOT NULL, turn_num INTEGER NOT NULL, git_ref TEXT NOT NULL, tree_sha TEXT NOT NULL, commit_sha TEXT NOT NULL, base_head TEXT NOT NULL, git_branch TEXT NOT NULL DEFAULT '', changed_files TEXT NOT NULL DEFAULT '', prompt_excerpt TEXT NOT NULL DEFAULT '', transcript_path TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL )",
+    "CREATE INDEX IF NOT EXISTS edits_by_repo ON edit_provenance(repo_root,created_at)",
+    "CREATE INDEX IF NOT EXISTS checkpoints_by_repo ON turn_checkpoints(repo_root,created_at)",
+    "PRAGMA user_version=1"
+  ]
+}

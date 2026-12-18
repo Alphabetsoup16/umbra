@@ -1,0 +1,11 @@
+{
+  "regression": "Reproduce the bug on the original and test the fix with a valid control.",
+  "boundary": "Test the exact limit and values immediately above and below it.",
+  "concurrency": "Check cancellation, duplicate requests and competing operations with deterministic schedules.",
+  "contract": "Verify observable behavior against the documented contract and real callers.",
+  "validation": "Include empty, malformed and unexpected inputs.",
+  "compatibility": "Check other callers and supported runtime versions before changing an interface.",
+  "mutation": "Challenge the changed condition and check its opposite.",
+  "lint": "Run the local language checks on changed files.",
+  "replay": "Rerun the previously failing property and its full suite before accepting a repair."
+}

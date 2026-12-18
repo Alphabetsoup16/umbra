@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="450" viewBox="0 0 1000 450" role="img" aria-labelledby="title desc">
+  <!-- model-sha256 26a119fbdf490b91a854a08ba48b6cf22b58e1c3b757a7d38c040c24bed228c5 -->
+  <title id="title">Writer and shared check lifecycles</title>
+  <desc id="desc">Each row shows a source phase, the action and the resulting phase. Only changes of phase are included.</desc>
+  <rect width="1000" height="450" rx="20" fill="#10192b"/>
+  <g font-family="Helvetica Neue,Arial,sans-serif" font-size="21" fill="#edf3fd">
+    <path d="M500 38V361 M40 380H960" stroke="#314059"/>
+    <text x="40" y="55" fill="#74ebd3" font-weight="bold" letter-spacing="3" font-size="17">WRITER</text>
+    <g transform="translate(40 108)">
+      <text>Free</text><text x="315">Held</text>
+      <path d="M135 1H290l-7 -5m7 5l-7 5" stroke="#74ebd3" fill="none" stroke-width="2"/>
+      <text x="212" y="-8" text-anchor="middle" font-size="17" fill="#74ebd3">Claim</text>
+    </g>
+    <g transform="translate(40 166)">
+      <text>Held</text><text x="315">Expired</text>
+      <path d="M135 1H290l-7 -5m7 5l-7 5" stroke="#74ebd3" fill="none" stroke-width="2"/>
+      <text x="212" y="-8" text-anchor="middle" font-size="17" fill="#74ebd3">Expire</text>
+    </g>
+    <g transform="translate(40 224)">
+      <text>Held</text><text x="315">Free</text>
+      <path d="M135 1H290l-7 -5m7 5l-7 5" stroke="#74ebd3" fill="none" stroke-width="2"/>
+      <text x="212" y="-8" text-anchor="middle" font-size="17" fill="#74ebd3">Release</text>
+    </g>
+    <g transform="translate(40 282)">
+      <text>Expired</text><text x="315">Free</text>
+      <path d="M135 1H290l-7 -5m7 5l-7 5" stroke="#74ebd3" fill="none" stroke-width="2"/>
+      <text x="212" y="-8" text-anchor="middle" font-size="17" fill="#74ebd3">Recover</text>
+    </g>
+    <text x="530" y="55" fill="#99b7f5" font-weight="bold" letter-spacing="3" font-size="17">CHECKS</text>
+    <g transform="translate(530 108)">
+      <text>Idle</text><text x="315">Running</text>
+      <path d="M135 1H290l-7 -5m7 5l-7 5" stroke="#99b7f5" fill="none" stroke-width="2"/>
+      <text x="212" y="-8" text-anchor="middle" font-size="17" fill="#99b7f5">Start</text>
+    </g>
+    <g transform="translate(530 166)">
+      <text>Running</text><text x="315">Abandoned</text>
+      <path d="M135 1H290l-7 -5m7 5l-7 5" stroke="#99b7f5" fill="none" stroke-width="2"/>
+      <text x="212" y="-8" text-anchor="middle" font-size="17" fill="#99b7f5">Abandon</text>
+    </g>
+    <g transform="translate(530 224)">
+      <text>Running</text><text x="315">Passed</text>
+      <path d="M135 1H290l-7 -5m7 5l-7 5" stroke="#99b7f5" fill="none" stroke-width="2"/>
+      <text x="212" y="-8" text-anchor="middle" font-size="17" fill="#99b7f5">Publish</text>
+    </g>
+    <g transform="translate(530 282)">
+      <text>Abandoned</text><text x="315">Running</text>
+      <path d="M135 1H290l-7 -5m7 5l-7 5" stroke="#99b7f5" fill="none" stroke-width="2"/>
+      <text x="212" y="-8" text-anchor="middle" font-size="17" fill="#99b7f5">Start</text>
+    </g>
+    <g transform="translate(530 340)">
+      <text>Passed</text><text x="315">Running</text>
+      <path d="M135 1H290l-7 -5m7 5l-7 5" stroke="#99b7f5" fill="none" stroke-width="2"/>
+      <text x="212" y="-8" text-anchor="middle" font-size="17" fill="#99b7f5">Start</text>
+    </g>
+    <text x="40" y="421" font-size="20" fill="#a2b5cc">Only phase changes appear here. A second caller can join a running job without starting another.</text>
+  </g>
+</svg>

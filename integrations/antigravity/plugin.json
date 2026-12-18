@@ -1,0 +1,11 @@
+{
+  "name": "umbra",
+  "displayName": "Umbra",
+  "version": "0.14.0",
+  "description": "Local prediction for coding agents. Compare forecasts with real work in shadow mode and inspect the evidence behind each change.",
+  "suggestedPrompts": [
+    "Why was this file changed recently? Check umbra provenance",
+    "Show my recent umbra turn checkpoints in this repo and diff the last turn",
+    "Search umbra memory for past edits related to this feature"
+  ]
+}

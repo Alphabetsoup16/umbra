@@ -1,0 +1,63 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{UMBRA_BIN}} hook codex SessionStart",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{UMBRA_BIN}} hook codex UserPromptSubmit",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "apply_patch|Write|Edit|write_file|edit_file|create_file|Bash|shell|exec_command|shell_command|Read|Grep|Glob|read_file|search_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{UMBRA_BIN}} hook codex PostToolUse",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{UMBRA_BIN}} hook codex Stop",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "apply_patch|Write|Edit|write_file|edit_file|create_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{UMBRA_BIN}} hook codex PreToolUse",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

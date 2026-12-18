@@ -1,0 +1,16 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "umbra",
+  "version": "0.14.0",
+  "description": "Check Umbra installation, review local data retention and connect a coding agent.",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Umbra",
+        "shortDescription": "Check your setup before connecting an agent",
+        "developerName": "Umbra",
+        "defaultPrompt": ["Check my Umbra setup without changing it."]
+      }
+    }
+  }
+}

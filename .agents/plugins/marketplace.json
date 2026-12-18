@@ -1,0 +1,11 @@
+{
+  "name": "umbra-local",
+  "plugins": [
+    {
+      "name": "umbra",
+      "source": { "source": "local", "path": "./plugins/umbra" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}

@@ -1,0 +1,632 @@
+//! Silent local observations. All persistent identifiers are keyed before entering step.
+//! Live and cold predictions share the transition logic, never the database.
+use crate::{
+    Result,
+    predict::token,
+    store::{self, Scope},
+};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value as V, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+mod decision;
+mod forecast;
+mod input;
+mod shadow;
+const DAY: i64 = 86400;
+pub(crate) const TOOLS: [&str; 5] = ["search", "inspect", "edit", "attempt", "check"];
+fn s(v: &V) -> &str {
+    v.as_str().unwrap_or_default()
+}
+fn n(v: &V) -> i64 {
+    v.as_i64().unwrap_or_default()
+}
+fn arr(v: &V) -> &[V] {
+    v.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+fn words(v: &V) -> Vec<&str> {
+    arr(v).iter().filter_map(V::as_str).collect()
+}
+fn has(v: &V, k: &str) -> bool {
+    arr(v).iter().any(|x| x == k)
+}
+fn age(t: i64, v: &V, max: i64) -> bool {
+    v.as_i64().is_some_and(|x| (t - max..=t).contains(&x))
+}
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+// Preserve in-flight deduplication across upgrades. Unlike actor IDs, the
+// compatibility fingerprint hashes structured arrays and booleans.
+fn fingerprint(project: &[u8], data: V) -> Result<String> {
+    use blake2::{
+        Blake2bMac,
+        digest::{Mac, consts::U16},
+    };
+    let mut mac = Blake2bMac::<U16>::new_from_slice(project).map_err(|_| "salt")?;
+    mac.update(crate::grants::canonical(&data).as_bytes());
+    Ok(hex(&mac.finalize().into_bytes()))
+}
+fn id(project: &[u8], values: &[&str]) -> Result<String> {
+    Ok(hex(&token(project, values)?))
+}
+fn fallback<'a>(x: &'a str, y: &'a str) -> &'a str {
+    if x.is_empty() { y } else { x }
+}
+fn append(v: &V, item: V, limit: usize) -> Vec<V> {
+    let a = arr(v);
+    let mut out = a[a.len().saturating_sub(limit - 1)..].to_vec();
+    out.push(item);
+    out
+}
+
+struct Frame<'a> {
+    db: &'a Connection,
+    project: &'a [u8],
+    scope: &'a [u8],
+    host: &'a str,
+    t: i64,
+}
+
+pub fn replay(db: &Connection, e: &V) -> Result<V> {
+    if db.path().is_some_and(|path| !path.is_empty()) {
+        return Err("cold replay requires private memory".into());
+    }
+    let sid = s(&e["sid"]);
+    if e["reset"] == true {
+        db.execute("DELETE FROM streams WHERE actor=?", [sid])?;
+    }
+    let frame = Frame {
+        db,
+        project: b"replay",
+        scope: b"fixture",
+        host: s(&e["host"]),
+        t: n(&e["at"]),
+    };
+    let refs: Vec<_> = arr(&e["refs"]).iter().map(|x| json!([x, ""])).collect();
+    let mut input = json!({"action":e["action"],"intent":e["intent"],"needs":e["needs"],"refs":refs,
+ "edits":e["edits"],"outcome":e["outcome"],"profile":e["profile"],"omit":e["omit"],"preferences":e["preferences"]});
+    if e["tracked"] == true {
+        input["current"] = json!([e["edits"][0], ""]);
+    }
+    Ok(frame
+        .step(sid, &input, true)?
+        .unwrap_or_else(|| json!({"candidate":{},"cold":[]})))
+}
+
+impl Frame<'_> {
+    fn step(&self, actor: &str, e: &V, replay: bool) -> Result<Option<V>> {
+        let Self {
+            db,
+            project,
+            scope,
+            host,
+            t,
+        } = *self;
+        let action = s(&e["action"]);
+        let intent = s(&e["intent"]);
+        let profile = s(&e["profile"]);
+        let outcome = s(&e["outcome"]);
+        let origin = s(&e["origin"]);
+        let request = s(&e["request"]);
+        let restart = e["restart"] == true;
+        let linked = origin == "linked";
+        let continuing = origin != "request" && !linked;
+        let unknown = id(project, &["unassigned", host])?;
+        // A runner receipt can be attributed only when exactly one stream matches.
+        let inferred;
+        let actor = if actor.is_empty() {
+            let mut q=db.prepare("SELECT actor FROM streams WHERE scope=? AND host=? AND actor<>? AND seen BETWEEN ? AND ? AND json_extract(body,'$.closed')=0 LIMIT 2")?;
+            inferred = q
+                .query_map(params![scope, host, unknown, t - 3600, t], |r| {
+                    r.get::<_, String>(0)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            if inferred.len() == 1 {
+                &inferred[0]
+            } else {
+                &unknown
+            }
+        } else {
+            actor
+        };
+        let assigned = actor != unknown;
+        if action == "check" && !assigned {
+            return Ok(None);
+        }
+        let row = db
+            .query_row(
+                "SELECT seen,body FROM streams WHERE scope=? AND actor=?",
+                params![scope, actor],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        let mut st = json!({});
+        let mut seen = 0;
+        if let Some((at, body)) = row {
+            if at > t {
+                return Ok(None);
+            }
+            if at >= t - 3600 {
+                st = serde_json::from_str(&body)?;
+                seen = at;
+            }
+        }
+        if st["closed"] == true && st["exposed"] == true {
+            st = json!({});
+        }
+        if action == "start" && st["goal"].is_string() && e["omit"].is_null() {
+            return Ok(None);
+        }
+        if action == "stop" {
+            if st["goal"].is_string() && st["closed"] != true {
+                if assigned && !replay && st["exposed"] != true {
+                    st["follow"] = self.follow(&st)?;
+                    st.as_object_mut().ok_or("state")?.remove("decision");
+                    if !st["follow"].is_null() {
+                        st["decision"] = self.issue(
+                            "request",
+                            s(&st["request"]),
+                            arr(&st["seq"]).last().map(s).unwrap_or(""),
+                            &st["omit"],
+                            s(&st["follow"]["context"]),
+                            has(&st["gaps"], "check"),
+                        )?;
+                    }
+                }
+                st["closed"] = json!(true);
+                if let Some(obj) = st["shadow"].as_object_mut() {
+                    obj.remove("probe");
+                }
+                db.execute(
+                    "UPDATE streams SET body=? WHERE scope=? AND actor=?",
+                    params![st.to_string(), scope, actor],
+                )?;
+            }
+            return Ok(None);
+        }
+        if linked {
+            st = if st["exposed"] == true {
+                json!({"exposed":true})
+            } else {
+                json!({})
+            };
+        }
+        let omit = if !e["omit"].is_null() {
+            e["omit"].clone()
+        } else {
+            st.get("omit").cloned().unwrap_or(json!([]))
+        };
+        let mut refs = arr(&e["refs"]).to_vec();
+        let edits = &e["edits"];
+        let current = &e["current"];
+        let fp = if replay {
+            String::new()
+        } else {
+            fingerprint(
+                project,
+                json!([
+                    action,
+                    e["intent"],
+                    e["needs"],
+                    refs,
+                    edits,
+                    outcome,
+                    profile,
+                    current,
+                    omit,
+                    if linked {
+                        json!([])
+                    } else {
+                        e["preferences"].clone()
+                    },
+                    e.get("comparison").unwrap_or(&e["request"]),
+                    restart
+                ]),
+            )?
+        };
+        if !replay && action != "check" && st["closed"] != true && st["last"] == fp && t - seen <= 1
+        {
+            return Ok(None);
+        }
+        let exposed = st["exposed"] == true;
+        let blind = assigned && !exposed;
+        // Grade a closed turn before dropping its state at the next task boundary.
+        let mut follow = V::Null;
+        let mut decision = V::Null;
+        if blind && !replay {
+            if origin == "request" && !restart {
+                follow =
+                    self.resolve_follow(&st["follow"], &e["request"], action == "correction")?;
+            }
+            if !st["decision"].is_null() {
+                if origin == "request"
+                    && !follow.is_null()
+                    && !request.is_empty()
+                    && action != "correction"
+                {
+                    decision = self.resolve(&st["decision"], request)?;
+                } else if st["closed"] != true && TOOLS.contains(&action) && origin != "request" {
+                    decision = self.resolve(&st["decision"], action)?;
+                }
+            }
+        }
+        let previous = fallback(s(&st["goal"]), "unknown");
+        let changed = !intent.is_empty() && previous != "unknown" && previous != intent;
+        let boundary = if restart {
+            "task"
+        } else if action == "correction" {
+            "correction"
+        } else if changed {
+            "goal"
+        } else if origin == "request" && st["closed"] == true && !request.is_empty() {
+            "task"
+        } else if st != json!({}) && omit != st["omit"] {
+            "constraints"
+        } else {
+            ""
+        };
+        if !boundary.is_empty() {
+            st = json!({"exposed":exposed});
+        }
+        // Learn only transitions with an observable successor. Previewed streams
+        // retain their exposure marker across resets until the turn closes.
+        let old = fallback(s(&st["goal"]), "unknown");
+        let goal = fallback(intent, old);
+        let signal = fallback(outcome, action);
+        if blind && action != "start" {
+            for ctx in forecast::contexts(&st["seq"]) {
+                self.learn(old, &ctx, action)?;
+            }
+            let trail = arr(&st["trail"]);
+            for (name, steps, seconds) in [("workflow", 3, 300), ("session", 8, 3600)] {
+                if trail.len() >= steps {
+                    let past = &trail[trail.len() - steps];
+                    if age(t, &past[0], seconds) {
+                        self.learn(s(&past[1]), &format!("{name}/{}", s(&past[2])), action)?;
+                    }
+                }
+            }
+        }
+        let (mut scores, mut pending) = forecast::settle(&st["pending"], action, edits, t)?;
+        let mut gaps = vec![];
+        if action == "edit" {
+            gaps.extend(["check", "review"]);
+        }
+        for g in words(&st["gaps"]).into_iter().chain(words(&e["needs"])) {
+            if !has(&omit, g) && !gaps.contains(&g) {
+                gaps.push(g);
+            }
+        }
+        let expected = s(&st["profile"]);
+        if action == "check" {
+            if outcome == "passed" && (expected.is_empty() || profile == expected) {
+                gaps.retain(|g| *g != "check");
+            } else if !gaps.contains(&"check") {
+                gaps.insert(0, "check");
+            }
+        }
+        let direct = refs.len();
+        let last_edit = if action == "edit" {
+            self.companions(goal, &st["last_edit"], current, &mut refs, exposed)?
+        } else {
+            st.get("last_edit").cloned().unwrap_or(json!([]))
+        };
+        let (history, branches) = if blind {
+            self.paths(goal, &st["history"], action, signal, &omit)?
+        } else {
+            (json!([]), json!([]))
+        };
+        let trail = append(&st["trail"], json!([t, goal, signal]), 8);
+        let seq = json!(append(&st["seq"], json!(signal), 3));
+        let (picks, why) = self.forecast(goal, &seq, &gaps, !refs.is_empty(), &omit)?;
+        let files: Vec<_> = refs.iter().map(|v| &v[0]).collect();
+        let mut prediction = picks.clone();
+        if !files.is_empty() {
+            prediction["file"] = json!(files);
+        }
+        let expected_profile = if action == "check" {
+            expected
+        } else {
+            fallback(profile, expected)
+        };
+        if !expected_profile.is_empty() {
+            prediction["profile"] = json!(expected_profile);
+        }
+        let mut shadow = json!({});
+        if !replay {
+            let mut experiment = json!({});
+            if blind {
+                let eligible = action == "edit" && !current.is_null() && arr(edits).len() == 1
+                    || origin == "request"
+                        && direct != 0
+                        && has(&e["needs"], "check")
+                        && !has(&omit, "check");
+                let prior = if st["closed"] == true || origin == "request" {
+                    &V::Null
+                } else {
+                    &st["shadow"]
+                };
+                (shadow, experiment) = self.advance(prior, e, goal, eligible)?;
+            }
+            let issued: Vec<_> = [
+                "next",
+                "immediate",
+                "workflow",
+                "session",
+                "file",
+                "profile",
+            ]
+            .into_iter()
+            .filter(|k| !prediction[*k].is_null())
+            .collect();
+            scores["issued"] = json!(issued);
+            let origin_label = if linked {
+                "tool"
+            } else if !origin.is_empty() {
+                origin
+            } else if action == "check" {
+                "runner"
+            } else if TOOLS.contains(&action) {
+                "tool"
+            } else {
+                "request"
+            };
+            // Keep only categorical inputs known at issue time for chronological replay.
+            let mut v = json!({
+                "decision_v": 1,
+                "sid": id(project,&[&hex(scope),actor])?,
+                "session": id(project,&[actor])?,
+                "intent": e["intent"],
+                "needs": e["needs"],
+                "omit": omit,
+                "refs": files[..direct],
+                "edits": edits,
+                "profile": profile,
+                "tracked": !current.is_null(),
+                "preferences": e["preferences"],
+                "forecast": prediction,
+                "reset": linked||!boundary.is_empty()||st==json!({}),
+                "assigned": assigned,
+                "transition": changed,
+                "branches": branches,
+                "boundary": boundary,
+                "origin": origin_label
+            });
+            if let Some(route) = e.get("route") {
+                v["route"] = route.clone()
+            }
+            if let Some(choice) = e.get("comparison") {
+                v["comparison"] = choice.clone();
+            }
+            if st["closed"] == true {
+                v["resumed"] = json!(true);
+            }
+            if !continuing {
+                v["turn_start"] = json!(true);
+            }
+            if linked {
+                v["linked"] = json!(true);
+            }
+            if !decision.is_null() {
+                v["decision"] = decision;
+            }
+            if experiment != json!({}) {
+                v["experiment"] = experiment;
+            }
+            if !follow.is_null() {
+                v["follow"] = follow;
+            }
+            scores["v3"] = v;
+            db.execute(
+                "INSERT INTO episodes VALUES(?,?,?,?,?,?,?,?)",
+                params![
+                    project,
+                    host,
+                    goal,
+                    action,
+                    outcome,
+                    t,
+                    scores.to_string(),
+                    exposed
+                ],
+            )?;
+        }
+        if picks != json!({}) || !files.is_empty() {
+            pending.push(json!({"at":t,"steps":0,"picks":picks,"base":action,"refs":files}));
+        }
+        let observed = match action {
+            "check" if !replay && (expected.is_empty() || profile != expected) => "inconclusive",
+            "check" => outcome,
+            "edit" => "",
+            _ => s(&st["observed_check"]),
+        };
+        let mut data = json!({
+            "goal": goal,
+            "history": history,
+            "branches": branches,
+            "omit": omit,
+            "trail": trail,
+            "gaps": gaps,
+            "seq": seq,
+            "last": fp,
+            "refs": refs,
+            "direct": direct,
+            "last_edit": last_edit,
+            "profile": expected_profile,
+            "observed_check": observed,
+            "picks": picks,
+            "why": why,
+            "pending": pending[pending.len().saturating_sub(8)..],
+            "closed": false,
+            "exposed": exposed
+        });
+        if !replay {
+            let targets = if !arr(edits).is_empty() {
+                words(edits)
+            } else if direct > 0 {
+                files[..direct].iter().map(|x| s(x)).collect()
+            } else if continuing {
+                words(&st["targets"])
+            } else {
+                vec![]
+            };
+            data["targets"] = json!(targets[..targets.len().min(3)]);
+            data["shadow"] = shadow;
+            if host == "antigravity" && TOOLS.contains(&action) {
+                data["last_operation"] = json!(true);
+            }
+            data["assigned"] = json!(assigned);
+            data["request_seen"] =
+                json!(!continuing || st["request_seen"] == true && st["closed"] != true);
+            data["edited"] = json!(action == "edit" || continuing && st["edited"] == true);
+            data["request"] = if continuing {
+                st["request"].clone()
+            } else {
+                e["request"].clone()
+            };
+            if blind && (origin == "request" || TOOLS.contains(&action)) {
+                data["decision"] = self.issue(
+                    if origin == "request" {
+                        "interaction"
+                    } else {
+                        "agent"
+                    },
+                    goal,
+                    if continuing {
+                        action
+                    } else {
+                        fallback(request, action)
+                    },
+                    &omit,
+                    fallback(observed, "none"),
+                    gaps.contains(&"check"),
+                )?;
+            }
+        }
+        db.execute(
+            "INSERT OR REPLACE INTO streams VALUES(?,?,?,?,?,?)",
+            params![project, scope, actor, host, t, data.to_string()],
+        )?;
+        if !replay {
+            self.trim()?;
+        }
+        Ok(Some(json!({"candidate":prediction,"cold":branches})))
+    }
+
+    fn trim(&self) -> Result<()> {
+        let db = self.db;
+        let t = self.t;
+        for (name, limit, ttl) in [
+            ("streams", 512, 3600),
+            ("episodes", 16000, 7 * DAY),
+            ("patterns", 16000, 90 * DAY),
+        ] {
+            for (filter, at) in [("seen<? ORDER BY seen", t - ttl), ("seen>?", t + 1)] {
+                db.execute(&format!("DELETE FROM {name} WHERE rowid IN (SELECT rowid FROM {name} WHERE {filter} LIMIT 64)"),[at])?;
+            }
+            let count: i64 =
+                db.query_row(&format!("SELECT count(*) FROM {name}"), [], |r| r.get(0))?;
+            if count > limit {
+                db.execute(&format!("DELETE FROM {name} WHERE rowid IN (SELECT rowid FROM {name} ORDER BY seen,rowid LIMIT ?)"),[count-limit+16])?;
+            }
+        }
+        Ok(())
+    }
+
+    fn delivery(&self, accepted: i64, rejected: i64) -> Result<()> {
+        bucket(self.db, self.project, self.host, self.t, accepted, rejected)
+    }
+}
+
+// Use the same bounded, forgettable hourly buckets without changing the
+// episode schema or counting a follower as a second test execution.
+pub(crate) fn reuse(
+    home: &Path,
+    user: &Path,
+    policy: &str,
+    scope: &Scope,
+    host: &str,
+    report: &V,
+) -> Result<()> {
+    if !matches!(
+        host,
+        "human" | "codex" | "antigravity" | "hermes" | "claude"
+    ) || crate::predict::excluded(home, user, policy, &scope.root)
+    {
+        return Ok(());
+    }
+    let rows = report["results"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_else(|| std::slice::from_ref(report));
+    let mut seen = BTreeSet::new();
+    let mut passed = 0;
+    let mut failed = 0;
+    for row in rows {
+        let Some(id) = row["id"].as_i64().filter(|id| *id > 0) else {
+            continue;
+        };
+        if row["source"] != "observed"
+            || !matches!(s(&row["profile"]), "node" | "go" | "python")
+            || !seen.insert(id)
+        {
+            continue;
+        }
+        match (s(&row["state"]), row["exit"].as_i64()) {
+            ("passed", Some(0)) if n(&row["tests"]) > 0 && row["skipped"] == 0 => passed += 1,
+            ("failed", Some(1)) => failed += 1,
+            _ => {}
+        }
+    }
+    if passed + failed == 0 {
+        return Ok(());
+    }
+    let mut conn = store::open(home, "predict", store::uid())?;
+    let db = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let salt: Option<Vec<u8>> = db
+        .query_row("SELECT salt FROM meta WHERE NOT paused", [], |r| r.get(0))
+        .optional()?;
+    if let Some(salt) = salt {
+        bucket(
+            &db,
+            &token(&salt, &[&scope.project])?,
+            &format!("reuse:{host}"),
+            store::now()? as i64,
+            passed,
+            failed,
+        )?;
+    }
+    db.commit()?;
+    Ok(())
+}
+fn bucket(
+    db: &Connection,
+    project: &[u8],
+    host: &str,
+    t: i64,
+    accepted: i64,
+    rejected: i64,
+) -> Result<()> {
+    let hour = t / 3600;
+    db.execute_batch("CREATE TABLE IF NOT EXISTS delivery(project BLOB,host TEXT,hour INTEGER,accepted INTEGER,rejected INTEGER,PRIMARY KEY(project,host,hour))")?;
+    db.execute("INSERT INTO delivery VALUES(?,?,?,?,?) ON CONFLICT(project,host,hour) DO UPDATE SET accepted=accepted+excluded.accepted,rejected=rejected+excluded.rejected",params![project,host,hour,accepted,rejected])?;
+    db.execute(
+        "DELETE FROM delivery WHERE hour<=? OR hour>?",
+        params![hour - 168, hour],
+    )?;
+    db.execute("DELETE FROM delivery WHERE (SELECT count(*) FROM delivery)>2048 AND rowid IN (SELECT rowid FROM delivery ORDER BY hour,rowid LIMIT 64)",[])?;
+    Ok(())
+}
+pub(crate) use decision::labels;
+pub use input::observe;
+pub(crate) use input::task_start;
+#[cfg(test)]
+mod tests;

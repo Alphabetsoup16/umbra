@@ -1,0 +1,253 @@
+# Predict in shadow mode
+
+[Overview](../README.md) · [Operator guide](guide.md) · [Evaluation protocol](predict-roadmap.md)
+
+Predict estimates the next observable workflow steps and files. Codex, Antigravity and Hermes use existing coordination events. There is no daemon, new model, screen capture, key logging or network call. Predictions never enter prompts, acquire leases, approve work, launch services, run tests or alter a check result. Only a manual CLI request displays them.
+
+| Command | Scope |
+|---|---|
+| `umbra predict` | Recent forecasts and ranked three-step branches for this checkout, branch and revision |
+| `umbra predict --why` | Recent event labels, ranking signals, suppressed actions and validated file references |
+| `umbra predict --stats` | Seven-day counters, agent trajectories, check outcomes and global disk usage |
+| `umbra predict --readiness` | Per-agent accuracy, coverage, baselines, lead time and unmet review criteria |
+| `umbra predict --replay` | Compare recorded forecasts with the current policy starting cold in memory |
+| `umbra predict --research` | Compare fixed candidate policies on separate sessions and save aggregate results |
+| `umbra predict --preferences` | Separate instructions, corrections, repeated signals, observed sequences and current project controls |
+| `umbra predict --off` / `--shadow` | Pause across this local Umbra home and clear active forecasts, or resume silent observation |
+| `umbra predict --forget` | Delete this project's prediction records only. Reusable SQLite pages may remain allocated. |
+
+All views support `--json`. Existing project coordination opt-outs also suppress new observations. Use the dedicated Predict switch to pause without changing test approvals.
+
+**Working outside a checkout.** Codex and Antigravity can attribute a tool category to an explicit working directory, a native file/search target, or a literal leading `cd` or `git -C`. Keep commands simple. Dynamic paths and ambiguous roots can be skipped. The local recorder can use a short scrubbed excerpt once for the delayed association described below. It never sends that excerpt to the target agent or uses the previous repository as a default. Start in the checkout for full request and turn coverage. An executed `umbra check --host codex` can use the current Codex thread for Predict when no explicit session was supplied. This never establishes ownership or grants permission to run tests.
+
+**What is observable.** Goal categories come from short prompt excerpts. A lookup request, an edit event and an executed shared check are different signals. A requested review is not proof that a review occurred. An outstanding item describes a possible gap, never authorization or a release gate. Supported post-tool hooks classify searches, inspections and test attempts. Only shared checks supply test results. Predict stores no commands, queries, tool output or prompt text. Host coverage varies. Hermes batches up to 16 signals on turn completion. A host with only a session start may have insufficient evidence for a forecast. An observer of another agent's test run does not create a second outcome.
+
+**Compact task memory.** The native `umbra predict --why --json` preview builds `task_memory` on demand for the latest open, assigned stream. It requires a recognized goal, at least two same-goal observations within five minutes and an activity or check. It examines up to eight events. A review favors inspections, locating and comparing favor searches, and debugging, implementation and verification favor edits. The latest activity also survives. Other steps can disappear. Use the full report or reopen the original evidence when detail matters.
+
+The compact JSON object is capped at 384 bytes. It includes exclusions, outstanding work and the last observed check. An edit invalidates an earlier check. A historical pass cannot establish that the current tree passes. The optional `reopen` path comes from already validated references and is dropped first if space runs out. Treat it as a lead. The view reuses the existing preview exposure rule and adds no stored summary, source text, preference candidates or agent instructions. Closed turns, including Hermes batches delivered at stop, cannot supply a live summary.
+
+**How it ranks.** The predictor combines task priors, possible missing checks, structural test naming, existing ranked references, recent one- to three-event suffixes and recurring longer sequences. The same project's other agents have less weight. Observations decay with a 14-day half-life. A single-file edit can prepare a frequently following companion. At most three opaque references are retained per event. Explicit inspection resolves only still-tracked, eligible references with matching index and content fingerprints. They expire after five minutes. Live task state is scoped to checkout, branch, revision and actor. Historical patterns stay within a project.
+
+**Test isolation.** The default personal Predict store excludes repositories under `~/Repos/<workspace>/labs`, `hermes-lab` and `benchmarks`, plus processes marked by `UMBRA_LAB`, `NODE_TEST_CONTEXT` or `PYTEST_CURRENT_TEST`. Predict commands in those contexts report `excluded` without opening the store. Use a disposable `UMBRA_HOME` for prediction experiments. A custom home is treated as separate, so never point tests at a custom home used for real work. For other synthetic commands, set `UMBRA_PREDICT=off` in the invoking environment. This affects Predict only. Coordination, test results and provenance are separate. Genuine shared checks still supply feedback when attributable to one active session. Standalone and ambiguous check receipts stay in coordination.
+
+## Read a report
+
+Start with `umbra predict --stats` and `umbra predict --readiness`. Use `--json` for field names. Neither command displays a live forecast. Opening `umbra predict` or `umbra predict --why` can mark the current stream as exposed and exclude later observations from blind scoring.
+
+**Example with invented numbers.** An agent makes ten consecutive edits. Predict calls nine correctly. A rule that always repeats the previous action calls all ten correctly.
+
+| Same ten graded cases | Correct | Accuracy |
+| --- | ---: | ---: |
+| Predict | 9 | 90% |
+| Repeat the previous action | 10 | 100% |
+
+The forecast trails the baseline by ten percentage points. One long editing session also tells us little about what happens when the task changes. Check these fields before interpreting a high score.
+
+1. **Collection** — In `collection`, `no_request` means operations arrived without request evidence. `linked_only` means only indirect request context arrived. Neither establishes a human preference.
+2. **Support** — Under `by_host → capabilities → next`, compare `evaluated` with `opportunities` and check `sessions`. Missing outcomes remain unknown.
+3. **Advantage** — Read `lift` against the strongest baseline and check `median_lead_seconds`. A correct call made too late may have little practical value.
+4. **Decision** — Check `missing` against the [review criteria](#evaluation). Passing them opens a review. It cannot switch on suggestions.
+
+## Collection coverage
+
+In stats, readiness and replay, `collection` groups the last seven days by host. Retained records are either eligible or excluded. Each exclusion gets one reason in priority order. Legacy records without the required format come first, then exposed observations, then records missing attribution. Missing counters mean zero. `unobserved_hosts` lists supported clients with no retained rows. It cannot distinguish inactivity from missing configuration.
+
+A host can have only excluded rows, only runner activity, no request, no operation or both requests and operations. Count `paired` for resolved first-operation decisions, including abstentions. Seeing both event types alone does not prove a pair.
+
+**Requests outside Git.** When a short, single-line request explicitly targets one managed checkout directly under the starting directory or `~/Repos`, the native Codex and Antigravity hooks can record the request before a tool runs. Examples include `Sample repo: review the diff`, `Review changes in the Sample repository` and `Find the failing test in Sample.` Use the checkout name or its lowercase form. A bare name shared by two managed checkouts is ambiguous. An explicit `~/Repos/Sample` selects the home checkout. A project-relative file such as `Sample: inspect Sample/src/lib.rs. No edits.` selects only a direct child of the starting directory. A trailing action restriction still applies to the request. Absolute file paths, traversal and conflicting project names cannot supply a direct match. Resolution checks the existing managed project identity and Git root. It never scans the disk, injects guidance, grants access or creates a checkpoint for a name alone. This conservative name heuristic can miss targets or misinterpret prose. Attribution cannot prove human authorship. For reliable routing, open the project itself. Antigravity can also use a single explicit absolute working directory when workspace paths are absent. For project lookup only, Umbra recognizes the leading `/plan ` that Antigravity adds in plan mode. Other slash commands remain ineligible.
+
+**Delayed context.** If the project only becomes apparent on a read, search, test attempt or single-checkout edit, a fresh marker can carry context into a managed checkout. The same host, session and starting workspace must match within five minutes. Preliminary reads outside Git preserve the deadline. Ambiguous roots cannot supply a link. Antigravity must echo the original input. A validated Codex thread can match an outside request and read when a session field is missing. A linked operation starts a sequence and counts once as a tool event. It never earns first-operation credit or contributes to inferred preferences. Advisory projects can still record edits without request context.
+
+New records expose `turn_starts` for accepted direct and linked starts. An explicit “New task:” or similar opening clears earlier task state without grading the prior intent. A recognized objective after Stop also starts fresh even if the goal category repeats. Ordinary follow-ups may still grade the prior intent. `task_resets` counts the explicit and same-goal task boundaries separately from goal changes, corrections and linked starts. These counters never create independent sessions or backfill old records.
+
+`umbra predict --stats --json` also reports `delivery` by host for the current UTC hour and 167 preceding hours. Each candidate reaching the project recorder is accepted as an episode or rejected (for example a duplicate invocation, reversed timestamp or unassigned check). Stops themselves are control messages. Batched Hermes operations count individually. This diagnostic is separate from eligibility and includes no request text, session IDs or paths. Up to 2,048 hourly buckets share the existing storage cap. Expired buckets disappear on read and are pruned on writes. Project forget removes them. Nothing is counted for disabled collection, protected labs or hooks that never reached the recorder. Missing counters are inconclusive.
+
+### Diagnosing a missing host
+
+For the active personal store, native replay reads the default Codex and Antigravity hook files up to 128 KiB each. `hook_coverage` compares Umbra commands and matchers with the bundled templates. For literal tool lists, `unmatched_observation_tools` counts missing supported read, search and command names. A custom matcher may be intentional. Configuration cannot prove a client loaded, trusted or invoked a hook. Compare with `--stats` delivery rejections and replay action counts. Unknown tools and ambiguous paths can be skipped before reaching the recorder. Hermes uses its own adapter. Its batches require an active session and cannot recreate forgotten activity.
+
+- **Claude Code** uses the parent session and explicit checkout. Child events carrying an agent ID are excluded from parent prediction signals. Managed edit checks still run. Coverage is fixture-tested only.
+- **Codex** reports prompt submissions in the active checkout. An explicit tool location can identify a different checkout for that operation alone. Check that the PostToolUse matcher is trusted after an upgrade. For request coverage, open the repository itself as the workspace. A missing session ID on a read can use a valid Codex thread ID unless another supplied ID conflicts. This fallback cannot claim a writer reservation.
+- **Antigravity** starts a session once. The first model invocation with a prompt in a single unambiguous workspace can supply a missing request. Further invocations in that open turn are ignored. A Stop separates turns. Subagent invocations and ambiguous workspaces are skipped.
+- **Hermes** requires an approved alias and a participating workflow. Its adapter suppresses predictions under test markers, isolated data homes and explicit opt-out. A missing alias is not permission to discover or open other repositories.
+
+Review the installer preview before upgrading existing hooks. A standalone Codex matcher from the original installation can be upgraded automatically. Custom or shared matchers are left untouched. Restart clients after updating their configuration. Test with disposable home directories and repositories. Do not submit fake requests in a production checkout to improve coverage.
+
+## Replay challengers
+
+Only `umbra predict --replay --json` runs the [challengers](../src/experiments.py). Inspect `by_host → decisions → holdout → experiments`. The training prefix is 70% of recorded decision events. Only new sessions with forecasts issued after that prefix enter the comparison. Separate the next request, first operation and subsequent operations. The request author is unknown.
+
+| Policy | What changes |
+| --- | --- |
+| `exact` | Update full-context counts as labels resolve. This controls for learning from more observations. |
+| `hierarchical` | Start with a uniform prior and refine by role, previous signal and exact context. Each level inherits four observations distributed according to its parent. |
+| `adaptive` | Blend frozen and recent forecasts equally to start. After a resolved case, multiply each weight by the exponential of its negative Brier loss, normalize and redistribute 5% uniformly. |
+
+All three keep the exact-context minimum support and uncertainty gates. Disallowed choices are excluded before normalization. The recorded model retains its own reliability check. No replay data is saved or used for promotion.
+
+- `brier` includes silent cases. Lower is better. Compare this with correct, wrong and silent counts. Sum of correct lead seconds divided by correct calls gives mean lead where measured.
+- `comparisons` pairs each challenger with recorded at the smaller call budget. `incremental` compares pooling with online exact counts and adaptive weighting with recent counts. Each pair has its own denominator. Missing comparisons have no shared positive budget.
+- `preparation` simulates one read slot per operation and policy. Only a ranked search or inspection above two-thirds qualifies. This models a wasted read costing twice a match. Under five seconds of lead counts as late. Otherwise a matching action category counts as matched and a different one as wasted. These are hypothetical actions, with no file access, measured savings or change in permissions.
+
+### Two-operation preparation
+
+Replay leaves live forecasts unchanged and adds `experiments.lookahead` to the existing holdout. Both strategies may select at most one hypothetical search or inspection. The one-step control uses the frozen forecast. The two-step version adds the probability of reaching the same read category through a different read, using a supported, ranked successor. It stops at an edit, attempt or check. It never invents a test result or reads a file.
+
+Both are graded over the same horizon. A matching first or second read must have 5–300 seconds of lead. Missing or incompatible continuations after a different read are ungraded. Compare matches, wasted calls, late calls, idle decisions and ungraded counts together. A category match says nothing about the usefulness of any particular file. These simulations do not change readiness, grant access or initiate preparation.
+
+## After a failed check
+
+Use `umbra predict --replay --json` and inspect `by_host → recovery`. This [comparison](../src/recovery.py) runs entirely in memory. No suggestion is displayed and nothing is promoted. Only fresh, attributed Python, Go and Node failures with runner evidence are eligible. Failures before this recording format have no candidate snapshot. An inconclusive check supplies no pass or fail label.
+
+- **Evidence at the time.** A failure can offer the first runner-validated file, the file behind an existing prepared range, both or neither. The recorder uses the same checkout, branch and revision. It never opens source to run this comparison. For explicit single-file reads, the hook can pass a short relative path to the local recorder. Only keyed targets survive in the active stream. Episodes add availability and match flags, timing and an optional byte count. Indexed bytes can be referenced more than once.
+- **Outcome.** Compare the first identifiable inspection within eight events and five minutes. Searches may intervene. An ambiguous inspection, edit, attempted test, new check or turn boundary ends the opportunity. An unknown result remains ungraded, including category-only Hermes reads. A match is an observed file target, not proof of line use, correctness or time saved. A separate table groups the next action by the subsequent same-profile check outcome in that window. This associates events without assigning a root cause.
+- **Controls.** Compare silence, receipt only, prepared only and both fallback orders. Each can choose at most one file. A match at least five seconds ahead earns one point, a wrong file costs two, late matches and silence earn zero. Check ungraded counts alongside net points. Identical choices on development inputs are scored once with the simplest representative. Silence wins a zero tie.
+- **Validation.** Split separately per host and profile near 70% of opportunities in chronological order. Development outcomes must finish by the cutoff. Holdout sessions must start strictly later. Exclude overlaps and reject reversed clocks. Each side needs at least 12 identifiable reads across three contributing sessions. Freeze the development winner and report its holdout lead and results against silence and the receipt rule. A positive delta beats both controls on this proxy only. Repeated replays may reuse the same data. They do not establish independent replication.
+
+A project forget removes Predict data including pending comparisons. Late Hermes batches need an open stream. Forget and pause/resume also invalidate earlier unbound cross-workspace markers because the destination was unknown at submission. This leaves other projects' stored histories intact. Checkpoints, lessons and host session metadata have separate retention policies.
+
+## Offline policy research
+
+Run `umbra predict --research --json` when you want to compare alternatives. It never runs from a hook, changes a live forecast or counts toward readiness. The [search](../src/research.py) uses only assigned decision events from the last seven days. It skips exposed sessions and rejects reversed event order. It separates hosts and grades next request (author unknown), first operation and subsequent operations independently.
+
+1. Freeze training counts at the 60% event boundary. Select on the next 20% and grade the finalist on the last 20%. A later partition requires both a new session and a prediction issued strictly after the boundary. Each partition needs 12 graded cases across three sessions. `insufficient` means accuracy is unknown.
+2. Compare 16 fixed policies. Use exact context, previous signal alone or pooled counts with prior strength 2 or 4. Cross these with no decay or a two-day half-life and confidence floors of 55% or 70%. Even pooled policies require local support. Check masks, probabilities, support and abstention across a finite set of boundary cases and again on each forecast. A failed check or expired three-second computation budget discards the run.
+3. Count one point per correct call, subtract two per error and score silence as zero. Among equal top scores within 0.005 of the best Brier score in that group, prefer the simpler policy. Compare its final results with frozen exact counts and the recorded forecasts. Mean lead is in seconds per correct call. These scores measure predictive behavior only.
+
+Only completed comparisons write aggregate results. The shared Predict database keeps up to 64 summaries across all projects within the existing 128 MiB cap. The report shows up to three previous summaries for this project. Summaries expire after seven days and are pruned on subsequent saves or cleared by `--forget`. While a summary is retained, the same host and role need fresh final sessions after its timestamp. Training and development windows may overlap between runs. No raw examples are archived, so exact reproduction requires the same input snapshot and policy version.
+
+## Evaluation
+
+See the [evaluation protocol](predict-roadmap.md) for decision forecasts, confidence, abstentions and replay experiments.
+
+**Shadow evaluation.** Look under `by_host → shadow_value` in `umbra predict --stats`. The replay view also shows these recorded measurements. No background worker, extra model call, checkout scan or speculative test is launched.
+
+- **Preparation.** When the existing ranked lookup or structural test lookup supplies tracked files, index one range of up to 32 complete lines and 4 KiB from the first eligible buffer. Skip distant or oversized lines. Persist coordinates, keyed fingerprints and counters only. Manual `--why` resolves the range after validating the current file. A match means the next edit included that file. It cannot establish that the agent read the range or saved tokens. Timing measures range indexing alone.
+- **Risk.** A tracked single-file Python, Go or Node edit or a verification request with a ranked tracked file predicts the outcome of the next matching executed shared check. Another edit replaces it. Mismatched, inconclusive, exposed and unassigned observations do not train it. New requests, resets, eight successors or five minutes bound both experiments. Ordinary shell test attempts cannot supply results.
+- **Selection.** Estimate failure rates with one pass and one failure of smoothing after five effective observations. Compare the project, host and profile baseline with its goal-specific variant on the same cases using squared probability error (Brier score, lower is better). Favor the variant only with at least 7.5 effective paired observations and more than 0.02 mean improvement. Both continue scoring so the choice can reverse. Evidence decays by 5% per update and halves every 14 days.
+- **Simulation.** A risk estimate of at least 60% counts as a hypothetical warning. Five seconds before the recorded check result counts as timely, even if the check had already started. These are experimental thresholds. No warnings are sent. Actual time saved, tokens saved and prevented failures remain unknown.
+
+**Next request.** On Stop, Predict ranks a small set of objectives using a fixed workflow baseline and time-decayed follow-ups from the same project and agent host. It abstains on near ties. No background model, prompt completion, chat injection or automatic action is involved. Only fixed labels and existing keyed references are used. The first recognizable objective in the next positive request clause provides a coarse label. This is a heuristic, and the person or process behind the request is unknown.
+
+Use `umbra predict --stats` to see `pending_intents` and each host's `next_intent`. A follow-up must arrive within 30 minutes in the same session, checkout, branch and revision. Missing follow-ups, manual previews, corrections and unknown labels cannot earn credit. Compare hits with baseline hits on the same graded cases. Coverage is the fraction of recognized follow-ups graded. The personalized count records departures from the baseline. These are recorded outcomes, including in the replay view. A hit proves neither usefulness nor time saved.
+
+**Coordination signals.** At turn end, inspect at most 12 recent streams from other hosts in the same scope, active within five minutes. Shared targets, possible overlapping edits, duplicate checks and possible review handoffs are hints. Gates record exclusions, approval-sensitive operations, coordination needs and unresolved checks. A candidate grants no authority. Gate and peer counts describe forecasts that received a follow-up. Hosts that only emit a prompt at session start may contribute pending forecasts without any graded follow-ups.
+
+**Ordered paths.** A branch is a possible sequence of three observed actions within five minutes. Predict learns completed sequences within a session and revision, grouped by project, agent, goal and preceding signal (including the result of a check). It ranks up to three alternatives from at most 32 recent patterns with at least 1.5 decayed observations each. No percentages are inferred from rank. A recognized goal change, correction or change in exclusions clears pending credit, file hints and outstanding steps. Unrecognized changes can still be missed. A closed turn hides branch previews.
+
+**Attribution and outcomes.** In `--stats`, each agent's `outcomes` separates lifecycle, request, tool and runner events. A request does not identify a human author. Repeated operations may collapse into one observation. A correction marks a boundary and records the preceding action category when available. Only attributable, typed runner results contribute passes and failures. The report groups checks by the last three steps and looks back at most eight events and five minutes for a failure followed by edits and a passing recheck in the same profile. These associations cannot establish causation, task completion or a handoff between agents.
+
+**Comparing policies.** Under `by_host`, `trajectories` grades exact ordered matches against complete windows. Compare hits per opportunity alongside coverage and conditional top-one and top-three accuracy. Empty windows supply no evidence. The repeat baseline repeats the preceding action. On-demand `--replay` also evaluates a cold model and a frequency baseline pooling goals within each agent, using only completed earlier paths. The pooled baseline ignores decay as well as goal. These alternatives test forecasting strategies on recorded behavior. They cannot tell us what would have happened if an agent had taken other actions. Legacy rows lack ordered forecasts and are excluded from these metrics. Branches remain experimental and cannot trigger promotion.
+
+**Reading the report.** Use the seven-day `by_host` breakdown. The legacy `scores` counters include partial windows and older formats. Strict scoring uses assigned, unexposed observations in the supported format. Immediate and next score the first successor within 5 and 30 seconds. Workflow and session require 3 events within 5 minutes and 8 within an hour, respectively, with a hit anywhere in that window. File (top three) and profile score the next observed edit or typed check within eight steps and five minutes. Coverage is graded forecasts divided by observable opportunities. Lead time is the median delay to a hit. Baselines use the same cases and include repeats, common actions, previous targets or structural references where applicable.
+
+**Review only.** Per project, agent and capability, require 1,000 eligible events for the agent, 200 graded forecasts, 20 contributing sessions, 20% coverage, positive median lead and an advantage over each baseline. Minimum accuracy is 75% for actions, 65% for files and 85% for check profiles. Session means minus two standard errors must also clear accuracy and lift thresholds. These are screening heuristics. A review candidate stays silent. Human intent and the benefit of intervening remain unmeasured.
+
+**Replay and preferences.** Replay runs only on request, in recording order, with retained features and an empty model. It can differ from live forecasts with older history. Manual previews exclude subsequent observations until a reset. Repeated direct request labels become descriptive candidates after three sessions. They never set permissions or override a current instruction. Project controls come directly from coordination settings and valid test grants.
+
+**Explicit comparisons in native shadow mode.** The native CLI automatically recognizes short, complete requests such as “I prefer small patches over full rewrites.” The three supported pairs are concise answers versus detailed answers, small patches versus full rewrites, and testing as we go versus testing at the end. Either order works. Only the chosen category enters the existing episode. Linked text, missing session IDs, tool results and repeated actions cannot supply comparisons. Direct requests can also come from automation, so authorship remains unknown.
+
+Run `umbra predict --preferences --json` to see `request_comparisons` when present. It replays the project's last seven days of unexposed comparisons. For each pair, the first choice per session counts once. Three consecutive agreeing sessions yield a shadow candidate. An opposite choice breaks the streak. A conflict within a session retires that vote and clears the streak without rewriting earlier scores. Each new session is scored before its vote enters the history. Compare correct predictions with prior majority on the same opportunities, counting majority ties separately. Check abstentions before interpreting accuracy. These scores never enter readiness, guidance or permissions. No extra database, background job or model is needed.
+
+Linked requests contribute separate `linked_instruction_signals` and `linked_correction_signals` in `--preferences`. The one-shot marker checks a per-marker digest of the short input before tagging. Clipped, multiline, changed or redacted inputs cannot supply linked labels. Only complete constraint clauses from the existing vocabulary qualify. Quotation and ambiguity filters are conservative and cannot establish who wrote a request. Predict stores categories only. A linked signal stays on its tool event, never contributes to inferred preference candidates and cannot change forecast scores, permissions or the current task. Missing signals mean unknown preferences.
+
+## Storage
+
+A private SQLite store under `$UMBRA_HOME/predict` has a global 128 MiB budget, including rollback space. Main pages stop at 48 MiB, reserving space for a full rollback journal and overhead. No WAL, disk temp tables, per-project files, logs or automatic backups. Limits of 512 streams, 16,000 episodes and 16,000 aggregate patterns apply across all projects. Expired rows drop out at 1 hour, 7 days and 90 days respectively. Reclamation runs in small batches on access. No background timer runs when idle. Stored fields are timestamps, fixed categories, scores, flags and keyed identifiers. Existing provenance and checkpoints have their own retention. A busy, full or invalid store can drop observations. Normal coordination remains independent.
+
+## Comparing next-tool models
+
+Run `umbra predict --replay` and open `by_host → challengers`. This measures which tool category follows an observed tool or runner action when both occur in the same session within 30 seconds. It does not predict whether a user will ask a question, or establish whether an action was helpful.
+
+Each host trains independently from eligible project history in ingestion order. A forecast is frozen before the next observation arrives. A reset, a different kind of event, an invalid time interval or a gap in blind evidence breaks the sequence. Exposure or missing attribution breaks pending comparisons for that host. The model never trains on the withheld event.
+
+- **Repeat** chooses the previous category. **Frequency** uses the host’s recent action distribution.
+- **Bayes** uses up to three prior actions. Shorter contexts contribute four pseudo-observations to stabilize sparse sequences.
+- **Linear** updates a five-class softmax model after each scored pair. Both learners use 156 context slots and a two-day half-life. All training state is discarded after the report.
+
+Compare hits on the same denominator. The top level uses all eligible pairs. The `matched` section uses only pairs where the recorded policy also predicted one of the five categories. A lower multiclass Brier score means better probability estimates. A null score means no graded cases. Check both cases and sessions before interpreting differences. These results cannot change the live policy or grant permission.
+
+### Which evidence helped?
+
+In native replay JSON, open `by_host → challengers → grounding`. These five [CAFT-inspired comparisons](https://arxiv.org/abs/2602.02977) reuse the same blind sequence. Each pair scores the left and right alternatives as `base` and `candidate` on identical cases. A gain corrects a miss. A loss spoils a hit.
+
+- **Task and action.** Compare the combined forecast with either input alone in `goal_vs_joint` and `local_vs_joint`. Unrecognized goals count toward `missing_goal` and skip these comparisons.
+- **Check evidence.** `profile_vs_check` adds the observed result to a forecast that already knows the goal bucket and runner profile. Only recorded Go, Node and Python runner passes and failures qualify.
+- **Sensitivity.** `check_swap` flips only the result after both outcomes have prior examples in that bucket. It counts changes to the top choice and averages the probability mass redistributed. The hypothetical result never trains the model. Sensitivity alone cannot establish accuracy or causality.
+- **Memory.** In an eight-action window under one known goal, compare the current non-check action alone, with the most recent distinct non-check action, and with a distinct goal-focused action when available. `different_selection` isolates disagreements between the latter two, including dropped history.
+- **Shortcuts.** `frequency_vs_full` splits repeats from switches. Always repeating would hit every repeat and miss every switch. Look for gains on switches across independent sessions before crediting the added context.
+
+Zero cases mean the comparison remains unmeasured. Replay discards these counts at exit. Hooks, collection, readiness and promotion rules stay unchanged.
+
+### How reliable is the next action?
+
+Use `umbra predict --replay --json`. Under `by_host → challengers`, `sessions` counts distinct recorded conversations contributing pairs. `streams` counts the checkout, branch and revision contexts they span. A long conversation can cross many commits.
+
+Open `intelligence` for three separate views of the evidence.
+
+- **Behavior.** The transition table counts adjacent operations. Inspect edits followed by test attempts or runner checks, failures followed by investigation, and investigations followed by edits. A direct review request immediately following an edit in the same stream has a separate five-minute window. It cannot establish that a review took place.
+- **Runner outcomes.** Only passed and failed runner checks with a known Go, Node or Python profile contribute to the corresponding counts. Other check records stay separate. For outcomes after a particular sequence, use the existing host-level `outcomes` report. A passing check alone cannot explain which edit helped.
+- **Requests.** Direct and linked observations are separate. Only complete, explicit comparisons from assigned direct requests enter preference scoring. Authorship remains unknown. An instruction, correction, or repeated action never grants approval.
+
+**Switches and runs.** Replay counts consecutive identical actions as a single run until a switch or a sequence boundary. It keeps the active length per stream and sums time between repeated actions. Check `events − runs` against `repeat_hits`. The original records stay intact. `next_distinct` forecasts the destination given that a change occurs, using only earlier observed exits from that action. It abstains without history. With only two action categories, switching can leave just one possible destination.
+
+**Model selection.** On the first 70% of eligible host events, replay scores frequency, repeat, Bayesian, linear and grounded forecasts by multiclass Brier loss. Each prior action uses its own winner after 20 training pairs and the host winner otherwise. Replay freezes that choice for the remaining events. The underlying predictors still learn in order after each answer. The evaluation excludes conversations seen in training and pairs without verified session separation. Compare `selection.all` and `selection.switches` with their own baselines. Only `matched` includes the recorded live forecast. Zero test cases mean the selector has no independent estimate yet.
+
+No selector, run history or extra model persists. These reports cannot change live ranking, readiness thresholds or permissions.
+
+### Hermes research in shadow mode
+
+The optional Hermes adapter can observe paper search, web search, page reads and calculations outside a repository. A participating profile records one row per completed turn with up to 32 tool and result labels, in callback order, and a completion timestamp. No queries, answers, URLs, paths or session identifiers go into these rows. The profile file rotates at 64 KiB. Replay considers at most seven days. Test markers, isolated homes and explicit opt-outs disable writes. This stream is separate from project Predict and cannot change its readiness, approvals or behavior.
+
+On demand, research_replay scores each turn before learning from that turn. It compares next-tool hits after the previous tool and result with a frequency baseline. It also estimates whether the chosen tool returns usable data given the previous step. The comparison uses the same tool's historical result rate, with four observations of smoothing toward that rate. Lower mean Brier score is better. Cold turns, single calls and transitions across turns supply no scored pairs. Retry and switch counts describe observed paths. A nonempty result does not prove correctness, user satisfaction or a benefit from switching.
+
+### Diagnosing collection
+
+In native replay, open `by_host → challengers → intelligence → collection`. It uses the existing seven-day blind window. No client polling or extra database is needed.
+
+- `routes` counts accepted observations by source. Direct prompts can come from UserPromptSubmit, SessionStart, PreInvocation, an explicitly named managed project outside Git, or a validated Codex thread fallback inside a managed checkout. Older requests may lack a route.
+- Native reads and searches, recognized shell commands and Hermes batches have separate counters. An Antigravity edit with echoed input is `edit_echo`. The echo alone never earns direct request credit. Edit-only delivery is a coverage warning. It cannot establish that the client performed no reads.
+- `request_sessions` and `multi_request_sessions` count original conversations with direct requests. `task_starts` counts the first such request per conversation plus subsequent task boundaries. Goal changes are shown separately. `first_operations` and `task_first_operations` require the immediately following observation in the same uninterrupted stream within five minutes. They include unranked operations. A task segment never supplies a new independent holdout session.
+- A first Antigravity invocation after observed work can replace an open request when the goal clearly changes or the prompt explicitly starts another task. Repeated invocations stay suppressed. Codex thread fallback requires a valid, nonconflicting thread ID and grants no writer rights.
+- Hermes callbacks live in the client process. A repository turn opens on a direct request and delivers up to 16 observations at completion. A closed stream ignores repeated batches. An entirely stale nonempty batch cannot close a newer request. Empty batches have no timestamps. Keep client-side turn matching in place. Exiting the client needs no persistent listener. A quiet research session need not produce repository events.
+
+- `operation_sessions` separates conversations with one kind of operation from mixed ones. Edit-only conversations are a subset of the first group. `without_direct_request` overlaps both groups. A linked prompt still counts as indirect.
+- `task_windows` follows a direct task start for up to five minutes in the same stream. A new request, missing evidence, a linked operation or a discontinuity ends the window. For adjacent comparable starts, compare the first operation with the previous one. This measures repetition within a conversation. It adds no independent samples.
+- Among worked windows, count only the first conclusive Go, Node or Python runner result. A correction immediately following the work can overlap a check result. Neither proves the task succeeded or that a suggestion would have helped.
+
+In `--stats`, `shared_reuse` counts completed checks joined by another caller over the same hourly window as `delivery`. Each joined profile counts once per call, including in mixed groups. No counter appears until a qualifying result arrives. Joined results create no prediction episodes. Reuse measures shared work, with no estimate of time saved.
+
+For a clean diagnosis, compare these counts with delivery and hook coverage. Configured hooks cannot establish what a client sent. Absence of an event cannot identify its cause.
+
+### Shadow assistance
+
+Native replay adds `by_host → challengers → intelligence → assistance`. It asks whether the next **action family** was predictable. It cannot establish whether someone needed help or would have welcomed an interruption. No hook, new storage, model call or readiness change is involved.
+
+| Situation | Next step counted as a match | Evidence available before the next step |
+| --- | --- | --- |
+| Tracked edit | Test attempt or check | Edited file identifier |
+| Failed runner check | Search or inspection | Failure from a known Go, Node or Python runner |
+| Search followed by inspection | Edit | Inspected file identifier |
+
+Each host learns counts from the first 70% of blind events, then freezes them. Only conversations absent from that prefix enter evaluation. Compare `situation_brier` with `action_brier` on the same resolved cases. Lower is better. The baseline knows only the last action. Both use one added hit and one added miss. Fewer than 20 prefix pairs for a situation gives no comparison.
+
+The simulation waits unless the situation predicts a match more than half the time with enough support, a direct request is in scope and its restrictions permit the step. It simulates gathering when evidence is missing and preparation otherwise. Neither branch runs a tool. A file identifier establishes a reference, not the relevance of its contents.
+
+- `issued` counts opportunities including waits. A missing follow-up, break in continuity or delay over five minutes leaves the outcome unresolved. Coverage is the fraction of resolved cases that did not wait.
+- `need_hits` counts matching next actions after gather or prepare. `timely_hits` requires 1–30 seconds of lead. `grounded_hits` also requires evidence at decision time. A mismatch counts as a false alarm. A match after waiting counts as a miss even when waiting was required.
+- `simulated_handoff` covers all issued opportunities. Within the same stream and conversation, replay combines the receiving step’s exclusions with the latest direct request’s fixed restriction labels for up to five minutes. Read-only and ask-first block edits. Excluded or deferred tests block verification. Local-only and dependency limits survive without authorizing anything. `restored` counts opportunities missing at least one original label. `plan_changed` counts otherwise likely steps withheld only after restoration. No actual delegation or compliance is inferred.
+
+A new request replaces the snapshot. Resets, linked text, missing observations, clock reversal and session breaks discard it. Missing request context always means wait.
+
+### Five questions for shadow replay
+
+Under each host’s `challengers.intelligence.assistance`, four comparisons use the same conversation split as shadow assistance. They run during replay. They never inject context, stop a check or change a permission.
+
+| Question | Where to look | How to interpret it |
+| --- | --- | --- |
+| Does intervening work predict the next request? | `signals.attention` | Compare context, request alone and the recorded baseline on the same direct follow-ups within 30 minutes. Both learned choices need at least five observations and a unique leader. Linked requests, corrections and redirects do not count. The category cannot establish authorship or preference. |
+| When does a repeated failure resolve? | `signals.progress` | Compare warning on every repeat with skipping repeats after edits. Count both recoveries and missed failures. Each consecutive pair of checks must share a known runner profile and fall within eight steps and five minutes. A profile cannot identify the underlying error. Unresolved cases stay separate. |
+| Would less help be better? | Each situation’s `reduction` | With at least 20 permitted training pairs, simulate withholding proposals when timely matches (+1) fail to outweigh other calls (−2). Review timely hits lost alongside incorrect or late calls removed. A positive net change is a simulation result. |
+| Which two references would help next? | `signals.residual_memory` | Compare the two most recent distinct references against keeping the newest and one selected by task focus. Count wins and losses on the same later references. Replay looks back at most eight steps and five minutes, stops at unidentified edits, and reads no file contents. |
+
+The fifth question is whether to retry a losing policy. In `predict --research --json`, each evaluated role’s `rejection_memory` records a 16-bit mask of policies that lost to the development baseline. A compatible prior mask in the same project, host and role breaks ties only after the current development score, cost and Brier score agree. Check `tie_changed` for an actual change. Final evaluation scores never decide the winner. Masks expire with existing summaries after seven days or eviction under the 64-summary limit.

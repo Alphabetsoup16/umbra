@@ -1,0 +1,625 @@
+{
+  "top": [
+    "umbra {version} — local project memory for people and coding agents",
+    "",
+    "Usage:",
+    "  umbra <command> [arguments] [options]",
+    "  umbra help [<command>]",
+    "",
+    "Recommended Agent Workflow:",
+    "  1. Pull context on demand:   umbra why <file>            (get pointer rows first)",
+    "                               umbra transcript <path> --step <N>  (only if needed)",
+    "  2. Recover or branch safely: umbra checkpoints           (find turn ID or ref)",
+    "                               umbra diff-turn <id>        (inspect changes)",
+    "                               umbra rewind <id>           (dry-run; add --apply to restore)",
+    "                               umbra fork <id> <dir>       (branch into detached worktree)",
+    "",
+    "Project Memory & Context:",
+    {
+      "command": "why"
+    },
+    {
+      "command": "search"
+    },
+    {
+      "command": "recall"
+    },
+    {
+      "command": "lessons"
+    },
+    {
+      "command": "learn"
+    },
+    {
+      "command": "transcript"
+    },
+    {
+      "command": "map"
+    },
+    {
+      "command": "symbol"
+    },
+    {
+      "command": "structure"
+    },
+    {
+      "command": "papers"
+    },
+    "",
+    "Shadow Git Checkpoints (refs/umbra/...):",
+    {
+      "command": "checkpoints"
+    },
+    {
+      "command": "diff-turn"
+    },
+    {
+      "command": "rewind"
+    },
+    {
+      "command": "fork"
+    },
+    "",
+    "Coordination & Review:",
+    {
+      "command": "predict"
+    },
+    {
+      "command": "status"
+    },
+    {
+      "command": "setup"
+    },
+    {
+      "command": "doctor"
+    },
+    {
+      "command": "mode"
+    },
+    {
+      "command": "claim"
+    },
+    {
+      "command": "recover"
+    },
+    {
+      "command": "release"
+    },
+    {
+      "command": "guard"
+    },
+    {
+      "command": "isolate"
+    },
+    {
+      "command": "review"
+    },
+    {
+      "command": "trust"
+    },
+    {
+      "command": "check"
+    },
+    {
+      "command": "sweep"
+    },
+    {
+      "command": "verify"
+    },
+    {
+      "command": "audit"
+    },
+    "",
+    "Maintenance & Hooks:",
+    {
+      "command": "stats"
+    },
+    {
+      "command": "sync"
+    },
+    {
+      "command": "prune"
+    },
+    {
+      "command": "hook"
+    },
+    "  help            Show detailed help for any command",
+    "",
+    "Conventions:",
+    "  - Queries scope to the current Git repo by default; pass --all for all repos or --repo <path>.",
+    "  - Pass --json to map, symbol, lessons, why, search, checkpoints, or stats for structured output.",
+    "  - Data lives in $UMBRA_HOME (default ~/.local/share/umbra).",
+    "  - Exit codes: 0 = ok, 1 = runtime/not-found error, 2 = invalid usage/arguments.",
+    "",
+    "Run \"umbra <command> --help\" for flags and examples."
+  ],
+  "coordinator": [
+    "predict",
+    "status",
+    "doctor",
+    "mode",
+    "claim",
+    "recover",
+    "release",
+    "guard",
+    "isolate",
+    "review",
+    "trust",
+    "check",
+    "sweep"
+  ],
+  "commands": {
+    "structure": {
+      "summary": "Search Umbra tracked code with ast-grep",
+      "usage": "umbra structure <language> '<pattern>' [--path substring] [--repo root]",
+      "boolFlags": [
+        "help"
+      ],
+      "valueFlags": [
+        "repo",
+        "path"
+      ],
+      "details": [
+        "See the Umbra skill for examples and privacy scope."
+      ]
+    },
+    "verify": {
+      "summary": "Test a JSON request on an approved clean snapshot without applying it",
+      "usage": "umbra verify [--repo root] --stdin",
+      "boolFlags": [
+        "help",
+        "stdin"
+      ],
+      "valueFlags": [
+        "repo"
+      ],
+      "details": [
+        "See the Umbra skill for examples and privacy scope."
+      ]
+    },
+    "papers": {
+      "summary": "Explicit public metadata or PDF request, never a local file",
+      "usage": "umbra papers search 'topic' | read <https-url> [page]",
+      "boolFlags": [
+        "help"
+      ],
+      "valueFlags": [],
+      "details": [
+        "See the Umbra skill for examples and privacy scope."
+      ]
+    },
+    "audit": {
+      "summary": "Read cached dependency findings or refresh one explicitly public pin",
+      "usage": "umbra audit [--public npm:name@1.2.3]",
+      "boolFlags": [
+        "help"
+      ],
+      "valueFlags": [
+        "public"
+      ],
+      "details": [
+        "Local by default. --public sends one PyPI, npm or Go package and version to OSV."
+      ]
+    },
+    "recall": {
+      "summary": "Show up to three fixed project reminders without private notes",
+      "usage": "umbra recall [--repo root]",
+      "boolFlags": [
+        "help"
+      ],
+      "valueFlags": [
+        "repo"
+      ],
+      "details": [
+        "See the Umbra skill for examples and privacy scope."
+      ]
+    },
+    "learn": {
+      "summary": "Save a fixed project tip for 90 days (boundary, compatibility, concurrency, contract, lint, mutation, regression, replay, validation)",
+      "usage": "umbra learn <technique> [--repo root]",
+      "boolFlags": [
+        "help"
+      ],
+      "valueFlags": [
+        "repo"
+      ],
+      "details": [
+        "See the Umbra skill for examples and privacy scope."
+      ]
+    },
+    "map": {
+      "summary": "Map visible tracked paths",
+      "usage": "umbra map [--repo <root>] [--path <substring>] [--limit N] [--json]",
+      "boolFlags": [
+        "json",
+        "help"
+      ],
+      "valueFlags": [
+        "repo",
+        "path",
+        "limit"
+      ],
+      "details": [
+        "Read-only, no persistent index. Requires Python 3. Results are bounded to 25."
+      ]
+    },
+    "symbol": {
+      "summary": "Locate likely definitions, calls and references",
+      "usage": "umbra symbol <identifier> [--repo <root>] [--path <substring>] [--limit N] [--json]",
+      "boolFlags": [
+        "json",
+        "help"
+      ],
+      "valueFlags": [
+        "repo",
+        "path",
+        "limit"
+      ],
+      "details": [
+        "Read-only, no persistent index. Requires Python 3. Results are bounded to 25."
+      ]
+    },
+    "lessons": {
+      "summary": "Read recent local lessons for one project or the personal scope",
+      "usage": "umbra lessons [term] [--repo <path> | --personal] [--limit N] [--json]",
+      "boolFlags": [
+        "personal",
+        "json",
+        "help"
+      ],
+      "valueFlags": [
+        "repo",
+        "limit"
+      ],
+      "details": [
+        "Defaults to the current repository. Use --personal for non-project notes."
+      ]
+    },
+    "why": {
+      "summary": "Show Agent Blame provenance for a file (who/which session & prompt edited it)",
+      "usage": "umbra why <file> [--repo <path>] [--all] [--limit <N>] [--json]",
+      "boolFlags": [
+        "all",
+        "json",
+        "help"
+      ],
+      "valueFlags": [
+        "repo",
+        "limit"
+      ],
+      "details": [
+        "Returns compact pointer rows ordered newest-first, matching exact paths, suffixes, or substrings.",
+        "Scoped to the current Git repo by default; pass --all to query across all repos.",
+        "",
+        "Options:",
+        "  --repo <path>   Filter to a specific Git repository (default: current repo)",
+        "  --all           Search across all repositories in local history",
+        "  --limit <N>     Maximum number of provenance rows (default: 10)",
+        "  --json          Emit machine-readable JSON array",
+        "  -h, --help      Show this help message",
+        "",
+        "Examples:",
+        "  umbra why src/auth.ts",
+        "  umbra why auth.ts --limit 5 --json",
+        "  umbra why package.json --all"
+      ]
+    },
+    "search": {
+      "summary": "Rank local code, find alternatives or inspect failed checks",
+      "usage": "umbra search <query> [--similar] [--path part] | --evidence [profile|id] | --history <term>",
+      "boolFlags": [
+        "all",
+        "json",
+        "help"
+      ],
+      "valueFlags": [
+        "repo",
+        "limit"
+      ],
+      "details": [
+        "Default searches tracked source in this checkout. --similar favors related names.",
+        "--evidence lists historical failures here on this branch and HEAD within 24h.",
+        "--history searches private edit history. Only history accepts --repo or --all.",
+        "Add --json or --limit N (code and evidence 1–20, default 6).",
+        "  umbra search \"inline preview\"",
+        "  umbra search --similar invoiceInlinePreview",
+        "  umbra search --evidence node"
+      ]
+    },
+    "transcript": {
+      "summary": "Read a bounded slice around a step from a JSONL transcript",
+      "usage": "umbra transcript <path> [--step <N>] [--context <N>]",
+      "boolFlags": [
+        "help"
+      ],
+      "valueFlags": [
+        "step",
+        "context"
+      ],
+      "details": [
+        "Reads only a small window around --step (or the last 5 entries if --step is omitted),",
+        "truncating long fields and scrubbing secrets so transcripts do not flood context.",
+        "",
+        "Options:",
+        "  --step <N>      Step index to center the slice on (from `umbra why`)",
+        "  --context <N>   Entries to show before and after --step (default: 3)",
+        "  -h, --help      Show this help message",
+        "",
+        "Examples:",
+        "  umbra transcript /path/to/transcript.jsonl --step 42 --context 2",
+        "  umbra transcript /path/to/transcript.jsonl"
+      ]
+    },
+    "checkpoints": {
+      "summary": "List shadow Git turn checkpoints (refs/umbra/...)",
+      "usage": "umbra checkpoints [--repo <path>] [--all] [--session <id>] [--limit <N>] [--json]",
+      "boolFlags": [
+        "all",
+        "json",
+        "help"
+      ],
+      "valueFlags": [
+        "repo",
+        "session",
+        "limit"
+      ],
+      "details": [
+        "Lists turn checkpoints recorded at SessionStart (turn-0) and Stop boundaries.",
+        "Checkpoint IDs or git_ref values can be passed to diff-turn, rewind, and fork.",
+        "",
+        "Options:",
+        "  --repo <path>      Filter to a specific Git repository (default: current repo)",
+        "  --all              List checkpoints across all repositories",
+        "  --session <id>     Filter to a specific conversation/session ID",
+        "  --limit <N>        Maximum checkpoints to show (default: 20)",
+        "  --json             Emit machine-readable JSON array",
+        "  -h, --help         Show this help message",
+        "",
+        "Examples:",
+        "  umbra checkpoints",
+        "  umbra checkpoints --limit 5 --json",
+        "  umbra checkpoints --session conv-123"
+      ]
+    },
+    "diff-turn": {
+      "summary": "Diff a checkpoint against the working tree, or compare two checkpoints",
+      "usage": "umbra diff-turn <ref-or-id> [<ref2-or-id>] [--repo <path>]",
+      "boolFlags": [
+        "help"
+      ],
+      "valueFlags": [
+        "repo"
+      ],
+      "details": [
+        "With one argument, diffs <ref-or-id> against the current unignored working tree.",
+        "With two arguments, diffs <ref-or-id> against <ref2-or-id>.",
+        "",
+        "Options:",
+        "  --repo <path>   Repository path (required when running outside a Git repo for raw Git refs)",
+        "  -h, --help      Show this help message",
+        "",
+        "Examples:",
+        "  umbra diff-turn a1b2c3d4e5f6",
+        "  umbra diff-turn <checkpoint-id> <other-checkpoint-id>"
+      ]
+    },
+    "rewind": {
+      "summary": "Restore working tree files to a checkpoint (dry-run by default)",
+      "usage": "umbra rewind <ref-or-id> [--repo <path>] [--apply]",
+      "boolFlags": [
+        "apply",
+        "help"
+      ],
+      "valueFlags": [
+        "repo"
+      ],
+      "details": [
+        "Safety-first: runs in dry-run mode (git diff --stat) unless --apply is passed.",
+        "With --apply, umbra first saves a safety snapshot under refs/umbra/safety/<uuid>,",
+        "then restores tracked/unignored files without moving HEAD, branches, or git log.",
+        "Ignored files (.env, .local/, node_modules, etc.) are never touched.",
+        "",
+        "Options:",
+        "  --apply         Restore files in the current checkout or explicit --repo only",
+        "  --repo <path>   Target repository path (default: current repo or checkpoint's repo)",
+        "  -h, --help      Show this help message",
+        "",
+        "Examples:",
+        "  umbra rewind a1b2c3d4e5f6            # Preview changes (dry-run)",
+        "  umbra rewind a1b2c3d4e5f6 --apply    # Save safety ref and restore files"
+      ]
+    },
+    "fork": {
+      "summary": "Create a detached Git worktree from a checkpoint to try another approach",
+      "usage": "umbra fork <ref-or-id> <target-dir> [--repo <path>]",
+      "boolFlags": [
+        "help"
+      ],
+      "valueFlags": [
+        "repo"
+      ],
+      "details": [
+        "Creates a new detached worktree at <target-dir> (which must not already exist)",
+        "checked out at the checkpoint's commit.",
+        "",
+        "Options:",
+        "  --repo <path>   Target repository path (default: current repo or checkpoint's repo)",
+        "  -h, --help      Show this help message",
+        "",
+        "Examples:",
+        "  umbra fork a1b2c3d4e5f6 ../repo-alt-attempt"
+      ]
+    },
+    "prune": {
+      "summary": "Prune aged checkpoints or preview missing repository history",
+      "usage": "umbra prune [--days <N>] [--repo <path> | --all] | --missing-repos [--apply]",
+      "boolFlags": [
+        "all",
+        "missing-repos",
+        "apply",
+        "help"
+      ],
+      "valueFlags": [
+        "days",
+        "repo"
+      ],
+      "details": [
+        "Options:",
+        "  --days <N>        Age threshold in days (default: 30)",
+        "  --repo <path>     Limit pruning to one Git repository (default: current repo)",
+        "  --all             Prune across all repositories (cannot combine with --repo)",
+        "  --missing-repos   Preview history for absent directories with reachable parents",
+        "  --apply           Delete missing history rows only with --missing-repos",
+        "  Outside Git, pass --repo, --all, or --missing-repos explicitly.",
+        "  -h, --help        Show this help message",
+        "",
+        "Examples:",
+        "  umbra prune --days 14",
+        "  umbra prune --days 30 --all",
+        "  umbra prune --missing-repos"
+      ]
+    },
+    "sync": {
+      "summary": "Flush pending spool.jsonl events into SQLite",
+      "usage": "umbra sync [--import-duckdb]",
+      "boolFlags": [
+        "help"
+      ],
+      "valueFlags": [],
+      "details": [
+        "Drains ~/.local/share/umbra/spool.jsonl into SQLite (runs automatically",
+        "on Stop hooks and before read queries).",
+        "Native only: --import-duckdb verifies and imports legacy memory.duckdb without removing it."
+      ]
+    },
+    "stats": {
+      "summary": "Show database path, provenance/checkpoint counts, and harness breakdown",
+      "usage": "umbra stats [--repo <path>] [--all] [--json]",
+      "boolFlags": [
+        "all",
+        "json",
+        "help"
+      ],
+      "valueFlags": [
+        "repo"
+      ],
+      "details": [
+        "Options:",
+        "  --repo <path>   Scope counts to a specific repository (default: current repo)",
+        "  --all           Show totals across all repositories",
+        "  --json          Emit machine-readable JSON object",
+        "  -h, --help      Show this help message"
+      ]
+    },
+    "predict": {
+      "summary": "Inspect shadow forecasts and readiness",
+      "usage": "umbra predict [--why | --stats | --readiness | --replay | --research | --preferences | --off | --shadow | --forget] [--json]",
+      "details": [
+        "See README for managed mode, trusted inputs and recovery."
+      ]
+    },
+    "status": {
+      "summary": "See who is working in this checkout",
+      "usage": "umbra status [--json]",
+      "details": [
+        "See README for managed mode, trusted inputs and recovery."
+      ]
+    },
+    "doctor": {
+      "summary": "Diagnose coordination problems",
+      "usage": "umbra doctor [--json] | umbra doctor --setup",
+      "details": [
+        "See README for managed mode, trusted inputs and recovery."
+      ]
+    },
+    "mode": {
+      "summary": "Set the project coordination policy",
+      "usage": "umbra mode advisory | managed | off [--json]",
+      "details": [
+        "See README for managed mode, trusted inputs and recovery."
+      ]
+    },
+    "claim": {
+      "summary": "Reserve paths for one writer",
+      "usage": "umbra claim --host HOST --session ID FILE... [--json]",
+      "details": [
+        "See README for managed mode, trusted inputs and recovery."
+      ]
+    },
+    "recover": {
+      "summary": "Recover a stale reservation",
+      "usage": "umbra recover --generation N [--json]",
+      "details": [
+        "See README for managed mode, trusted inputs and recovery."
+      ]
+    },
+    "release": {
+      "summary": "Give up a writer reservation",
+      "usage": "umbra release --host HOST --session ID --generation N [--json]",
+      "details": [
+        "See README for managed mode, trusted inputs and recovery."
+      ]
+    },
+    "guard": {
+      "summary": "Verify staged changes against a reservation",
+      "usage": "umbra guard --host HOST --session ID --generation N [--expect DIGEST] [--json]",
+      "details": [
+        "See README for managed mode, trusted inputs and recovery."
+      ]
+    },
+    "isolate": {
+      "summary": "Create a separate checkout for a writer",
+      "usage": "umbra isolate --host HOST FULL_HEAD_SHA [--json]",
+      "details": [
+        "See README for managed mode, trusted inputs and recovery."
+      ]
+    },
+    "review": {
+      "summary": "Inspect scope and likely callers",
+      "usage": "umbra review [identifier] [--json]",
+      "details": [
+        "See README for managed mode, trusted inputs and recovery."
+      ]
+    },
+    "trust": {
+      "summary": "Approve specific test inputs",
+      "usage": "umbra trust python | go [./package ...] [--postgres] | node [path.test.mjs ...] [--npm NAME ...] [--include PATH ...] [--json]",
+      "details": [
+        "See README for managed mode, trusted inputs and recovery."
+      ]
+    },
+    "check": {
+      "summary": "Run or join an approved test",
+      "usage": "umbra check [python | go | node] [--host HOST] [--fresh] [--resource NAME] [--json]",
+      "details": [
+        "See README for managed mode, trusted inputs and recovery."
+      ]
+    },
+    "sweep": {
+      "summary": "Clean up old coordination records (preview by default)",
+      "usage": "umbra sweep [--apply] [--json]",
+      "details": [
+        "See README for managed mode, trusted inputs and recovery."
+      ]
+    },
+    "hook": {
+      "summary": "Internal lifecycle hook entrypoint invoked by Antigravity and Codex",
+      "usage": "umbra hook <antigravity|claude|codex> <SessionStart|UserPromptSubmit|PreInvocation|PreToolUse|PostToolUse|Stop>",
+      "boolFlags": [
+        "help"
+      ],
+      "valueFlags": [],
+      "details": [
+        "Reads hook payload JSON from stdin and emits strict protocol JSON on stdout.",
+        "Always fails open (exits 0) and logs unexpected errors to hook-errors.log."
+      ]
+    },
+    "setup": {
+      "summary": "Preview, connect or remove account-wide agent hooks",
+      "usage": "umbra setup [--remove] [--apply]",
+      "details": [
+        "Preview is read-only. Run umbra doctor --setup to check installed files without opening a project."
+      ]
+    }
+  }
+}

@@ -1,0 +1,575 @@
+//! Convert transient prompts, paths and results to the narrow observation vocabulary.
+use super::*;
+use regex_lite::Regex;
+use std::sync::LazyLock;
+macro_rules! re {
+    ($p:literal) => {{
+        static R: LazyLock<Regex> = LazyLock::new(|| Regex::new($p).expect("static pattern"));
+        &*R
+    }};
+}
+pub(crate) fn task_start(text: &str) -> bool {
+    re!(r"^\s*(?:/plan )?(?:(?:okay|ok|sweet|nice|great)[,!]? +)?(?:new|next|separate|different|unrelated)\s+(?:task|topic|question)\s*[:.?!—-]").is_match(text)
+}
+fn preferences(text: &str, linked: bool, correction: bool) -> V {
+    if text.is_empty() {
+        return json!([]);
+    }
+    let mut body = text;
+    let mut correction = correction;
+    if linked {
+        if text.chars().count()>240||re!(r#"["'\x60“”‘’<>\[\]{}…\r\n]|\.\.\.|\b(?:agent|assistant|system|developer|instructions?|says?|said|told|quoted?|example|never|ignore|instead of|if|unless)\b"#).is_match(text){return json!([])}
+        if let Some(prefix) = re!(r"^(?:correction|actually|instead|no)[:, ]+").find(text) {
+            body = &text[prefix.end()..];
+            correction = true;
+        }
+        if body.contains(':') || re!(r"\bnot\b").is_match(&body.replace("do not edit", "no edits"))
+        {
+            return json!([]);
+        }
+    }
+    let mut labels = BTreeSet::new();
+    let separators: &[char] = if linked {
+        &[',', '.', ';', '!']
+    } else {
+        &['.', '!', '?', ';', '\n']
+    };
+    for clause in body.split(separators) {
+        if !linked
+            && re!(r#"[\x60"]|\b(?:not|never|ignore|don't|instead of|if|unless)\b"#)
+                .is_match(&clause.replace("do not edit", "no edits"))
+        {
+            continue;
+        }
+        let mut c = clause.trim();
+        if linked {
+            c = c
+                .strip_prefix("please ")
+                .or_else(|| c.strip_prefix("i prefer "))
+                .unwrap_or(c);
+        }
+        for (label, pattern) in [
+            (
+                "local_only",
+                re!(r"\blocal only\b|\bkeep (?:it|this) local\b"),
+            ),
+            (
+                "read_only",
+                re!(r"\bread[ -]only\b|\b(?:no edits|do not edit)\b"),
+            ),
+            (
+                "ask_before_changes",
+                re!(r"\bask (?:me )?before (?:applying|editing|changing)\b"),
+            ),
+            (
+                "verify_late",
+                re!(r"\b(?:tests?|testing|verification) (?:until |for |at )the end\b"),
+            ),
+            (
+                "minimal_dependencies",
+                re!(r"\b(?:no new|avoid (?:new|additional)) dependencies\b"),
+            ),
+        ] {
+            if pattern.find(c).is_some_and(|m| !linked || m.as_str() == c) {
+                labels.insert(label);
+            }
+        }
+    }
+    json!(
+        labels
+            .into_iter()
+            .map(|k| json!([
+                if correction {
+                    "correction"
+                } else {
+                    "instruction"
+                },
+                k
+            ]))
+            .collect::<Vec<_>>()
+    )
+}
+
+fn parse(text: &str) -> V {
+    if text.is_empty() {
+        return json!({"intent":null,"request":null,"needs":[],"omit":null});
+    }
+    let negative = re!(r"\b(?:do not|don['’]t|never|without|avoid|no|skip)\b[^.;!\n]*");
+    let negatives = negative
+        .find_iter(text)
+        .map(|m| m.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut omit = vec![];
+    if re!(r"\bread[ -]only\b").is_match(text)
+        || re!(r"\b(?:changes?|edits?|write|modify|patch)\b").is_match(&negatives)
+    {
+        omit.push("edit");
+    }
+    if re!(r"\b(?:tests?|checks?|execute|execution)\b").is_match(&negatives) {
+        omit.extend(["check", "verify"]);
+    }
+    let positive = negative.replace_all(text, " ");
+    let clean = re!(r"[\w/-]+\.[a-z0-9]{1,10}\b").replace_all(&positive, " ");
+    let clean=re!(r"\b(?:test|review)\s+(caller|file|case|name|location|suite|helper|fixture|function|comment)").replace_all(&clean,"$1");
+    let mut goal = None;
+    let mut request = None;
+    for m in re!(r"\b[a-z]+\b").find_iter(&clean) {
+        let word = m.as_str();
+        goal = match word {
+            "debug" | "fix" | "fail" | "fails" | "failing" | "failed" | "repair" | "regression" => {
+                Some("debug")
+            }
+            "similar" | "reuse" | "compare" | "analogous" => Some("compare"),
+            "test" | "tests" | "verify" | "validate" => Some("verify"),
+            "review" | "audit" | "inspect" => Some("review"),
+            "implement" | "build" | "add" | "refactor" | "update" => Some("implement"),
+            "locate" | "find" | "where" | "caller" | "callers" | "definition" => Some("locate"),
+            _ => None,
+        };
+        request = request.or(match word {
+            "commit" | "push" | "deploy" => Some(word),
+            "explain" | "describe" | "why" => Some("explain"),
+            _ => goal,
+        });
+        if goal.is_some() {
+            break;
+        }
+    }
+    let mut needs = vec![];
+    if goal == Some("verify")
+        || re!(r"\b(?:verify|validation|validate|regression|tests|run the test|and test)\b")
+            .is_match(&clean)
+    {
+        needs.push("check");
+    }
+    if re!(r"\b(review|audit|double.check)\b").is_match(&clean) {
+        needs.push("review");
+    }
+    json!({"intent":goal,"request":request,"needs":needs,"omit":if text.is_empty(){V::Null}else{json!(omit)}})
+}
+
+fn eligible(p: &str) -> bool {
+    re!(r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,159}$").is_match(p)
+        && !crate::cli::excluded(p)
+        && crate::navigation::source(p)
+        && !p.split('/').any(|x| matches!(x, "" | "." | ".."))
+}
+fn lang(path: &str) -> &'static str {
+    match path.rsplit('.').next() {
+        Some("py") => "python",
+        Some("go") => "go",
+        Some("js" | "mjs" | "cjs" | "ts" | "tsx" | "jsx") => "node",
+        _ => "",
+    }
+}
+
+fn prepare(root: &Path, project: &[u8], payload: &V, hints: &V, e: &mut V) -> Result<()> {
+    use blake2::{Blake2b, Digest, digest::consts::U16};
+    let edits: Vec<_> = arr(&payload["paths"])
+        .iter()
+        .take(8)
+        .map(s)
+        .filter(|p| eligible(p))
+        .collect();
+    let mut paths = vec![];
+    let mut lines = BTreeMap::new();
+    for hint in arr(hints).iter().take(3) {
+        let Some((name, line)) = s(hint).rsplit_once(':') else {
+            continue;
+        };
+        paths.push(name.to_owned());
+        if line.len() <= 6
+            && let Ok(line) = line.parse::<usize>()
+        {
+            lines.entry(name).or_insert(line);
+        }
+    }
+    for p in &edits {
+        if re!(r"(?i)(?:^|[./_-])tests?(?:[./_-]|$)|\.spec\.").is_match(p) {
+            continue;
+        }
+        let Some((stem, ext)) = p.rsplit_once('.') else {
+            continue;
+        };
+        match lang(p) {
+            "python" => {
+                let split = p.rfind('/').map_or(0, |i| i + 1);
+                paths.push(format!("{}test_{}", &p[..split], &p[split..]));
+            }
+            "go" => paths.push(format!("{stem}_test.go")),
+            "node" => paths.extend([format!("{stem}.test.{ext}"), format!("{stem}.spec.{ext}")]),
+            _ => (),
+        }
+    }
+    let single = if edits.len() == 1 {
+        Some(edits[0])
+    } else {
+        None
+    };
+    let mut names = Vec::from_iter(single);
+    for path in &paths {
+        if eligible(path) && !edits.contains(&path.as_str()) && !names.contains(&path.as_str()) {
+            names.push(path);
+        }
+        if names.len() >= 8 + usize::from(single.is_some()) {
+            break;
+        }
+    }
+    e["edits"] = json!(
+        edits
+            .iter()
+            .map(|path| id(project, &[path]))
+            .collect::<Result<Vec<_>>>()?
+    );
+    e["refs"] = json!([]);
+    if let Some(p) = edits.first() {
+        e["profile"] = json!(lang(p));
+    }
+    if names.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec!["--literal-pathspecs", "ls-files", "--stage", "-z", "--"];
+    args.extend(&names);
+    let index = store::git(root, &args)?;
+    let tracked: BTreeMap<_, _> = index
+        .split_terminator('\0')
+        .filter_map(|row| row.split_once('\t'))
+        .filter(|(meta, _)| {
+            (meta.starts_with("100644 ") || meta.starts_with("100755 ")) && meta.ends_with(" 0")
+        })
+        .map(|(m, p)| (p, m))
+        .collect();
+    let dir = std::fs::File::open(root)?;
+    let mut refs = vec![];
+    for name in names {
+        let Some(meta) = tracked.get(name) else {
+            continue;
+        };
+        let Ok(text) = crate::navigation::read(&dir, name) else {
+            continue;
+        };
+        let digest = format!("{:x}", Blake2b::<U16>::digest(text.as_bytes()));
+        let reference = json!([id(project, &[name])?, id(project, &[meta, &digest])?]);
+        if Some(name) == single {
+            e["current"] = reference;
+            continue;
+        }
+        if refs.is_empty() {
+            if edits.is_empty() {
+                e["profile"] = json!(lang(name));
+            }
+            if let Some(mut w) =
+                super::shadow::span(text.as_bytes(), *lines.get(name).unwrap_or(&1))
+            {
+                w["key"] = reference[0].clone();
+                w["digest"] = reference[1].clone();
+                e["window"] = w;
+            }
+        }
+        refs.push(reference);
+        if refs.len() == 3 {
+            break;
+        }
+    }
+    e["refs"] = json!(refs);
+    Ok(())
+}
+
+fn failure(home: &Path, scope: &Scope, result: &V) -> Result<Option<String>> {
+    let Some(job) = result["id"].as_i64() else {
+        return Ok(None);
+    };
+    let db = store::open(home, "live", store::uid())?;
+    let raw=db.query_row("SELECT locations FROM failures f JOIN jobs j ON f.job=j.id WHERE f.job=? AND j.project=? AND f.tree=? AND f.branch=? AND j.base=? AND j.profile=? AND j.state='failed' AND j.code=1",params![job,scope.project,scope.tree,scope.branch,scope.head,s(&result["profile"])],|r|r.get::<_,String>(0)).optional()?;
+    if let Some(text) = raw {
+        let points: V = serde_json::from_str(&text)?;
+        return Ok(points[0]["path"].as_str().map(str::to_owned));
+    }
+    Ok(None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn observe(
+    home: &Path,
+    user: &Path,
+    policy: &str,
+    scope: &Scope,
+    host: &str,
+    session: &str,
+    event: &str,
+    payload: &V,
+    hints: &V,
+    result: &V,
+) -> Result<()> {
+    if !matches!(
+        host,
+        "codex" | "antigravity" | "hermes" | "claude" | "human"
+    ) || crate::predict::excluded(home, user, policy, &scope.root)
+        || !matches!(
+            event,
+            "SessionStart"
+                | "UserPromptSubmit"
+                | "PreInvocation"
+                | "PostToolUse"
+                | "Stop"
+                | "check"
+                | "signal"
+        )
+    {
+        return Ok(());
+    }
+    let prompt = if matches!(event, "UserPromptSubmit" | "SessionStart" | "PreInvocation") {
+        s(&payload["prompt"])
+    } else {
+        ""
+    };
+    let linked = matches!(event, "signal" | "PostToolUse")
+        && matches!(host, "codex" | "antigravity")
+        && !s(&payload["linked"]).is_empty();
+    let source = if linked {
+        s(&payload["linked"])
+    } else {
+        prompt
+    };
+    let text = source
+        .chars()
+        .take(if linked { 240 } else { 512 })
+        .collect::<String>()
+        .to_lowercase();
+    let correction = !text.is_empty()
+        && !linked
+        && re!(r"^\s*(?:correction\b|actually[, :]|instead[, :]|no, )").is_match(&text);
+    let mut e = parse(&text);
+    e["restart"] = json!(!linked && task_start(&text));
+    e["origin"] = json!(if linked {
+        "linked"
+    } else if !prompt.is_empty() {
+        "request"
+    } else if event == "SessionStart" {
+        "lifecycle"
+    } else {
+        ""
+    });
+    e["preferences"] =
+        if linked && (payload["linkedComplete"] != true || source.chars().nth(240).is_some()) {
+            json!([])
+        } else {
+            preferences(&text, linked, correction)
+        };
+    if (event == "UserPromptSubmit" || (event == "PreInvocation" && host == "antigravity"))
+        && !matches!(session, "" | "unknown-session")
+        && let Some(choice) = crate::preferences::comparison(prompt)
+    {
+        // A rejected alternative must never count as a standalone instruction.
+        e["preferences"] = json!([]);
+        e["comparison"] = json!(choice);
+    }
+    // Only fixed route codes enter blind reports. A route is never an authorization.
+    let route = match event {
+        "UserPromptSubmit" | "PreInvocation" | "SessionStart" if !prompt.is_empty() => {
+            if payload["named"] == true {
+                "named"
+            } else if host == "codex" && payload["thread"] == true {
+                "thread"
+            } else {
+                event
+            }
+        }
+        "signal" if payload["shell_read"] == true => "shell",
+        "signal" => "native",
+        "PostToolUse"
+            if host == "antigravity"
+                && payload["prompt"]
+                    .as_str()
+                    .is_some_and(|v| !v.trim().is_empty()) =>
+        {
+            "edit_echo"
+        }
+        "PostToolUse" => "edit",
+        _ => "",
+    };
+    if !route.is_empty() {
+        e["route"] = json!(route)
+    }
+    e["profile"] = json!("");
+    e["outcome"] = json!("");
+    let mut operand = None;
+    e["action"] = match event {
+        "signal" => {
+            let action = s(&payload["signal"]);
+            if !matches!(action, "search" | "inspect" | "attempt") {
+                return Ok(());
+            }
+            if action == "inspect" {
+                operand = payload["read"].as_str().map(str::to_owned);
+            }
+            json!(action)
+        }
+        "check" => {
+            let profile = fallback(s(&result["profile"]), "group");
+            if !matches!(profile, "group" | "node" | "go" | "python") {
+                return Ok(());
+            }
+            let mut outcome = match result["exit"].as_i64() {
+                Some(0) => "passed",
+                Some(1) => "failed",
+                _ => "inconclusive",
+            };
+            if profile != "group"
+                && (result["source"] != "executed"
+                    || result["state"] != outcome
+                    || outcome == "passed" && (n(&result["tests"]) <= 0 || result["skipped"] != 0))
+            {
+                outcome = "inconclusive";
+            }
+            if outcome == "failed" && profile != "group" {
+                operand = failure(home, scope, result)?;
+            }
+            e["profile"] = json!(profile);
+            e["outcome"] = json!(outcome);
+            json!("check")
+        }
+        "PostToolUse" => json!("edit"),
+        "Stop" => json!("stop"),
+        _ if correction => json!("correction"),
+        _ => json!(fallback(s(&e["intent"]), "start")),
+    };
+    if event == "PreInvocation"
+        && (prompt.is_empty() || host != "antigravity" || matches!(session, "" | "unknown-session"))
+    {
+        return Ok(());
+    }
+    let mut conn = store::open(home, "predict", store::uid())?;
+    let (salt, paused): (Vec<u8>, bool) =
+        conn.query_row("SELECT salt,paused FROM meta", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    if paused {
+        return Ok(());
+    }
+    let project = token(&salt, &[&scope.project])?;
+    let key = token(&project, &[&scope.tree, &scope.branch, &scope.head])?;
+    let actor = match session {
+        "" => String::new(),
+        "unknown-session" => id(&project, &["unassigned", host])?,
+        _ => id(&project, &[host, session])?,
+    };
+    if let Some(path) = operand.filter(|p| eligible(p)) {
+        e["target"] = json!(id(&project, &[&path])?);
+    }
+    prepare(&scope.root, &project, payload, hints, &mut e)?;
+    if event == "PostToolUse" && arr(&e["edits"]).is_empty() {
+        return Ok(());
+    }
+    // Never hold a writer lock across Git. Recheck pause and invalidation at the write boundary.
+    let db = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if !db.query_row("SELECT NOT paused AND salt=? FROM meta", [&salt], |r| {
+        r.get::<_, bool>(0)
+    })? {
+        return Ok(());
+    }
+    if linked {
+        let Some(at) = payload["linkedAt"].as_i64() else {
+            return Ok(());
+        };
+        if db.table_exists(None, "link_boundary")?
+            && at
+                <= db.query_row("SELECT at FROM link_boundary WHERE id=1", [], |r| {
+                    r.get::<_, i64>(0)
+                })?
+        {
+            return Ok(());
+        }
+    }
+    let t = store::now()? as i64;
+    let frame = Frame {
+        db: &db,
+        project: &project,
+        scope: &key,
+        host,
+        t,
+    };
+    let mut accepted = 0;
+    let mut rejected = 0;
+    let batch = event == "Stop" && host == "hermes" && payload["signals"].is_array();
+    if batch || event == "PreInvocation" {
+        let active = db
+            .query_row(
+                "SELECT seen, json_extract(body,'$.goal'), json_extract(body,'$.last_operation')
+             FROM streams WHERE scope=? AND actor=? AND host=? AND seen BETWEEN ? AND ?
+             AND json_extract(body,'$.closed')=0 AND json_extract(body,'$.request_seen')=1",
+                params![key, actor, host, t - 3600, t],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, Option<bool>>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        if batch {
+            let Some((seen, _, _)) = active else {
+                return Ok(());
+            };
+            let signals = arr(&payload["signals"]);
+            // An entirely stale batch belongs to an older client. It cannot
+            // close a newer open turn, even on the same session and task.
+            if !signals.is_empty()
+                && !signals
+                    .iter()
+                    .take(16)
+                    .any(|v| v[0].as_i64().is_some_and(|at| (seen..=t).contains(&at)))
+            {
+                frame.delivery(0, signals.len().min(16) as i64)?;
+                db.commit()?;
+                return Ok(());
+            }
+        } else if let Some((_, goal, worked)) = active {
+            // Repeated invocations can echo the current prompt. Require a new
+            // first invocation, intervening work and a clear task change.
+            let changed = goal
+                .as_deref()
+                .zip(e["intent"].as_str())
+                .is_some_and(|(a, b)| a != "unknown" && a != b);
+            if payload["first"] != true
+                || worked != Some(true)
+                || !(changed || e["restart"] == true)
+            {
+                frame.delivery(0, 1)?;
+                db.commit()?;
+                return Ok(());
+            }
+        }
+    }
+    if batch {
+        for item in arr(&payload["signals"]).iter().take(16) {
+            if arr(item).len() == 2
+                && age(t, &item[0], 3600)
+                && matches!(s(&item[1]), "search" | "inspect" | "attempt")
+            {
+                let sub = Frame {
+                    t: n(&item[0]),
+                    ..frame
+                };
+                let signal = json!({"action":item[1],"route":"batch","needs":[],"edits":[],"refs":[],"preferences":[]});
+                if sub.step(&actor, &signal, false)?.is_some() {
+                    accepted += 1;
+                    continue;
+                }
+            }
+            rejected += 1;
+        }
+    }
+    let recorded = frame.step(&actor, &e, false)?.is_some();
+    if event != "Stop" {
+        accepted += i64::from(recorded);
+        rejected += i64::from(!recorded);
+    }
+    if accepted + rejected > 0 {
+        frame.delivery(accepted, rejected)?;
+    }
+    db.commit()?;
+    Ok(())
+}

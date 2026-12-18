@@ -1,0 +1,369 @@
+use super::*;
+fn memory() -> Result<Connection> {
+    let db = Connection::open_in_memory()?;
+    let schema: V = serde_json::from_str(include_str!("../../src/schema.json"))?;
+    for stmt in arr(&schema["predict"]) {
+        db.execute_batch(s(stmt))?;
+    }
+    Ok(db)
+}
+fn latest(db: &Connection) -> Result<V> {
+    let raw: String = db.query_row(
+        "SELECT scores FROM episodes ORDER BY rowid DESC LIMIT 1",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(serde_json::from_str(&raw)?)
+}
+#[test]
+fn risk_and_recovery_only_grade_observed_reads() -> Result<()> {
+    let db = memory()?;
+    let mut f = Frame {
+        db: &db,
+        project: b"test",
+        scope: b"fixture",
+        host: "hermes",
+        t: 2000,
+    };
+    let edit = json!({
+        "action": "edit",
+        "edits": ["a"],
+        "current": ["a","blob"],
+        "profile": "python",
+        "window": {"key": "b",
+        "digest": "blob",
+        "size": 20,
+        "us": 2}
+    });
+    f.step("actor", &edit, false)?;
+    assert_eq!(latest(&db)?["v3"]["experiment"]["issued"], false);
+    f.t += 1;
+    f.step(
+        "",
+        &json!({"action":"check","outcome":"failed","profile":"python","target":"a"}),
+        false,
+    )?;
+    let v = latest(&db)?;
+    assert_eq!(v["v3"]["experiment"]["options"], 3);
+    assert_eq!(v["v3"]["experiment"]["check"]["failed"], 1);
+    assert_eq!(v["next"], json!([[1, 0, 1]]));
+    f.t += 1;
+    f.step("actor", &json!({"action":"search"}), false)?;
+    f.t += 1;
+    f.step("actor", &json!({"action":"inspect","target":"b"}), false)?;
+    assert_eq!(latest(&db)?["v3"]["experiment"]["read"], json!([2, 2, 2]));
+    Ok(())
+}
+#[test]
+fn ambiguous_check_and_exposure_do_not_train() -> Result<()> {
+    let db = memory()?;
+    let f = Frame {
+        db: &db,
+        project: b"test",
+        scope: b"fixture",
+        host: "codex",
+        t: 2000,
+    };
+    for actor in ["a", "b"] {
+        f.step(actor, &json!({"action":"search"}), false)?;
+    }
+    assert!(f.step("", &json!({"action":"check"}), false)?.is_none());
+    db.execute(
+        "UPDATE streams SET body=json_set(body,'$.exposed',json('true'))",
+        [],
+    )?;
+    f.step("a", &json!({"action":"edit","edits":["x"]}), false)?;
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM patterns", [], |r| r.get::<_, i64>(0))?,
+        0
+    );
+    assert_eq!(latest(&db)?["v3"]["decision"], V::Null);
+    Ok(())
+}
+#[test]
+fn replay_relearns_branches_without_live_records() -> Result<()> {
+    let db = memory()?;
+    for i in 0..4 {
+        for (index, action) in ["search", "inspect", "edit", "check"]
+            .into_iter()
+            .enumerate()
+        {
+            let candidate = replay(
+                &db,
+                &json!({
+                    "sid": "test",
+                    "host": "codex",
+                    "at": 500+i*10+index,
+                    "action": action,
+                    "reset": index==0,
+                    "needs": [],
+                    "refs": [],
+                    "edits": [],
+                    "omit": []
+                }),
+            )?;
+            if index == 0 && i == 3 {
+                assert_eq!(candidate["cold"], json!([["inspect", "edit", "check"]]));
+                assert_eq!(candidate["candidate"]["next"], "inspect");
+            }
+        }
+    }
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM episodes", [], |r| r.get::<_, i64>(0))?,
+        0
+    );
+    Ok(())
+}
+#[test]
+fn delayed_links_and_batch_delivery_use_an_isolated_home() -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let home = std::env::temp_dir()
+        .canonicalize()?
+        .join(format!("umbra-learning-{}", crate::recovery::uuid()?));
+    std::fs::DirBuilder::new().mode(0o700).create(&home)?;
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(home.clone());
+    let scope = Scope {
+        root: home.clone(),
+        tree: "checkout".into(),
+        project: "secret-project".into(),
+        branch: "main".into(),
+        head: "head".into(),
+    };
+    let run = |host, event, payload: V| {
+        observe(
+            &home,
+            &home,
+            "test",
+            &scope,
+            host,
+            "secret-session",
+            event,
+            &payload,
+            &V::Null,
+            &V::Null,
+        )
+    };
+    let db = store::open(&home, "predict", store::uid())?;
+    db.execute_batch("CREATE TABLE link_boundary(id INTEGER PRIMARY KEY, at INTEGER); INSERT INTO link_boundary VALUES(1,42)")?;
+    let good = json!({"id":1,"source":"observed","state":"passed","exit":0,"tests":2,"skipped":0,"profile":"go"});
+    let mixed = json!({"results":[good,good,{"id":2,"source":"observed","state":"failed","exit":1,"profile":"node"},
+       {"id":3,"source":"executed","state":"failed","exit":1,"profile":"node"},
+       {"id":4,"source":"observed","state":"passed","exit":0,"tests":0,"skipped":0,"profile":"go"}]});
+    for mode in ["off", "test"] {
+        reuse(&home, &home, mode, &scope, "codex", &mixed)?;
+    }
+    db.execute("UPDATE meta SET paused=1", [])?;
+    reuse(&home, &home, "test", &scope, "codex", &good)?;
+    db.execute("UPDATE meta SET paused=0", [])?;
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM episodes", [], |r| r.get::<_, i64>(0))?,
+        0
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT accepted,rejected FROM delivery WHERE host='reuse:codex'",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+        )?,
+        (1, 1)
+    );
+    for at in [42, 43] {
+        run(
+            "codex",
+            "signal",
+            json!({"signal":"search","linked":"explain why tests fail. read-only","linkedAt":at,"linkedComplete":true}),
+        )?;
+    }
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM episodes", [], |r| r.get::<_, i64>(0))?,
+        1
+    );
+    let v = latest(&db)?;
+    assert_eq!(v["v3"]["linked"], true);
+    assert_eq!(
+        v["v3"]["preferences"],
+        json!([["instruction", "read_only"]])
+    );
+    assert_eq!(v["v3"]["omit"], json!(["edit"]));
+    assert_eq!(v["v3"]["intent"], "verify");
+    run(
+        "antigravity",
+        "PreInvocation",
+        json!({"prompt":"fix secret-value. avoid new dependencies"}),
+    )?;
+    run(
+        "antigravity",
+        "PreInvocation",
+        json!({"prompt":"find secret-value"}),
+    )?;
+    assert_eq!(latest(&db)?["v3"]["intent"], "debug");
+    run(
+        "hermes",
+        "UserPromptSubmit",
+        json!({"prompt":"implement secret-value"}),
+    )?;
+    let t = store::now()? as i64;
+    run(
+        "hermes",
+        "Stop",
+        json!({"signals":[[t,"search"],[t,"inspect"],[t+100,"attempt"]]}),
+    )?;
+    assert_eq!(
+        db.query_row(
+            "SELECT sum(accepted),sum(rejected) FROM delivery WHERE host='hermes'",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+        )?,
+        (3, 1)
+    );
+    run(
+        "hermes",
+        "UserPromptSubmit",
+        json!({"prompt":"verify secret-value"}),
+    )?;
+    assert_eq!(latest(&db)?["v3"]["follow"]["actual"], "verify");
+    assert_eq!(latest(&db)?["v3"]["decision"]["key"][0], "request");
+    assert!(replay(&db, &json!({})).is_err());
+    run(
+        "human",
+        "UserPromptSubmit",
+        json!({"prompt":"Find the secret-value"}),
+    )?;
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM episodes WHERE host='human'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        1
+    );
+    // Without Stop, only a marked first invocation after a concrete operation
+    // may replace the previous goal. Tool callbacks cannot create a request.
+    let invoke = || {
+        run(
+            "antigravity",
+            "PreInvocation",
+            json!({"first":true,"prompt":"New task: review secret-value"}),
+        )
+    };
+    invoke()?;
+    assert_eq!(latest(&db)?["v3"]["origin"], "request");
+    assert_ne!(latest(&db)?["v3"]["boundary"], "task");
+    run("antigravity", "signal", json!({"signal":"search"}))?;
+    assert_eq!(latest(&db)?["v3"]["route"], "native");
+    run(
+        "antigravity",
+        "PreInvocation",
+        json!({"prompt":"New task: review secret-value"}),
+    )?;
+    assert_eq!(latest(&db)?["v3"]["origin"], "tool");
+    invoke()?;
+    let first = latest(&db)?;
+    assert_eq!(first["v3"]["boundary"], "task");
+    assert_eq!(first["v3"]["route"], "PreInvocation");
+    invoke()?;
+    assert_eq!(latest(&db)?, first);
+
+    // A stale or repeated Hermes Stop cannot append signals to a closed turn.
+    let stop = || run("hermes", "Stop", json!({"signals":[[t,"inspect"]]}));
+    stop()?;
+    let n = || {
+        db.query_row(
+            "SELECT count(*) FROM episodes WHERE host='hermes'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+    };
+    let closed = n()?;
+    stop()?;
+    assert_eq!(n()?, closed);
+    run(
+        "hermes",
+        "SessionStart",
+        json!({"prompt":"Find secret-value"}),
+    )?;
+    let now = store::now()? as i64;
+    run("hermes", "Stop", json!({"signals":[[now-60,"search"]]}))?;
+    assert_eq!(n()?, closed + 1);
+    run("hermes", "Stop", json!({"signals":[[now,"search"]]}))?;
+    assert_eq!(n()?, closed + 2);
+    assert_eq!(latest(&db)?["v3"]["route"], "batch");
+    let bytes = std::fs::read(home.join("predict/state.sqlite"))?;
+    assert!(!String::from_utf8_lossy(&bytes).contains("secret-"));
+    Ok(())
+}
+#[test]
+fn bounded_retention_and_late_delivery() -> Result<()> {
+    let db = memory()?;
+    let f = Frame {
+        db: &db,
+        host: "codex",
+        project: b"test",
+        scope: b"fixture",
+        t: 200 * DAY,
+    };
+    f.step("actor", &json!({"action":"search"}), false)?;
+    assert!(
+        f.step("actor", &json!({"action":"search"}), false)?
+            .is_none()
+    );
+    let later = Frame {
+        t: f.t + 91 * DAY,
+        ..f
+    };
+    assert!(
+        later
+            .step("actor", &json!({"action":"inspect"}), false)?
+            .is_some()
+    );
+    assert!(f.step("actor", &json!({"action":"edit"}), false)?.is_none());
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM episodes", [], |r| r.get::<_, i64>(0))?,
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn in_flight_upgrade_preserves_operation_deduplication() -> Result<()> {
+    let db = memory()?;
+    // Legacy keyed BLAKE2b digest for this inspect signal and project salt.
+    let legacy = json!({"last":"f4e4ce771e1c03b4ac48c50b2abfe0ef","closed":false,"omit":[]});
+    let f = Frame {
+        db: &db,
+        project: b"test",
+        scope: b"fixture",
+        host: "codex",
+        t: 2000,
+    };
+    db.execute(
+        "INSERT INTO streams VALUES (?,?,?,?,?,?)",
+        params![
+            f.project,
+            f.scope,
+            "actor",
+            f.host,
+            f.t - 1,
+            legacy.to_string()
+        ],
+    )?;
+    assert!(
+        f.step(
+            "actor",
+            &json!({"action":"inspect","needs":[],"edits":[],"refs":[],"preferences":[]}),
+            false
+        )?
+        .is_none()
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM episodes", [], |r| r.get::<_, i64>(0))?,
+        0
+    );
+    Ok(())
+}

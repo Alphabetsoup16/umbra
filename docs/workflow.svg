@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 298" role="img" aria-labelledby="title desc">
+  <title id="title">One test run, two callers</title>
+  <desc id="desc">Two identical authorized requests overlap. One runs the tests, the other waits. Both receive the same result. A later request runs again.</desc>
+  <rect width="1000" height="298" rx="20" fill="#10192b"/>
+  <g font-family="Helvetica Neue,Arial,sans-serif" fill="#edf3fd" font-size="28">
+    <g font-size="23" font-weight="bold" letter-spacing="2.8" fill="#a2b5cc">
+      <text x="40" y="47">SAME INPUTS</text><text x="369" y="47">ONE RUN</text><text x="735" y="47">SAME RESULT</text>
+    </g>
+    <g stroke-width="3" fill="none">
+      <path d="M173 104H787" stroke="#74ebd3"/>
+      <path d="M173 190H227C297 190 262 104 332 104M633 104C703 104 668 190 738 190H787" stroke="#99b7f5"/>
+      <path d="M258 190H685" stroke="#99b7f5" stroke-dasharray="3 8" opacity=".6"/>
+    </g>
+    <text x="40" y="112">Agent A</text><text x="40" y="198">Agent B</text>
+    <rect x="352" y="75" width="254" height="58" rx="12" fill="#133b42" stroke="#74ebd3"/>
+    <text x="479" y="112" text-anchor="middle" fill="#91ffe6" font-weight="bold">Approved tests</text>
+    <text x="476" y="175" text-anchor="middle" fill="#b5cafa" font-size="26">Waits for A</text>
+    <circle cx="173" cy="104" r="7" fill="#74ebd3"/><circle cx="173" cy="190" r="7" fill="#99b7f5"/>
+    <circle cx="787" cy="104" r="7" fill="#74ebd3"/><circle cx="787" cy="190" r="7" fill="#99b7f5"/>
+    <text x="811" y="112" fill="#91ffe6">Executed</text><text x="811" y="198" fill="#b5cafa">Observed</text>
+    <path d="M40 229H960" stroke="#314059"/>
+    <text x="40" y="270" font-size="26" fill="#c2cde1">A later request runs the suite again.</text>
+  </g>
+</svg>

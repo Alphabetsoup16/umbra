@@ -1,0 +1,377 @@
+//! Bounded source scan. Never follow links or invoke a project parser.
+use crate::{
+    Result,
+    cli::{excluded, simple},
+    store::git,
+};
+use regex_lite::Regex;
+use rustix::fs::{Mode, OFlags, openat};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    io::Read,
+    path::Path,
+    sync::LazyLock,
+};
+const SOURCE: &str =
+    "c cc cpp cxx h hh hpp hxx m mm metal swift py pyi js jsx ts tsx mjs cjs go rs java kt rb sh";
+const KINDS: [&str; 4] = ["definition", "call", "declaration", "reference"];
+pub(crate) const STOP: &str = "a an and are do does find for from how i in is it me of on or other show similar that the this to use uses what where which with";
+pub fn source(name: &str) -> bool {
+    SOURCE
+        .split_whitespace()
+        .any(|s| Some(s) == name.rsplit('.').next())
+}
+pub fn read(root: &File, path: &str) -> Result<String> {
+    let mut dir = root.try_clone()?;
+    let mut parts = path.split('/').peekable();
+    let base = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
+    while let Some(part) = parts.next() {
+        if matches!(part, "" | "." | "..") {
+            return Err("path".into());
+        }
+        let extra = if parts.peek().is_some() {
+            OFlags::DIRECTORY
+        } else {
+            OFlags::NONBLOCK
+        };
+        dir = openat(&dir, part, base | extra, Mode::empty())?.into();
+    }
+    let meta = dir.metadata()?;
+    let cap = 512 * 1024;
+    if !meta.is_file() || meta.len() > cap {
+        return Err("file".into());
+    }
+    let mut text = String::new();
+    dir.take(cap + 1).read_to_string(&mut text)?;
+    if text.len() as u64 != meta.len() || text.contains('\0') {
+        return Err("text".into());
+    }
+    Ok(text)
+}
+pub fn index(root: &Path, scope: &str, docs: bool) -> Result<(usize, Vec<String>)> {
+    let raw = git(root, &["ls-files", "--stage", "-z"])?;
+    let mut count = 0;
+    let mut paths = vec![];
+    for row in raw.split_terminator('\0') {
+        count += 1;
+        let (meta, p) = row.split_once('\t').ok_or("index")?;
+        let lower = p.to_ascii_lowercase();
+        let doc = docs
+            && "ini toml cfg md txt cmake yaml yml"
+                .split_whitespace()
+                .any(|s| Some(s) == lower.rsplit('.').next());
+        if (meta.starts_with("100644 ") || meta.starts_with("100755 "))
+            && meta.ends_with(" 0")
+            && p.len() <= 220
+            && simple(p)
+            && !excluded(p)
+            && lower.contains(scope)
+            && (doc || source(&lower))
+        {
+            paths.push(p.to_owned());
+        }
+    }
+    Ok((count, paths))
+}
+macro_rules! re {
+    ($name:ident,$pat:literal) => {
+        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($pat).unwrap());
+    };
+}
+re!(
+    DEFINITION,
+    r"\b(?:def|class|struct|enum|interface|type|trait|fn|func|function|let|var|const|define)\s+$"
+);
+re!(
+    BLOCK,
+    r"^\([^;{}]*?\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?\{"
+);
+re!(CONTROL, r"\b(?:if|while|for)\b");
+re!(DECL, r"^\s*[\w:<>*&]+(?:\s+[\w:<>*&]+)*\s+[*&]*$");
+re!(RETURN, r"^\s*(return|throw)\b");
+re!(TEST, r"(?i)(?:^|[./_-])tests?(?:[./_-]|$)|\.spec\.");
+re!(IDENT, r"[A-Za-z_$][\w$]*");
+re!(
+    C_MASK,
+    r#""(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|//[^\n]*|/\*[\s\S]*?(?:\*/|\z)|`[^`]*`"#
+);
+re!(
+    PY_MASK,
+    r####""""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|#[^\n]*"####
+);
+fn mask(path: &str, text: &str) -> String {
+    let re = if matches!(path.rsplit('.').next(), Some("py" | "pyi" | "sh" | "rb")) {
+        &PY_MASK
+    } else {
+        &C_MASK
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut end = 0;
+    for m in re.find_iter(text) {
+        out.push_str(&text[end..m.start()]);
+        out.push(' ');
+        out.extend(m.as_str().chars().filter(|c| *c == '\n'));
+        end = m.end();
+    }
+    out.push_str(&text[end..]);
+    out
+}
+fn classify(before: &str, after: &str) -> usize {
+    let b = &before[before.ceil_char_boundary(before.len().saturating_sub(180))..];
+    let a = after[..after.floor_char_boundary(after.len().min(400))].trim_start();
+    if DEFINITION.is_match(b) {
+        0
+    } else if !a.starts_with('(') {
+        3
+    } else if BLOCK.is_match(a) && !CONTROL.is_match(b) {
+        0
+    } else if !RETURN.is_match(b) && DECL.is_match(b) {
+        2
+    } else {
+        1
+    }
+}
+type Terms = BTreeSet<String>;
+fn words(s: &str) -> Terms {
+    let bytes = s.as_bytes();
+    let mut expanded = String::new();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b.is_ascii_uppercase()
+            && i > 0
+            && (bytes[i - 1].is_ascii_lowercase()
+                || bytes[i - 1].is_ascii_digit()
+                || bytes[i - 1].is_ascii_uppercase()
+                    && bytes.get(i + 1).is_some_and(u8::is_ascii_lowercase))
+        {
+            expanded.push(' ');
+        }
+        expanded.push(char::from(b.to_ascii_lowercase()));
+    }
+    expanded
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty() && !STOP.split_whitespace().any(|t| t == *w))
+        .map(|w| {
+            if w.len() > 4 && !w.ends_with("ss") {
+                w.strip_suffix('s').unwrap_or(w)
+            } else {
+                w
+            }
+        })
+        .map(str::to_owned)
+        .collect()
+}
+fn ranked(
+    path: &str,
+    code: &str,
+    query: &str,
+    terms: &Terms,
+    similar: bool,
+) -> Option<(i32, usize, &'static str)> {
+    let context = terms & &words(path);
+    let mut best = None;
+    let penalty = if TEST.is_match(path) { 3 } else { 0 };
+    for (i, line) in code.lines().enumerate() {
+        if line.len() > 4096 {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        if !terms.iter().any(|s| lower.contains(s)) {
+            continue;
+        }
+        for m in IDENT.find_iter(line) {
+            let hit = terms & &words(m.as_str());
+            if hit.is_empty() {
+                continue;
+            }
+            let kind = classify(&line[..m.start()], &line[m.end()..]);
+            let bonus = if !m.as_str().eq_ignore_ascii_case(query) {
+                0
+            } else if similar {
+                -20
+            } else {
+                12
+            };
+            let score = (10 * hit.union(&context).count() + 5 * hit.len() + context.len()) as i32
+                + [6, 2, 0, 0][kind]
+                + bonus
+                - penalty;
+            if best.is_none_or(|(n, _, _)| score > n) {
+                best = Some((score, i + 1, KINDS[kind]));
+            }
+        }
+    }
+    best.or_else(|| (context == *terms).then_some((5 * terms.len() as i32, 1, "filename")))
+}
+pub fn scan(opts: &[&str], rank: bool) -> Result<Value> {
+    scan_at(Path::new("."), opts, rank, None)
+}
+pub fn scan_at(
+    cwd: &Path,
+    opts: &[&str],
+    rank: bool,
+    deadline: Option<std::time::Instant>,
+) -> Result<Value> {
+    let mut args = opts.iter().copied();
+    let mut limit = if rank { 6 } else { 16 };
+    let mut scope = String::new();
+    let mut query = None;
+    let mut similar = false;
+    while let Some(arg) = args.next() {
+        match arg {
+            "--limit" => limit = args.next().ok_or("limit")?.parse::<usize>()?,
+            "--path" => scope = args.next().ok_or("scope")?.to_ascii_lowercase(),
+            "--similar" if rank => similar = true,
+            "--" if query.is_none() && args.len() == 1 => {
+                query = args.next();
+                break;
+            }
+            s if !s.starts_with('-') && query.is_none() => query = Some(s),
+            _ => return Err("other options".into()),
+        }
+    }
+    let q = query.ok_or("query")?;
+    if !q.is_ascii()
+        || q.is_empty()
+        || q.len() > 240
+        || scope.len() > 160
+        || !simple(&scope)
+        || scope.starts_with('/')
+        || scope.split('/').any(|p| p.starts_with('.'))
+        || limit == 0
+        || limit > if rank { 20 } else { 25 }
+    {
+        return Err("invalid query".into());
+    }
+    let terms = words(q);
+    if rank {
+        if !(1..=16).contains(&terms.len()) {
+            return Err("query terms".into());
+        }
+        similar |= q
+            .split_whitespace()
+            .any(|t| t.eq_ignore_ascii_case("similar"));
+    } else if q.len() > 100
+        || q.starts_with(|c: char| c.is_ascii_digit())
+        || !q.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return Err("identifier".into());
+    }
+    let root = git(cwd, &["rev-parse", "--show-toplevel"])?;
+    let (tracked, mut paths) = index(Path::new(&root), &scope, false)?;
+    if rank {
+        paths.sort_by_cached_key(|p| std::cmp::Reverse(terms.intersection(&words(p)).count()));
+    }
+    let dir = File::open(root)?;
+    let mut skipped_paths = vec![];
+    let (mut scanned, mut skipped, mut size) = (0, 0, 0);
+    let mut counts = BTreeMap::new();
+    let mut hits: [Vec<Value>; 4] = Default::default();
+    let mut scores = vec![];
+    let pattern = if rank {
+        None
+    } else {
+        Some(Regex::new(&format!(r"\b{q}\b"))?)
+    };
+    for p in &paths {
+        if deadline.is_some_and(|d| std::time::Instant::now() >= d)
+            || scanned + skipped >= 4000
+            || size >= 32 * 1024 * 1024
+        {
+            break;
+        }
+        let Ok(text) = read(&dir, p) else {
+            skipped += 1;
+            if skipped_paths.len() < 4 {
+                skipped_paths.push(p);
+            }
+            continue;
+        };
+        scanned += 1;
+        size += text.len();
+        if !rank && !text.contains(q) {
+            continue;
+        }
+        let code = mask(p, &text);
+        if let Some(re) = &pattern {
+            let (mut line, mut end) = (1, 0);
+            for m in re.find_iter(&code) {
+                line += code[end..m.start()].matches('\n').count();
+                end = m.end();
+                let k = classify(
+                    code[..m.start()].rsplit('\n').next().unwrap_or(""),
+                    &code[end..],
+                );
+                *counts.entry(KINDS[k]).or_insert(0usize) += 1;
+                if hits[k].len() < limit {
+                    hits[k].push(json!({"path":p,"line":line,"kind":KINDS[k]}));
+                }
+            }
+        } else if let Some((score, line, kind)) = ranked(p, &code, q, &terms, similar) {
+            scores.push((std::cmp::Reverse(score), p, line, kind));
+        }
+    }
+    let mut result = json!({"tracked_entries":tracked,"eligible":paths.len(),"scanned":scanned,"skipped":skipped,
+        "skipped_examples":skipped_paths,"partial":scanned<paths.len()});
+    if rank {
+        scores.sort_unstable();
+        result["truncated"] = json!(scores.len() > limit);
+        result["matches"]=Value::Array(scores.into_iter().take(limit).map(|(_,p,line,kind)|json!({"path":p,"line":line,"kind":kind,"test":TEST.is_match(p)})).collect());
+        result["scope"] = json!(
+            "Ranked lexical candidates, one per tracked source file. Verify current lines. Similarity uses shared identifier and path terms."
+        );
+    } else {
+        result["matches"] = Value::Array(hits.into_iter().flatten().take(limit).collect());
+        result["truncated"] = json!(counts.values().sum::<usize>() > limit);
+        result["counts"] = json!(counts);
+        result["scope"] = json!(
+            "Lexical candidates only. Verify hits with repo_evidence. Skipped files exceed 512 KiB or failed safe text checks. Do not reopen them. Report gaps. No overload or dynamic dispatch resolution."
+        );
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn classification_never_splits_a_multibyte_character() {
+        let before = format!("{} fn ", "界".repeat(61));
+        let after = format!("(){}", "界".repeat(151));
+        assert_eq!(classify(&before, &after), 0);
+        assert_eq!(classify("return ", &after), 1);
+    }
+    #[test]
+    fn comments_and_literals() {
+        for (file, src) in [
+            ("x.py", "\"\"\"ignored\nignored\"\"\"\n# ignored\ncall()"),
+            ("x.rs", "/*ignored\nignored*/\n//ignored\ncall()"),
+            ("x.js", "`ignored\nignored`\n'ignored'\ncall()"),
+        ] {
+            let clean = mask(file, src);
+            assert!(!clean.contains("ignored"));
+            assert_eq!(clean.lines().nth(3), Some("call()"));
+        }
+    }
+    #[test]
+    fn path_terms_and_kinds() {
+        assert_eq!(
+            words("HTTPServer_parseInvoices"),
+            words("http server parse invoice")
+        );
+        assert_eq!(classify("fn ", "(x)"), 0);
+        assert_eq!(classify("return ", "(x)"), 1);
+        assert_eq!(classify("int ", "(int);"), 2);
+        assert_eq!(classify("let a = ", ";"), 3);
+        for path in [
+            ".git/config",
+            "foo/passwords.py",
+            "vendor/x.py",
+            "a/generated/test.py",
+            "src/foo.min.js",
+        ] {
+            assert!(excluded(path));
+        }
+    }
+}

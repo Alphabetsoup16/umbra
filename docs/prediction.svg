@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 310" role="img" aria-labelledby="title desc">
+  <title id="title">One forecast, two separate results</title>
+  <desc id="desc">A check fails. Umbra forecasts an inspection. The agent opens the caller. The action matches, but the benefit is unknown.</desc>
+  <rect width="1000" height="310" rx="20" fill="#10192b"/>
+  <g fill="none" stroke-width="3">
+    <circle cx="739" cy="149" r="25" fill="#74ebd3" opacity=".12" stroke="none"/>
+    <circle cx="500" cy="75" r="23" fill="#99b7f5" opacity=".13" stroke="none"/>
+    <path d="M66 149H920" stroke="#74ebd3"/>
+    <path d="M257 149C348 149 333 75 424 75H571C662 75 648 149 739 149" stroke="#99b7f5" stroke-dasharray="7 7"/>
+    <path d="M907 139l14 10-14 10" stroke="#74ebd3"/>
+    <circle cx="66" cy="149" r="10" fill="#10192b" stroke="#ffc397"/>
+    <path d="M500 63l12 12-12 12-12-12Z" fill="#10192b" stroke="#99b7f5"/>
+    <circle cx="739" cy="149" r="13" fill="#10192b" stroke="#74ebd3"/>
+    <path d="M733 149l4 4 8-9" stroke="#74ebd3"/>
+    <path d="M44 227H956" stroke="#2b3a53" stroke-width="1"/>
+  </g>
+  <g font-family="Helvetica Neue,Arial,sans-serif" fill="#edf3fd" font-size="33" font-weight="bold">
+    <text x="500" y="44" text-anchor="middle" fill="#99b7f5">Forecast</text>
+    <text x="500" y="120" text-anchor="middle">Inspect the caller</text>
+    <text x="44" y="201">Check fails</text>
+    <text x="739" y="201" text-anchor="middle">Caller inspected</text>
+    <text x="44" y="279" fill="#74ebd3">Action matched</text>
+    <text x="956" y="279" text-anchor="end" fill="#ffc397">Benefit unknown</text>
+  </g>
+</svg>
