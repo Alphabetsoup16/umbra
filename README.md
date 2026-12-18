@@ -4,14 +4,14 @@
 
 When a test fails, will your agent inspect a caller, edit the code or run another check? Umbra learns from the steps it can observe in your Git projects, predicts what comes next and checks its forecast against what happens.
 
-**Developer preview · Apple Silicon macOS · Apache 2.0**
+**[v0.14.0 developer preview](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.14.0) · Apple Silicon macOS · Apache 2.0**
 
 Predict runs locally in shadow mode. It never acts on a forecast. You can already trace changes, recover earlier work and see which forecasts beat a simple baseline.
 
 | I want to… | Start here |
 | --- | --- |
 | See a prediction match or miss | [Play the offline demo](docs/demo.md) |
-| Try Umbra without connecting an agent | [Run a local code lookup](#try-it) |
+| Try Umbra without connecting an agent | [Install with Homebrew](#install-with-homebrew) · [Run a local lookup](#locate-a-symbol-without-connecting-an-agent) |
 | Understand what stays on my machine | [Storage, retention and removal](docs/privacy.md) |
 | Connect a client or troubleshoot setup | [Check the installation](#connect-your-agent) |
 | Evaluate prediction quality | [Read your first report](#see-what-umbra-can-measure) |
@@ -31,35 +31,56 @@ Umbra keeps these observations separate. It can also stay silent when the eviden
 
 ## Try it
 
-Start in a reviewed source checkout on an Apple Silicon Mac with Git, Apple command line tools and stable Rust. Cargo downloads the locked crates on the first build. No model, account or agent is required.
+### Install with Homebrew
+
+On an Apple Silicon Mac with Git and Apple command line tools, Homebrew builds Umbra from the checksummed source release using Rust. Installation leaves your agent settings alone.
 
 ```sh
-cargo build --release --locked
-./target/release/umbra-native --version
-./target/release/umbra-native symbol snapshot
+brew install Alphabetsoup16/tap/umbra
+umbra --version
 ```
 
-Look for the definition in [recovery.rs](native/recovery.rs) and the call in [lifecycle.rs](native/lifecycle.rs). Stop here for a local lookup. No hooks have been installed.
+Expect `umbra 0.14.0` for this preview. If Homebrew asks for trust, review the [formula](https://github.com/Alphabetsoup16/homebrew-tap/blob/main/Formula/umbra.rb) first. Prefer a manual build? The [v0.14.0 release](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.14.0) includes the source ZIP, SHA-256 checksum and build instructions.
 
-To test and install an executable for daily use, add rustfmt, Clippy, Node.js 22.13+ and Python 3.11+ with SQLite, then run the following from a trusted Git checkout. The installer leaves agent settings alone.
+### Locate a symbol without connecting an agent
+
+In a trusted Git checkout with at least one commit, replace `snapshot` with a function you know. No model, account or hooks are required.
 
 ```sh
-python3 -IB scripts/native.py --install
+umbra symbol snapshot
 ```
 
-[Installation options and troubleshooting](docs/guide.md#installation) · [Optional Codex setup plugin](docs/guide.md#codex-setup-plugin)
+In Umbra’s own Git checkout, look for the definition in [recovery.rs](native/recovery.rs) and the call in [lifecycle.rs](native/lifecycle.rs). The release ZIP has no Git history.
+
+<details>
+<summary>Build and test from a Git checkout</summary>
+
+With stable Rust installed, run `cargo build --release --locked`. The first build downloads the locked crates. Try `./target/release/umbra-native symbol snapshot` from the checkout.
+
+For a daily installation from source, add rustfmt, Clippy, Node.js 22.13+ and Python 3.11+ with SQLite. Run `python3 -IB scripts/native.py --install` from the reviewed checkout. This tests and installs the executable. Use `~/.local/lib/umbra/umbra-native` in place of `umbra` for setup. Choose one installation method to avoid conflicting launchers.
+
+</details>
 
 ### Connect your agent
 
-Read the [privacy preview](docs/privacy.md) first. Hooks are account-wide and can retain prompt excerpts, file paths and untracked file contents in Git checkpoints. History uses SQLite. [Import earlier DuckDB history](docs/guide.md#history-and-recovery) only if needed.
+Read [what stays on your machine](docs/privacy.md) before connecting. Hooks are **account-wide** and can retain prompt excerpts, file paths and untracked file contents in Git checkpoints. Predict stays in shadow mode.
+
+Preview which clients and files would change. This command writes nothing.
 
 ```sh
-"$HOME/.local/lib/umbra/umbra-native" setup
+umbra setup
 ```
 
-Review every destination. If you want hooks for all detected clients, repeat the command with `--apply`. Use `~/.local/bin/umbra` for the examples below if the launcher is outside your PATH.
+Only if you want hooks for **every listed client**, apply the preview and check the installed files.
 
-Run `umbra doctor --setup` to check installed files. A client must also trust and run its hooks. [Confirm delivery or undo setup](docs/guide.md#host-integration).
+```sh
+umbra setup --apply
+umbra doctor --setup
+```
+
+Review hook trust in your client and start a fresh thread. [Confirm delivery or disconnect](docs/guide.md#host-integration) · [Optional Codex setup plugin](docs/guide.md#codex-setup-plugin) · [Import earlier DuckDB history](docs/guide.md#history-and-recovery)
+
+If you connected a client, disconnect before uninstalling with Homebrew. Review `umbra setup --remove`, then run `umbra setup --remove --apply`. Disconnecting leaves local history and test approvals in place.
 
 | Client | What to expect |
 | --- | --- |
