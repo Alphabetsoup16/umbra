@@ -190,7 +190,23 @@ test("optional resources require explicit matching approvals and verified offlin
   execFileSync(PYTHON,["-ISB",tests]);
 });
 
-test("shadow forecasts stay scoped, bounded and independent of permissions",()=>{
-  const tests=fileURLToPath(new URL("./test_predict.py",import.meta.url));
-  execFileSync(PYTHON,["-ISB",tests]);
+const predictions=fileURLToPath(new URL("./test_predict.py",import.meta.url));
+test("reference models · prediction, research and recovery",()=>{
+  execFileSync(PYTHON,["-ISB",predictions,"Predict","Research","Recovery"]);
+});
+test("native CLI · prediction hooks, isolation and permissions",()=>{
+  execFileSync(PYTHON,["-ISB",predictions,"Hooks"]);
+});
+
+test("explicit Go targets must each execute tests, while wildcard scans allow helpers", t => {
+  const {run, write, commit, cwd} = fixture(t, 'package lab\nimport "testing"\nfunc TestOK(t *testing.T) {}');
+  mkdirSync(join(cwd, "helper"));
+  write("helper/helper.go", "package helper\n");
+  commit();
+  run(["trust","go",".","./helper"]);
+  const result = run(["check","go"],2);
+  assert.equal(result.state,"invalid");
+  assert.equal(result.tests,1);
+  run(["trust","go","./..."]);
+  assert.equal(run(["check","go"]).tests,1);
 });

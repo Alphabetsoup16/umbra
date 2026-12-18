@@ -81,6 +81,7 @@ struct Track {
     observed: usize,
     shown: usize,
     held: usize,
+    held_previewed: usize,
     matches: [usize; 2],
     resolved: [usize; 2],
     last_hint: i64,
@@ -173,6 +174,11 @@ impl History {
             let Some(op) = LABELS.iter().position(|label| x[1] == *label) else {
                 continue;
             };
+            // Assignment survives a preview, but the outcome is no longer a control.
+            if exposed && x[3] == "hold" {
+                track.held_previewed += 1;
+                continue;
+            }
             if shown || x[3] == "hold" {
                 let arm = usize::from(shown);
                 track.resolved[arm] += 1;
@@ -203,7 +209,14 @@ impl History {
     pub(crate) fn report(&self, now: i64) -> V {
         let mut result = json!({});
         for (goal, g) in &self.tracks {
-            result[goal] = json!({"state":g.gate(now),"active_days":g.days.len(),"scored":g.scored,"required":MIN,"hits":g.hits,"common_hits":g.common,"repeat_hits":g.repeat,"requests":g.issued,"observed":g.observed,"shown":g.shown,"held":g.held,"shown_matches":g.matches[1],"shown_resolved":g.resolved[1],"held_matches":g.matches[0],"held_resolved":g.resolved[0]});
+            result[goal] = json!({
+                "state":g.gate(now),"active_days":g.days.len(),"scored":g.scored,"required":MIN,
+                "hits":g.hits,"common_hits":g.common,"repeat_hits":g.repeat,
+                "requests":g.issued,"observed":g.observed,"shown":g.shown,"held":g.held,
+                "held_previewed":g.held_previewed,
+                "shown_matches":g.matches[1],"shown_resolved":g.resolved[1],
+                "held_matches":g.matches[0],"held_resolved":g.resolved[0]
+            });
         }
         result
     }
@@ -264,14 +277,7 @@ impl Frame<'_> {
 mod tests {
     use super::*;
     const NOW: i64 = 100 * DAY;
-    fn database() -> Result<Connection> {
-        let db = Connection::open_in_memory()?;
-        let schema: V = serde_json::from_str(include_str!("../../src/schema.json"))?;
-        for statement in arr(&schema["predict"]) {
-            db.execute_batch(s(statement))?;
-        }
-        Ok(db)
-    }
+    use crate::reports::isolated_store as database;
     fn sample(db: &Connection, at: i64, goal: &str, op: &str, arm: &str) -> Result<()> {
         for (t, action) in [(at, V::Null), (at + 1, json!(op))] {
             let v = json!({"assist":[goal,action,at,arm,"search"]});
@@ -396,6 +402,37 @@ mod tests {
         }
         configure(&db, false)?;
         assert!(!enabled(&db)?);
+        Ok(())
+    }
+
+    #[test]
+    fn manual_preview_censors_only_withheld_outcomes() -> Result<()> {
+        let db = database()?;
+        let now = 10 * DAY;
+        for (at, arm, exposed) in [
+            (now - 60, "hold", true),
+            (now - 40, "hold", false),
+            (now - 20, "shown", true),
+        ] {
+            for (t, op, flag) in [
+                (at, V::Null, arm == "shown"),
+                (at + 1, json!("search"), exposed),
+            ] {
+                let scores = json!({"assist":["locate",op,at,arm,"search"]});
+                db.execute(
+                    "INSERT INTO episodes VALUES(?,'codex','locate','search','',?,?,?)",
+                    params![b"demo", t, scores.to_string(), flag],
+                )?;
+            }
+        }
+        let r = History::load(&db, b"demo", "codex", now)?.report(now);
+        let goal = &r["locate"];
+        assert_eq!(goal["held"], 2);
+        assert_eq!(goal["held_previewed"], 1);
+        assert_eq!(goal["held_resolved"], 1);
+        assert_eq!(goal["held_matches"], 1);
+        assert_eq!(goal["shown_resolved"], 1);
+        assert_eq!(goal["shown_matches"], 1);
         Ok(())
     }
 }

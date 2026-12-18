@@ -101,8 +101,15 @@ re!(
     PY_MASK,
     r####""""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|#[^\n]*"####
 );
+// A Rust lifetime or loop label is not the start of a quoted string.
+re!(
+    RUST_MASK,
+    r#""(?:\\.|[^"\\\n])*"|'(?:[^'\\\n]|\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.))'|//[^\n]*|/\*[\s\S]*?(?:\*/|\z)"#
+);
 fn mask(path: &str, text: &str) -> String {
-    let re = if matches!(path.rsplit('.').next(), Some("py" | "pyi" | "sh" | "rb")) {
+    let re = if path.ends_with(".rs") {
+        &RUST_MASK
+    } else if matches!(path.rsplit('.').next(), Some("py" | "pyi" | "sh" | "rb")) {
         &PY_MASK
     } else {
         &C_MASK
@@ -120,6 +127,7 @@ fn mask(path: &str, text: &str) -> String {
 }
 fn classify(before: &str, after: &str) -> usize {
     let b = &before[before.ceil_char_boundary(before.len().saturating_sub(180))..];
+    let b = b.rsplit('\n').next().unwrap_or_default();
     let a = after[..after.floor_char_boundary(after.len().min(400))].trim_start();
     if DEFINITION.is_match(b) {
         0
@@ -299,10 +307,7 @@ pub fn scan_at(
             for m in re.find_iter(&code) {
                 line += code[end..m.start()].matches('\n').count();
                 end = m.end();
-                let k = classify(
-                    code[..m.start()].rsplit('\n').next().unwrap_or(""),
-                    &code[end..],
-                );
+                let k = classify(&code[..m.start()], &code[end..]);
                 *counts.entry(KINDS[k]).or_insert(0usize) += 1;
                 if hits[k].len() < limit {
                     hits[k].push(json!({"path":p,"line":line,"kind":KINDS[k]}));

@@ -302,6 +302,32 @@ pub fn observe(
     hints: &V,
     result: &V,
 ) -> Result<Option<String>> {
+    record(
+        home, user, policy, scope, host, session, event, payload, hints, result,
+    )
+    .inspect_err(|_| {
+        // The failed transaction cannot keep its own receipt. Never include
+        // prompts, paths, database diagnostics or a client identifier here.
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "Umbra Predict: observation unavailable"
+        );
+    })
+}
+#[allow(clippy::too_many_arguments)]
+fn record(
+    home: &Path,
+    user: &Path,
+    policy: &str,
+    scope: &Scope,
+    host: &str,
+    session: &str,
+    event: &str,
+    payload: &V,
+    hints: &V,
+    result: &V,
+) -> Result<Option<String>> {
     if !matches!(
         host,
         "codex" | "antigravity" | "hermes" | "claude" | "human"
@@ -457,6 +483,8 @@ pub fn observe(
         "unknown-session" => id(&project, &["unassigned", host])?,
         _ => id(&project, &[host, session])?,
     };
+    // This key joins only the exposure marker, never revision-specific evidence.
+    e["worktree"] = json!(worktree(&project, scope)?);
     if let Some(path) = operand.filter(|p| eligible(p)) {
         e["target"] = json!(id(&project, &[&path])?);
     }
@@ -465,6 +493,8 @@ pub fn observe(
         return Ok(None);
     }
     // Never hold a writer lock across Git. Recheck pause and invalidation at the write boundary.
+    // Only observation writers may wait for a short concurrent report.
+    conn.busy_timeout(std::time::Duration::from_millis(80))?;
     let db = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if !db.query_row("SELECT NOT paused AND salt=? FROM meta", [&salt], |r| {
         r.get::<_, bool>(0)
@@ -560,7 +590,7 @@ pub fn observe(
                     t: n(&item[0]),
                     ..frame
                 };
-                let signal = json!({"action":item[1],"route":"batch","needs":[],"edits":[],"refs":[],"preferences":[]});
+                let signal = json!({"worktree":e["worktree"],"action":item[1],"route":"batch","needs":[],"edits":[],"refs":[],"preferences":[]});
                 if sub.step(&actor, &signal, false)?.is_some() {
                     accepted += 1;
                     continue;
@@ -633,4 +663,41 @@ fn grouped_pass_requires_every_suite_to_have_run() {
         report["results"][1][key] = value;
         assert_eq!(verified_outcome(&report), "inconclusive");
     }
+}
+
+#[test]
+fn shared_request_and_grading_contract() -> Result<()> {
+    let cases: V = serde_json::from_str(include_str!("../../test/prediction-contract.json"))?;
+    for case in arr(&cases["requests"]) {
+        let request = parse(&s(&case[0]).to_lowercase());
+        assert_eq!(s(&request["request"]), s(&case[1]), "{case}");
+    }
+    assert_eq!(arr(&cases["windows"]).len(), WINDOWS.len());
+    for case in arr(&cases["windows"]) {
+        let name = s(&case[0]);
+        let limit = n(&case[1]);
+        let steps = n(&case[2]);
+        for (elapsed, step, grade) in [
+            (limit, steps, true),
+            (limit + 1, steps, false),
+            (-1, steps, false),
+            (limit, steps - 1, false),
+        ] {
+            if step == 0 {
+                continue;
+            }
+            let pending =
+                json!([{"at":5,"steps":step-1,"base":"edit","refs":[],"picks":{(name):"search"}}]);
+            let (scores, _) = forecast::settle(&pending, "edit", &json!([]), 5 + elapsed)?;
+            assert_eq!(
+                scores[name].is_array(),
+                grade,
+                "{case} at {elapsed}, step {step}"
+            );
+            if grade {
+                assert_eq!(scores[name][0], json!([0, 1, limit]));
+            }
+        }
+    }
+    Ok(())
 }

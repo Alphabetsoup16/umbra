@@ -11,9 +11,12 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT/"src"))
+sys.path[:0] = [str(ROOT/"test/reference"), str(ROOT/"src")]
 import predict as engine
 import predict_store as storage
+
+
+CONTRACT=json.loads(Path(__file__).with_name("prediction-contract.json").read_text())
 
 
 class Predict(unittest.TestCase):
@@ -46,12 +49,15 @@ class Predict(unittest.TestCase):
             return self.latest(actor)["follow"]
 
     def test_first_objective_and_negation(self):
-        for prompt,label in (("Explain why tests fail","explain"),("Fix failing tests then explain","debug"),
-                             ("Compare fixes and deploy","compare"),("Commit after review","commit"),
-                             ("Do not push. Inspect the diff.","review"),("Verify before committing","verify"),
-                             ("No changes or tests.",""),("Locate push.py","locate"),
-                             ("Describe how to build a release","explain"),("Push the update","push")):
+        for prompt,label in CONTRACT["requests"]:
             self.assertEqual(engine.parse_request(prompt)[2] or "",label,prompt)
+
+    def test_grading_windows(self):
+        for name,limit,steps in CONTRACT["windows"]:
+            for age,step,expected in [(limit,steps,0),(limit+1,steps,None),(-1,steps,None)]:
+                event=dict(at=5,steps=step-1,base="edit",refs=[],picks={name:"search"})
+                scores,_=engine.settle([event],"edit",set(),5+age)
+                self.assertEqual(scores.get(name,[[None]])[0][0],expected,(name,age))
 
     def tracked(self,goal="debug",actor="a",host="codex",profile="python",path="tracked"):
         self.now+=2
@@ -760,7 +766,9 @@ class Research(unittest.TestCase):
                     (self.project,host,"debug",case["actual"],"",at,json.dumps(payload),exposed))
 
     def report(self):
-        return engine.inspect(self.home,self.scope,self.home,None,"research","managed")
+        result=self.r.run(self.home,self.scope,"managed")
+        result["storage_bytes"]=storage.usage(self.home/"predict")
+        return result
 
     def search(self,rows):
         return self.r.search(list(rows),{},float("inf"))
@@ -1015,6 +1023,47 @@ class Recovery(unittest.TestCase):
 
 
 class Hooks(unittest.TestCase):
+    def test_exposed_turn_crosses_commits_until_stop(self):
+        self.cli("mode","managed")
+        base=dict(cwd=str(self.cwd),session_id="same")
+        def hook(event,**kw):
+            return self.cli("hook","codex",event,payload=dict(base,**kw))
+        def inspect():
+            hook("PostToolUse",tool_name="Read",tool_input={"file_path":str(self.cwd/"calc.py")})
+        hook("UserPromptSubmit",prompt="Locate double")
+        stats=self.cli("predict","--stats")
+        self.assertEqual(stats["scores"],{})
+        self.assertEqual(stats["assistance"]["by_host"]["codex"]["locate"]["requests"],1)
+        self.cli("predict","--why")
+        self.git("-c","user.name=test","-c","user.email=test@example.invalid","commit","--allow-empty","-qm","next")
+        inspect()
+        self.git("switch","-qc","sibling")
+        hook("PostToolUse",tool_name="Grep",tool_input={"pattern":"double","path":str(self.cwd)})
+        report=self.cli("predict","--stats")
+        self.assertEqual(report["patterns"],0)
+        self.assertEqual(report["exposed"],2)
+        hook("Stop")
+        self.git("switch","-q","main")
+        hook("UserPromptSubmit",prompt="Find double")
+        inspect()
+        self.assertEqual(self.cli("predict","--stats")["exposed"],2)
+
+    def test_reader_timeout_is_bounded_and_diagnostic_is_private(self):
+        self.event()
+        with sqlite3.connect(self.home/"predict/state.sqlite") as reader:
+            reader.execute("BEGIN")
+            count=reader.execute("SELECT count(*) FROM episodes").fetchone()[0]
+            payload=dict(cwd=str(self.cwd),session_id="blocked",prompt="Locate sentinel-private-name")
+            result=subprocess.run([os.environ.get("UMBRA_TEST_CLI",str(Path.home()/".local/lib/umbra/umbra-native")),
+                "hook","codex","UserPromptSubmit"],env=self.env,cwd=self.cwd,input=json.dumps(payload),
+                timeout=5,capture_output=True,text=True,check=True)
+            self.assertIsInstance(json.loads(result.stdout),dict)
+            self.assertEqual(result.stderr.strip(),"Umbra Predict: observation unavailable")
+            reader.rollback()
+            self.assertEqual(reader.execute("SELECT count(*) FROM episodes").fetchone()[0],count)
+            self.cli("hook","codex","UserPromptSubmit",payload=payload)
+            self.assertEqual(reader.execute("SELECT count(*) FROM episodes").fetchone()[0],count+1)
+
     def test_adaptive_hints_follow_managed_requests_and_respect_controls(self):
         import time
         self.assertEqual(self.cli("predict","--stats")["assistance"]["state"],"advisory")

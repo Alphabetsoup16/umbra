@@ -559,13 +559,23 @@ test("parallel prompts and edits survive rotation and committed batch replay", a
   const event = JSON.parse(rows[0]);
   const rotated = path.join(memHome, "spool.123.456.jsonl");
   writeFileSync(rotated, rows.join("\n") + "\n" + JSON.stringify({
-    ...event, id: "extra", file_path: "extra.js", hunk_headers: "a".repeat(300000),
+    ...event, id: "extra", file_path: "extra!_%.js", hunk_headers: "a".repeat(300000),
   }) + "\n{");
   sync();
   assert.ok(!existsSync(rotated));
   assert.ok(existsSync(rotated + ".damaged"));
   const found = runCli(["search", "--history", ".js", "--json"], { cwd: repo, env });
   assert.equal(JSON.parse(found.stdout).length, paths.length + 1);
+  for (const args of [["why"], ["search", "--history"]]) {
+    for (const term of ["edit_.js", "edit%.js"]) {
+      const result = runCli([...args, term, "--json"], { cwd: repo, env });
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), []);
+    }
+    const literal = runCli([...args, "!_%.JS", "--json"], { cwd: repo, env });
+    assert.equal(literal.status, 0, literal.stderr);
+    assert.deepEqual(JSON.parse(literal.stdout).map(r => r.file_path ?? r.target), ["extra!_%.js"],args[0]);
+  }
   const statePath = path.join(memHome, "session-state.json");
   writeFileSync(statePath, "{");
   await hook("UserPromptSubmit", 9, { prompt: "preserve" });

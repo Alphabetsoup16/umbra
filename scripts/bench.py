@@ -1,18 +1,71 @@
 """Local hook benchmark. Only disposable data, no model calls or persistent cache."""
+import argparse
 import json
-import os
+import sqlite3
 from pathlib import Path
 import resource
 from statistics import median
 import subprocess
 import sys
 import tempfile
-from time import perf_counter
+from time import perf_counter, sleep, time
 
 CLI = Path.home() / ".local/lib/umbra/umbra-native"
 
 
-def bench(home):
+def stress(cli, repo, data, env):
+    """Overlap near-capacity reads with writes, checking exact retention."""
+    samples = 5
+    rows = 15900
+    result = {}
+    db = sqlite3.connect(data / "predict/state.sqlite")
+    try:
+        # Repeat actual, synthetic hook payloads. Leave headroom for all writes.
+        records = db.execute("SELECT * FROM episodes ORDER BY rowid").fetchall()
+        now = int(time())
+        def copies():
+            for i in range(rows):
+                row = records[i % len(records)]
+                scores = json.loads(row[6])
+                scores["v3"]["sid"] = str(i // 50)
+                yield (*row[:5], now - rows + i, json.dumps(scores, separators=(",", ":")), 0)
+        with db:
+            db.execute("DELETE FROM episodes")
+            db.executemany("INSERT INTO episodes VALUES(?,?,?,?,?,?,?,?)", copies())
+        for view in ("control", "--summary", "--stats", "--readiness"):
+            times = []
+            before = db.execute("SELECT count(*) FROM episodes").fetchone()[0]
+            for i in range(samples):
+                reader = None
+                if view != "control":
+                    reader = subprocess.Popen([cli,"predict",view,"--json"],cwd=repo,env=env,
+                                              stdout=subprocess.DEVNULL)
+                try:
+                    if reader:
+                        sleep(.008)
+                    start = perf_counter()
+                    subprocess.run([cli,"hook","codex","UserPromptSubmit"],cwd=repo,env=env,
+                                   input=json.dumps(dict(cwd=str(repo),session_id=f"{view}-{i}",
+                                                         prompt="Locate sample")),text=True,
+                                   stdout=subprocess.DEVNULL,timeout=10,check=True)
+                    times.append((perf_counter()-start)*1000)
+                    if reader and reader.wait(timeout=30):
+                        raise RuntimeError(f"{view} failed")
+                finally:
+                    if reader and reader.poll() is None:
+                        reader.kill()
+                        reader.wait()
+            delta = db.execute("SELECT count(*) FROM episodes").fetchone()[0] - before
+            result[view] = dict(retained=delta, expected=samples, median_ms=round(median(times),2),
+                                max_ms=round(max(times),2))
+            if delta != samples:
+                raise RuntimeError(f"{view}: {delta} of {samples} observations retained")
+    finally:
+        db.close()
+    return result
+
+
+def bench(home,cli=CLI,full=False):
     repo = home / "sample"
     repo.mkdir()
     data = home / "state"
@@ -28,27 +81,32 @@ def bench(home):
     source.write_text("def sample(): return 1\n")
     run("git", "add", "sample.py")
     run("git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "base")
-    run(CLI, "mode", "managed")
+    run(cli, "mode", "managed")
     samples = []
     for i in range(14):
         payload = dict(cwd=str(repo), session_id=f"trial-{i}", tool_name="Read",
                        tool_input=dict(file_path=str(source)))
         start = perf_counter()
-        reply = run(CLI, "hook", "codex", "PostToolUse", payload=payload)
+        reply = run(cli, "hook", "codex", "PostToolUse", payload=payload)
         elapsed = (perf_counter() - start) * 1000
         if json.loads(reply) != {}:
             raise RuntimeError("Unexpected hook output")
         if i >= 2:
             samples.append(elapsed)
-    peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-    stats = json.loads(run(CLI, "predict", "--stats", "--json"))
+    stats = json.loads(run(cli, "predict", "--stats", "--json"))
     if stats["mode"] != "shadow" or stats["collection"]["codex"]["tool"] != 14:
         raise RuntimeError("Incomplete synthetic observations")
-    return dict(samples=len(samples), median_ms=round(median(samples), 2),
+    extra = stress(cli,repo,data,env) if full else {}
+    peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    return dict(samples=len(samples), stress=extra, median_ms=round(median(samples), 2),
                 peak_child_kib=peak // 1024 if sys.platform == "darwin" else peak,
                 store_bytes=sum(p.stat().st_size for p in data.rglob("*") if p.is_file()))
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stress",action="store_true",help="Check concurrent reports against 15,900 synthetic events")
+    parser.add_argument("--cli",type=Path,default=CLI,help="Reviewed Umbra executable")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="umbra-bench-") as tmp:
-        print(json.dumps(bench(Path(tmp).resolve())))
+        print(json.dumps(bench(Path(tmp).resolve(),args.cli.resolve(strict=True),args.stress)))

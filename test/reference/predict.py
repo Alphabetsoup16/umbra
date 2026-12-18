@@ -2,18 +2,15 @@
 from collections import Counter
 from hashlib import blake2b
 import json
-import os
 from pathlib import Path
 import re
-import time
 
 import trajectories
 import intentions
 import foresight
 import decisions
-from navigation import SOURCE, EXCLUDE, DIR, read
-from predict_store import (CAP, DAY, deliveries, delivery, forget, invalidate_links,
-                           store, trim, usage, valid_link)
+from navigation import SOURCE, EXCLUDE
+from predict_store import DAY, trim
 from retrieval import SAFE, TEST, focus
 
 # A miss needs an observable successor. Silence and missing hooks are censored.
@@ -54,35 +51,6 @@ def candidates(paths, hints):
         elif LANG.get(ext) == "node":
             refs.extend([stem+".test."+ext,stem+".spec."+ext])
     return edits, list(dict.fromkeys(p for p in refs if eligible(p) and p not in edits))[:8]
-
-
-def prepare(root, git, paths, limit=3, *, ranges=None, lines=None, skip=None):
-    """Keep at most three references. Verify the tracked blob and local content on use."""
-    if not paths:
-        return []
-    rows = git("--literal-pathspecs","ls-files","--stage","-z","--",*paths).split("\0")
-    tracked = {}
-    for row in rows:
-        meta,_,name = row.partition("\t")
-        if meta.startswith(("100644 ","100755 ")) and meta.endswith(" 0"):
-            tracked[name] = meta
-    result = []
-    fd = os.open(root,DIR)
-    try:
-        for path in paths:
-            if path not in tracked:
-                continue
-            text = read(fd,path)
-            if text is not None:
-                data = text.encode()
-                if ranges is not None and not ranges and path!=skip:
-                    ranges[path] = foresight.span(data,lines.get(path,1))
-                result.append((path,tracked[path],blake2b(data,digest_size=16).hexdigest()))
-            if len(result)==limit:
-                break
-    finally:
-        os.close(fd)
-    return result
 
 
 def decay(seen,now):
@@ -437,164 +405,6 @@ def ids(db,scope):
     return project,bytes.fromhex(token(project,*scope[1:]))
 
 
-def excluded_store(home,root):
-    """Never use the personal prediction store for a known lab or test runner."""
-    mode = os.environ.get("UMBRA_PREDICT")
-    if mode=="off":
-        return True
-    user = Path.home()
-    repos = user/"Repos"
-    parts = root.relative_to(repos).parts if root.is_relative_to(repos) else ()
-    lab = len(parts)>=2 and parts[1] in ("labs","hermes-lab","benchmarks")
-    if not lab and mode!="test":
-        return False
-    return Path(home).resolve()==(user/".local/share/umbra").resolve()
-
-
-def failure_path(receipts, scope, result):
-    """Reuse the first location already validated by the runner. No new source scan."""
-    if receipts is None or type(result.get("id")) is not int:
-        return
-    project,tree,branch,head=scope
-    row=receipts.execute("""SELECT locations FROM failures f JOIN jobs j ON f.job=j.id
-        WHERE f.job=? AND j.project=? AND f.tree=? AND f.branch=? AND j.base=?
-        AND j.profile=? AND j.state='failed' AND j.code=1""",
-        (result["id"],project,tree,branch,head,result["profile"])).fetchone()
-    if row:
-        points=json.loads(row[0])
-        if points and isinstance(points[0],dict):
-            return points[0].get("path")
-
-
-def observe(scope,host,session,event,root,git,payload=None,hints=(),result=None,receipts=None):
-    """One write per semantic event. This path never returns data to host prompts."""
-    home = Path(os.environ["UMBRA_HOME"])
-    if excluded_store(home,root):
-        return
-    if event not in ("SessionStart","UserPromptSubmit","PreInvocation","PostToolUse","Stop","check","signal"):
-        return
-    payload = payload or {}
-    prompt=payload.get("prompt","")[:512]
-    if event not in ("UserPromptSubmit","SessionStart","PreInvocation"):
-        prompt=""
-    restart=bool(re.match(r"(?i)^\s*(?:new|next|separate|different|unrelated)\s+(?:task|topic|question)\s*[:.?!—-]",prompt))
-    goal,needs,request = parse_request(prompt)
-    linked = payload.get("linked") if event=="signal" else None
-    if isinstance(linked,str) and linked and host in ("codex","antigravity"):
-        goal,needs,request=parse_request(linked[:240])
-    else:
-        linked=None
-    declarations=[]
-    correction=bool(re.match(r"(?i)^\s*(?:correction\b|actually[, :]|instead[, :]|no, )",prompt))
-    if prompt:
-        from calibration import preferences
-        declarations=preferences(prompt,correction)
-    elif linked and payload.get("linkedComplete") is True:
-        from calibration import linked_signals
-        declarations=linked_signals(linked)
-    omit=excluded(prompt or linked) if prompt or linked else None
-    edits,paths = candidates(payload.get("paths",[]),hints)
-    operand = None
-    outcome = profile = ""
-    if event=="signal":
-        action=payload.get("signal")
-        if action not in ("search","inspect","attempt"):
-            return
-        if action=="inspect":
-            operand=payload.get("read")
-    elif event=="check":
-        action="check"
-        outcome={0:"passed",1:"failed"}.get(result.get("exit"),"inconclusive")
-        profile=result.get("profile","group")
-        if profile!="group" and (result.get("source")!="executed" or
-                result.get("state")!=outcome or (outcome=="passed" and
-                (not result.get("tests") or result.get("skipped")!=0))):
-            outcome="inconclusive"
-        if outcome=="failed" and profile in foresight.PROFILES:
-            operand=failure_path(receipts,scope,result)
-    elif event=="PostToolUse":
-        if not edits:
-            return
-        action="edit"
-    elif event=="Stop":
-        action="stop"
-    else:
-        action="correction" if correction else goal or "start"
-    def record(db, prepared, current, span=None):
-        if db.execute("SELECT paused FROM meta").fetchone()[0]:
-            return
-        if linked and not valid_link(db,payload.get("linkedAt")):
-            return
-        project,key = ids(db,scope)
-        def reference(item):
-            path,meta,content=item
-            return [token(project,path),token(project,meta,content)]
-        refs=[reference(item) for item in prepared]
-        actor = (token(project,"unassigned",host) if session=="unknown-session" else
-                 token(project,host,session) if session else None)
-        now=int(time.time())
-        if event=="PreInvocation":
-            if not prompt or host!="antigravity" or not actor or session=="unknown-session":
-                return
-            prior = db.execute("""SELECT 1 FROM streams WHERE scope=? AND actor=? AND seen BETWEEN ? AND ?
-                AND json_extract(body,'$.closed')=0 AND json_extract(body,'$.request_seen')=1""",
-                (key,actor,now-WINDOW,now)).fetchone()
-            if prior:
-                delivery(db,project,host,now,0,1)
-                return
-        accepted = rejected = 0
-        if event=="Stop" and host=="hermes" and isinstance(payload.get("signals"),list):
-            # An orphaned batch must not recreate a forgotten or closed turn.
-            if not db.execute("""SELECT 1 FROM streams WHERE scope=? AND actor=? AND host=?
-                    AND seen BETWEEN ? AND ? AND json_extract(body,'$.closed')=0""",
-                    (key,actor,host,now-WINDOW,now)).fetchone():
-                return
-            for entry in payload["signals"][:16]:
-                if (isinstance(entry,list) and len(entry)==2 and type(entry[0]) is int and
-                        now-3600<=entry[0]<=now and entry[1] in ("search","inspect","attempt")):
-                    if step(db,project,key,actor,host,entry[0],entry[1],None,[],[],[],"","") is not None:
-                        accepted+=1
-                        continue
-                rejected+=1
-        result=step(db,project,key,actor,host,now,action,goal,needs,refs,
-             [token(project,p) for p in edits],outcome,profile,reference(current) if current else None,omit,declarations,
-             origin="linked" if linked else "request" if prompt else "lifecycle" if event=="SessionStart" else None,
-             request=request,restart=restart,target=token(project,operand) if eligible(operand) else None,
-             window=dict(span,key=refs[0][0],digest=refs[0][1]) if span and refs else None)
-
-        if event!="Stop":
-            accepted+=int(result is not None)
-            rejected+=int(result is None)
-        if accepted or rejected:
-            delivery(db,project,host,now,accepted,rejected)
-
-    # Start, stop and check events usually require no repository I/O.
-    if not paths and not edits:
-        with store(home) as db:
-            record(db,[],None)
-        return
-    with store(home) as db:
-        if db.execute("SELECT paused FROM meta").fetchone()[0]:
-            return
-    # One tracked-index lookup per event. Never hold a DB lock across Git.
-    single = edits if len(edits)==1 else []
-    lines = {}
-    for hint in hints[:3]:
-        name,_,line = hint.rpartition(":")
-        if line.isdecimal() and len(line)<=6:
-            lines.setdefault(name,int(line))
-    ranges = {}
-    prepared=prepare(root,git,single+paths,limit=4 if single else 3,ranges=ranges,
-                     lines=lines,skip=single[0] if single else None)
-    current=prepared.pop(0) if prepared and prepared[0][0] in single else None
-    prepared=prepared[:3]
-    if edits or prepared:
-        path=edits[0] if edits else prepared[0][0]
-        profile=LANG.get(path.rsplit(".",1)[-1],"")
-    with store(home) as db:
-        record(db,prepared,current,ranges.get(prepared[0][0]) if prepared else None)
-
-
 def stats(db,project,now):
     hosts,actions,issued = Counter(),Counter(),Counter()
     scored = {}
@@ -621,88 +431,3 @@ def stats(db,project,now):
     return dict(hosts=hosts,actions=actions,exposed=influenced,issued=issued,scores=scored,
                 patterns=db.execute("SELECT count(*) FROM patterns WHERE project=? AND seen BETWEEN ? AND ?",
                                     (project,now-90*DAY,now)).fetchone()[0])
-
-
-def inspect(home,scope,root,git,option,mode):
-    if excluded_store(home,root):
-        return dict(mode="excluded",limit_bytes=CAP,automatic_promotion=False)
-    if option == "research":
-        from research import run
-        result = run(home, scope, mode)
-        result["limit_bytes"] = CAP
-    else:
-        result = report(home,scope,root,git,option,mode)
-    rows=result.pop("_rows",None)
-    if rows is not None:
-        from calibration import analyze
-        result.update(analyze(rows,option))
-    result["storage_bytes"] = usage(Path(home)/"predict")
-    return result
-
-
-def report(home,scope,root,git,option,mode):
-    now = int(time.time())
-    with store(home) as db:
-        project,key = ids(db,scope)
-        if option in ("off","shadow"):
-            if option=="off":
-                db.execute("DELETE FROM streams")
-            invalidate_links(db)
-            db.execute("UPDATE meta SET paused=?",(option=="off",))
-        if option=="forget":
-            forget(db,project)
-        paused=db.execute("SELECT paused FROM meta").fetchone()[0]
-        result=dict(mode="off" if paused or mode=="off" else "shadow",limit_bytes=CAP)
-        if option=="stats":
-            result.update(stats(db,project,now),delivery=deliveries(db,project,now))
-        if option in ("stats","readiness","preferences","replay"):
-            if option!="preferences":
-                result["pending_intents"]=db.execute("""SELECT count(*) FROM streams WHERE project=?
-                    AND seen BETWEEN ? AND ? AND json_extract(body,'$.exposed')=0
-                    AND json_extract(body,'$.follow.at') BETWEEN ? AND ?""",
-                    (project,now-WINDOW,now,now-intentions.WINDOW,now)).fetchone()[0]
-            result["_rows"]=list(db.execute("""SELECT rowid,* FROM episodes WHERE project=?
-                AND seen BETWEEN ? AND ? ORDER BY rowid""",(project,now-7*DAY,now)))
-        if option=="forget":
-            result["forgotten"]=True
-        if option not in ("preview","why") or result["mode"]=="off":
-            return result
-        row=db.execute("""SELECT * FROM streams WHERE scope=? AND seen BETWEEN ? AND ?
-                       ORDER BY seen DESC,rowid DESC LIMIT 1""",(key,now-WINDOW,now)).fetchone()
-        if not row:
-            return dict(result,forecast={},reason="no recent event at this revision")
-        data=json.loads(row["body"])
-        data["exposed"]=True
-        db.execute("UPDATE streams SET body=? WHERE scope=? AND actor=?",
-                   (json.dumps(data),key,row["actor"]))
-    age=now-row["seen"]
-    active={k:v for k,v in data["picks"].items() if age<=HORIZONS[k][1]}
-    result.update(host=row["host"],goal=data["goal"],age_seconds=age,forecast=active,
-                  outstanding=data["gaps"],closed=data["closed"],profile_hint=data["profile"],
-                  last_check=data["observed_check"],authority="observation only")
-    result["branches"]=data.get("branches",[]) if age<=trajectories.SECONDS and not data["closed"] else []
-    if option=="why":
-        result.update(recent=data["seq"],suppressed=data.get("omit",[]),basis={k:data["why"][k] for k in set(active.values())})
-    result["prepared"]=[]
-    # A tool-only event may leave the prepared range as the only reference.
-    refs=dict(data["refs"])
-    window=data.get("shadow",{}).get("window") if option=="why" else None
-    if window and 0<=now-window["at"]<=foresight.SECONDS:
-        refs.setdefault(window["key"],window["digest"])
-    else:
-        window=None
-    if age<=300 and refs:
-        # Resolve opaque identifiers only for an explicit local preview.
-        paths=[p for p in git("ls-files","-z").split("\0") if eligible(p) and token(project,p) in refs]
-        for path,meta,content in prepare(root,git,paths):
-            if refs.get(token(project,path))==token(project,meta,content):
-                result["prepared"].append(path)
-                if option=="why":
-                    key=token(project,path)
-                    if window and window["key"]==key and window["digest"]==refs[key]:
-                        result["prepared_range"]=dict(path=path,line=window["line"],lines=window["lines"])
-                        result.setdefault("origins",{})[path]="rank or companion test"
-                        continue
-                    rank=list(refs).index(key)
-                    result.setdefault("origins",{})[path]="rank or companion test" if rank<data.get("direct",3) else "prior edits"
-    return result

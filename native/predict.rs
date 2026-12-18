@@ -20,7 +20,15 @@ pub fn usage(home: &Path, owner: u32) -> Result<u64> {
     let mut size = 0;
     for item in home.join("predict").read_dir()? {
         let p = item?.path();
-        let m = p.symlink_metadata()?;
+        let m = match p.symlink_metadata() {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    && p.file_name().is_some_and(|n| n == "state.sqlite-journal") =>
+            {
+                continue;
+            }
+            result => result?,
+        };
         if !matches!(
             p.file_name().and_then(|s| s.to_str()),
             Some("state.sqlite" | "state.sqlite-journal")
@@ -199,13 +207,10 @@ pub fn inspect(user: &Path, home: &Path, category: &str, view: &str) -> Result<V
             let mut active = json!({});
             let mut basis = json!({});
             for (key, v) in data["picks"].as_object().ok_or("missing picks")? {
-                let horizon = match key.as_str() {
-                    "immediate" => 5,
-                    "next" => 30,
-                    "workflow" => 300,
-                    "session" => 3600,
-                    _ => return Err("unknown horizon".into()),
-                };
+                let (_, _, horizon) = crate::learning::WINDOWS
+                    .into_iter()
+                    .find(|(name, _, _)| name == key)
+                    .ok_or("unknown horizon")?;
                 if age <= horizon {
                     active[key] = v.clone();
                     if why {
@@ -239,7 +244,7 @@ pub fn inspect(user: &Path, home: &Path, category: &str, view: &str) -> Result<V
                 result["suppressed"] = data.get("omit").cloned().unwrap_or(json!([]));
             }
             // Preserve insertion order of refs, which participates in ranking.
-            tx.execute("UPDATE streams SET body=json_set(body,'$.exposed',json('true')) WHERE scope=? AND actor=?",params![scope,actor])?;
+            tx.execute("UPDATE streams SET body=json_set(body,'$.exposed',json('true'),'$.worktree',?) WHERE scope=? AND actor=?",params![crate::learning::worktree(&project,&s)?,scope,actor])?;
             if age <= 300 {
                 let summarize =
                     why && !actor.is_empty() && actor != opaque(&project, &["unassigned", &host])?;

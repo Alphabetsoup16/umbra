@@ -31,16 +31,11 @@ pub(super) fn settle(pending: &V, action: &str, edits: &V, t: i64) -> Result<(V,
         old["steps"] = json!(steps);
         let base = i64::from(old["base"] == action);
         let picks = old["picks"].as_object_mut().ok_or("missing picks")?;
-        for (name, count, seconds) in [
-            ("immediate", 1, 5),
-            ("next", 1, 30),
-            ("workflow", 3, 300),
-            ("session", 8, 3600),
-        ] {
+        for (name, count, seconds) in WINDOWS {
             if let Some(pick) = picks.get(name) {
                 if !(0..=seconds).contains(&elapsed) {
                     picks.remove(name);
-                } else if pick == action || steps >= count {
+                } else if pick == action || steps >= count as i64 {
                     if scores[name].is_null() {
                         scores[name] = json!([]);
                     }

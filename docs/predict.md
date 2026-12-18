@@ -36,6 +36,10 @@ Run `umbra status` in a project. New Predict stores learn automatically. Earlier
 
 **When Umbra stays quiet.** Each eligible request rechecks the evidence. Hints have a 30-minute cooldown per goal and a full day after an observed miss. About one in five otherwise eligible hints is randomly withheld. Shown turns are marked exposed and excluded from blind scoring. No timer or background service is needed.
 
+Only the exposure flag follows a turn across commits and branches within the same client session and worktree. A Stop closes related exposure markers. Inactive streams expire after one hour. If you manually preview a withheld prediction before the outcome, `held_previewed` counts the observed result separately. It cannot score as a silent control.
+
+Reports release the SQLite read transaction before decoding and scoring observations. If contention still prevents a write, the client can continue. The hook emits a generic diagnostic on standard error without the prompt or file path. A failed transaction cannot record its own delivery count.
+
 Inspect `assistance.by_host` in `umbra predict --readiness --json` for the counts, gates and shown versus withheld matches. `learning`, `coverage`, `baseline`, `cooling` and `unsupported` all mean silence. Matching the next operation does not establish time saved, task success or human preference. The six broader forecast horizons and experimental policies remain in shadow evaluation. Their review criteria and `automatic_promotion` field apply only to those forecasts.
 
 ### Collection boundaries

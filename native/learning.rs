@@ -17,6 +17,14 @@ mod forecast;
 mod input;
 mod shadow;
 const DAY: i64 = 86400;
+// Shared by live grading, multi-step learning, preview expiry and replay.
+pub(crate) const NEXT: (&str, usize, i64) = ("next", 1, 30);
+pub(crate) const WINDOWS: [(&str, usize, i64); 4] = [
+    ("immediate", 1, 5),
+    NEXT,
+    ("workflow", 3, 300),
+    ("session", 8, 3600),
+];
 pub(crate) const TOOLS: [&str; 5] = ["search", "inspect", "edit", "attempt", "check"];
 fn s(v: &V) -> &str {
     v.as_str().unwrap_or_default()
@@ -57,6 +65,9 @@ fn fingerprint(project: &[u8], data: V) -> Result<String> {
 }
 fn id(project: &[u8], values: &[&str]) -> Result<String> {
     Ok(hex(&token(project, values)?))
+}
+pub(crate) fn worktree(project: &[u8], scope: &Scope) -> Result<String> {
+    id(project, &["worktree", &scope.tree])
 }
 fn fallback<'a>(x: &'a str, y: &'a str) -> &'a str {
     if x.is_empty() { y } else { x }
@@ -103,6 +114,38 @@ pub fn replay(db: &Connection, e: &V) -> Result<V> {
 }
 
 impl Frame<'_> {
+    // A checkout can change HEAD (and change back) during a turn. Only
+    // exposure crosses revision boundaries. Stop retires all sibling markers.
+    fn other_exposure(&self, tree: &str, actor: &str, close: bool) -> Result<bool> {
+        const ACTIVE: &str =
+            "project=? AND host=? AND actor=? AND scope<>? AND seen BETWEEN ? AND ?
+            AND json_extract(body,'$.worktree')=? AND json_extract(body,'$.exposed')=1
+            AND json_extract(body,'$.closed')=0";
+        let values = params![
+            self.project,
+            self.host,
+            actor,
+            self.scope,
+            self.t - 3600,
+            self.t,
+            tree
+        ];
+        if close {
+            self.db.execute(
+                &format!(
+                    "UPDATE streams SET body=json_set(body,'$.closed',json('true')) WHERE {ACTIVE}"
+                ),
+                values,
+            )?;
+            return Ok(false);
+        }
+        Ok(self.db.query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM streams WHERE {ACTIVE})"),
+            values,
+            |r| r.get(0),
+        )?)
+    }
+
     fn step(&self, actor: &str, e: &V, replay: bool) -> Result<Option<V>> {
         let Self {
             db,
@@ -162,6 +205,14 @@ impl Frame<'_> {
         }
         if st["closed"] == true && st["exposed"] == true {
             st = json!({});
+        }
+        if !replay
+            && assigned
+            && (action == "stop" || st["exposed"] != true)
+            && let Some(tree) = e["worktree"].as_str()
+            && self.other_exposure(tree, actor, action == "stop")?
+        {
+            st = json!({"exposed":true});
         }
         if action == "start" && st["goal"].is_string() && e["omit"].is_null() {
             return Ok(None);
@@ -302,7 +353,7 @@ impl Frame<'_> {
                 self.learn(old, &ctx, action)?;
             }
             let trail = arr(&st["trail"]);
-            for (name, steps, seconds) in [("workflow", 3, 300), ("session", 8, 3600)] {
+            for (name, steps, seconds) in WINDOWS.into_iter().filter(|&(_, steps, _)| steps > 1) {
                 if trail.len() >= steps {
                     let past = &trail[trail.len() - steps];
                     if age(t, &past[0], seconds) {
@@ -527,6 +578,9 @@ impl Frame<'_> {
             }
             if trial.is_object() {
                 data["trial"] = trial;
+            }
+            if let Some(tree) = e.get("worktree") {
+                data["worktree"] = tree.clone();
             }
             data["assigned"] = json!(assigned);
             data["request_seen"] =

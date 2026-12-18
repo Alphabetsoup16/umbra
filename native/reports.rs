@@ -15,15 +15,7 @@ const HOSTS: [&str; 4] = ["antigravity", "claude", "codex", "hermes"];
 const MIN_EVENTS: usize = 1000;
 const MIN_CASES: usize = 200;
 const MIN_SESSIONS: usize = 20;
-const NEXT: (&str, usize, i64, f64) = ("next", 1, 30, 0.75);
-const HORIZONS: [(&str, usize, i64, f64); 6] = [
-    ("immediate", 1, 5, 0.75),
-    NEXT,
-    ("workflow", 3, 300, 0.75),
-    ("session", 8, 3600, 0.75),
-    ("file", 8, 300, 0.65),
-    ("profile", 8, 300, 0.85),
-];
+use crate::learning::{NEXT, WINDOWS};
 
 fn s(v: &V) -> &str {
     v.as_str().unwrap_or_default()
@@ -113,7 +105,7 @@ fn observed(result: &mut V, host: &str, action: &str, exposed: bool, scores: &V)
         inc(&mut result["issued"], s(name))
     }
     for (name, rows) in scores.as_object().into_iter().flatten() {
-        if matches!(name.as_str(), "issued" | "v3") {
+        if name != "file" && !WINDOWS.iter().any(|w| w.0 == name) {
             continue;
         }
         let summary = &mut result["scores"][name];
@@ -153,93 +145,133 @@ fn coverage(c: &mut V) {
     });
 }
 
-fn collect(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<(V, Vec<V>)> {
+struct Episode {
+    id: i64,
+    host: String,
+    action: String,
+    seen: i64,
+    outcome: Option<String>,
+    goal: Option<String>,
+    exposed: bool,
+    raw: String,
+}
+
+fn snapshot(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<(V, Vec<Episode>)> {
     let tx = db.unchecked_transaction()?;
     let mut out = if view == "--stats" {
         stats(&tx, project, at)?
     } else {
         json!({})
     };
+    out["pending_intents"]=json!(tx.query_row("SELECT count(*) FROM streams WHERE project=? AND seen BETWEEN ? AND ? AND json_extract(body,'$.exposed')=0 AND json_extract(body,'$.follow.at') BETWEEN ? AND ?",params![project,at-3600,at,at-1800,at],|r|r.get::<_,i64>(0))?);
+    // Copy the bounded projection in one consistent snapshot. Relinquish the
+    // rollback-journal read lock before sorting, parsing JSON or scoring.
+    let records = {
+        let mut q = tx.prepare(
+            "SELECT rowid,host,action,seen,outcome,goal,exposed,scores FROM episodes
+            WHERE project=? AND seen BETWEEN ? AND ?",
+        )?;
+        q.query_map(params![project, at - 7 * DAY, at], |r| {
+            Ok(Episode {
+                id: r.get(0)?,
+                host: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                action: r.get(2)?,
+                seen: r.get(3)?,
+                outcome: r.get(4)?,
+                goal: r.get(5)?,
+                exposed: r.get(6)?,
+                raw: r.get(7)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    tx.commit()?;
+    Ok((out, records))
+}
+
+fn collect(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<(V, Vec<V>)> {
+    let (mut out, mut records) = snapshot(db, project, at, view)?;
     let mut rows_by_time = Vec::new();
     let mut gaps = Map::<String, usize>::new();
     let mut previous = Map::new();
-    out["pending_intents"]=json!(tx.query_row("SELECT count(*) FROM streams WHERE project=? AND seen BETWEEN ? AND ? AND json_extract(body,'$.exposed')=0 AND json_extract(body,'$.follow.at') BETWEEN ? AND ?",params![project,at-3600,at,at-1800,at],|r|r.get::<_,i64>(0))?);
     let mut collection = json!({});
     let (mut retained, mut eligible, mut transitions) = (0, 0, 0);
+    records.sort_unstable_by_key(|r| r.id);
+    for Episode {
+        host,
+        action,
+        seen,
+        outcome,
+        goal,
+        exposed,
+        raw,
+        ..
+    } in records
     {
-        let mut q=tx.prepare("SELECT host,action,seen,outcome,goal,exposed,scores FROM episodes WHERE project=? AND seen BETWEEN ? AND ? ORDER BY rowid")?;
-        let mut rows = q.query(params![project, at - 7 * DAY, at])?;
-        while let Some(r) = rows.next()? {
-            let host = r.get::<_, Option<String>>(0)?.unwrap_or_default();
-            let action: String = r.get(1)?;
-            let exposed: bool = r.get(5)?;
-            let mut scores: V = serde_json::from_str(&r.get::<_, String>(6)?)?;
-            if view == "--stats" {
-                observed(&mut out, &host, &action, exposed, &scores)
-            }
-            let mut e = scores.get_mut("v3").map(V::take).unwrap_or_default();
-            let c = &mut collection[if host.is_empty() { "unknown" } else { &host }];
-            retained += 1;
-            inc(c, "retained");
-            let reason = if !e.is_object() || e == json!({}) || host.is_empty() {
-                "legacy"
-            } else if exposed {
-                "exposed"
-            } else if n(&e["assigned"]) == 0 {
-                "unassigned"
-            } else {
-                "eligible"
-            };
-            inc(c, reason);
-            if reason != "eligible" {
-                *gaps.entry(host).or_default() += 1;
-                continue;
-            }
-            // A withheld row may belong to any stream on this host. Reset
-            // each affected stream once, in memory only, before any consumer
-            // can score across the gap or train cold replay on a false pair.
-            let gap = gaps.get(&host).copied().unwrap_or_default();
-            let seen: i64 = r.get(2)?;
-            if previous
-                .insert((host.clone(), s(&e["sid"]).to_owned()), (gap, seen))
-                .is_some_and(|(old, at)| old != gap || seen < at)
-            {
-                e["blind_break"] = json!(true);
-                e["reset"] = json!(true);
-            }
-            for (key, yes) in [
-                ("paired", e["decision"]["key"][0] == "interaction"),
-                ("turn_starts", e["turn_start"] == true),
-                ("task_resets", e["boundary"] == "task"),
-                ("linked", e["linked"] == true),
-                ("edit_echoes", e["route"] == "edit_echo"),
-                (
-                    "named_requests",
-                    e["origin"] == "request" && e["route"] == "named",
-                ),
-            ] {
-                if yes {
-                    inc(c, key)
-                }
-            }
-            inc(
-                c,
-                match s(&e["origin"]) {
-                    x @ ("request" | "runner" | "tool" | "lifecycle") => x,
-                    _ => "unknown",
-                },
-            );
-            eligible += 1;
-            transitions += n(&e["transition"]);
-            e["host"] = json!(host);
-            e["action"] = json!(action);
-            e["at"] = json!(seen);
-            e["outcome"] = json!(r.get::<_, Option<String>>(3)?);
-            e["goal"] = json!(r.get::<_, Option<String>>(4)?);
-            rows_by_time.push(e);
+        let mut scores: V = serde_json::from_str(&raw)?;
+        if view == "--stats" {
+            observed(&mut out, &host, &action, exposed, &scores)
         }
+        let mut e = scores.get_mut("v3").map(V::take).unwrap_or_default();
+        let c = &mut collection[if host.is_empty() { "unknown" } else { &host }];
+        retained += 1;
+        inc(c, "retained");
+        let reason = if !e.is_object() || e == json!({}) || host.is_empty() {
+            "legacy"
+        } else if exposed {
+            "exposed"
+        } else if n(&e["assigned"]) == 0 {
+            "unassigned"
+        } else {
+            "eligible"
+        };
+        inc(c, reason);
+        if reason != "eligible" {
+            *gaps.entry(host).or_default() += 1;
+            continue;
+        }
+        // A withheld row may belong to any stream on this host. Reset
+        // each affected stream once, in memory only, before any consumer
+        // can score across the gap or train cold replay on a false pair.
+        let gap = gaps.get(&host).copied().unwrap_or_default();
+        if previous
+            .insert((host.clone(), s(&e["sid"]).to_owned()), (gap, seen))
+            .is_some_and(|(old, at)| old != gap || seen < at)
+        {
+            e["blind_break"] = json!(true);
+            e["reset"] = json!(true);
+        }
+        for (key, yes) in [
+            ("paired", e["decision"]["key"][0] == "interaction"),
+            ("turn_starts", e["turn_start"] == true),
+            ("task_resets", e["boundary"] == "task"),
+            ("linked", e["linked"] == true),
+            ("edit_echoes", e["route"] == "edit_echo"),
+            (
+                "named_requests",
+                e["origin"] == "request" && e["route"] == "named",
+            ),
+        ] {
+            if yes {
+                inc(c, key)
+            }
+        }
+        inc(
+            c,
+            match s(&e["origin"]) {
+                x @ ("request" | "runner" | "tool" | "lifecycle") => x,
+                _ => "unknown",
+            },
+        );
+        eligible += 1;
+        transitions += n(&e["transition"]);
+        e["host"] = json!(host);
+        e["action"] = json!(action);
+        e["at"] = json!(seen);
+        e["outcome"] = json!(outcome);
+        e["goal"] = json!(goal);
+        rows_by_time.push(e);
     }
-    tx.commit()?;
     for c in collection.as_object_mut().ok_or("collection")?.values_mut() {
         coverage(c)
     }
@@ -312,7 +344,7 @@ impl<'a> Series<'a> {
     }
 }
 
-fn isolated_store() -> Result<Connection> {
+pub(crate) fn isolated_store() -> Result<Connection> {
     let db = Connection::open_in_memory()?;
     let schema: V = serde_json::from_str(include_str!("../src/schema.json"))?;
     for stmt in list(&schema["predict"]) {
@@ -350,7 +382,11 @@ pub fn report(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<V>
             summary["challengers"] = challenger::run(&seq);
             summary["recovery"] = recovery::summary(&seq)
         }
-        for (name, steps, seconds, target) in HORIZONS {
+        for (name, steps, seconds, target) in WINDOWS
+            .into_iter()
+            .map(|(name, steps, seconds)| (name, steps, seconds, 0.75))
+            .chain([("file", 8, 300, 0.65), ("profile", 8, 300, 0.85)])
+        {
             summary["capabilities"][name] =
                 timelines::score(&seq, name, steps, seconds, target, "forecast");
             if replay {
@@ -375,7 +411,8 @@ pub(crate) fn demo_hit(actual: &str) -> bool {
 }
 
 fn next_score(seq: &Series) -> V {
-    let (name, steps, seconds, target) = NEXT;
+    let (name, steps, seconds) = NEXT;
+    let target = 0.75;
     timelines::score(seq, name, steps, seconds, target, "forecast")
 }
 

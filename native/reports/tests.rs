@@ -283,3 +283,22 @@ fn selector_respects_resets_and_prefers_stronger_baselines() {
     assert_eq!(s["hits"], 0);
     assert_eq!(s["state"], "collecting");
 }
+
+#[test]
+fn snapshot_releases_reader_before_scoring_and_keeps_ingest_order() -> Result<()> {
+    let db = isolated_store()?;
+    let event = json!({"action":"search","sid":"fixture","assigned":true,"origin":"tool"});
+    insert(&db, "codex", 20, event.clone(), false)?;
+    insert(&db, "codex", 10, event.clone(), false)?;
+    let (_, held) = snapshot(&db, b"p", 30, "--stats")?;
+    assert!(db.is_autocommit());
+    insert(&db, "codex", 21, event, false)?;
+    assert_eq!(held.len(), 2);
+    let (_, events) = collect(&db, b"p", 30, "--stats")?;
+    assert_eq!(
+        events.iter().map(|e| n(&e["at"])).collect::<Vec<_>>(),
+        [20, 10, 21]
+    );
+    assert_eq!(events[1]["blind_break"], true);
+    Ok(())
+}

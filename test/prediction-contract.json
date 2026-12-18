@@ -1,0 +1,20 @@
+{
+  "requests": [
+    ["Explain why tests fail", "explain"],
+    ["Fix failing tests then explain", "debug"],
+    ["Compare fixes and deploy", "compare"],
+    ["Commit after review", "commit"],
+    ["Do not push. Inspect the diff.", "review"],
+    ["Verify before committing", "verify"],
+    ["No changes or tests.", ""],
+    ["Locate push.py", "locate"],
+    ["Describe how to build a release", "explain"],
+    ["Push the update", "push"]
+  ],
+  "windows": [
+    ["immediate", 5, 1],
+    ["next", 30, 1],
+    ["workflow", 300, 3],
+    ["session", 3600, 8]
+  ]
+}

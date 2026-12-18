@@ -7,7 +7,7 @@ import sys
 from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path[:0] = [str(ROOT/"test/reference"), str(ROOT/"src")]
 import calibration
 import predict_store
 

@@ -1,12 +1,5 @@
 use super::*;
-fn memory() -> Result<Connection> {
-    let db = Connection::open_in_memory()?;
-    let schema: V = serde_json::from_str(include_str!("../../src/schema.json"))?;
-    for stmt in arr(&schema["predict"]) {
-        db.execute_batch(s(stmt))?;
-    }
-    Ok(db)
-}
+use crate::reports::isolated_store as memory;
 fn latest(db: &Connection) -> Result<V> {
     let raw: String = db.query_row(
         "SELECT scores FROM episodes ORDER BY rowid DESC LIMIT 1",
@@ -433,5 +426,62 @@ fn only_a_matching_profile_resolves_the_check_gap() -> Result<()> {
             assert_eq!(st["observed_check"] == "passed", profile == checked);
         }
     }
+    Ok(())
+}
+
+#[test]
+fn exposure_is_turn_scoped_across_revisions_only() -> Result<()> {
+    let db = memory()?;
+    let mut frame = Frame {
+        db: &db,
+        project: b"p",
+        scope: b"base",
+        host: "codex",
+        t: 5000,
+    };
+    let read = json!({"action":"inspect","origin":"tool","worktree":"one"});
+    frame.step("a", &read, false)?;
+    db.execute(
+        "UPDATE streams SET body=json_set(body,'$.exposed',json('true'))",
+        [],
+    )?;
+    let exposed = || {
+        db.query_row(
+            "SELECT exposed FROM episodes ORDER BY rowid DESC LIMIT 1",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+    };
+    frame.t += 5;
+    frame.scope = b"related";
+    frame.step("a", &json!({"action":"inspect","worktree":"two"}), false)?;
+    assert!(!exposed()?);
+    frame.scope = b"commit";
+    frame.step("other", &read, false)?;
+    assert!(!exposed()?);
+    frame.step("a", &read, false)?;
+    assert!(exposed()?);
+    frame.t += 5;
+    frame.scope = b"branch";
+    frame.step("a", &read, false)?;
+    assert!(exposed()?);
+    frame.t += 5;
+    frame.scope = b"base";
+    frame.step("a", &read, false)?;
+    assert!(exposed()?);
+    frame.scope = b"new-commit";
+    frame.step("a", &json!({"action":"stop","worktree":"one"}), false)?;
+    frame.scope = b"branch";
+    frame.t += 5;
+    frame.step("a", &read, false)?;
+    assert!(!exposed()?);
+    db.execute(
+        "UPDATE streams SET body=json_set(body,'$.exposed',json('true'))",
+        [],
+    )?;
+    frame.t += 3601;
+    frame.scope = b"expired";
+    frame.step("a", &read, false)?;
+    assert!(!exposed()?);
     Ok(())
 }

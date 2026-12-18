@@ -318,6 +318,20 @@ fn rows(db: &Connection, sql: &str, params: impl rusqlite::Params) -> Result<Vec
     Ok(results)
 }
 
+// Escape once per query instead of allocating lowercase copies of each row.
+fn literal_pattern(term: &str) -> String {
+    let mut pattern = String::with_capacity(term.len() + 2);
+    pattern.push('%');
+    for c in term.chars() {
+        if matches!(c, '!' | '%' | '_') {
+            pattern.push('!');
+        }
+        pattern.push(c);
+    }
+    pattern.push('%');
+    pattern
+}
+
 pub fn query(home: &Path, cmd: &str, args: &[&str], compact: bool) -> Result<String> {
     let mut limit = match cmd {
         "why" => 10,
@@ -388,21 +402,21 @@ pub fn query(home: &Path, cmd: &str, args: &[&str], compact: bool) -> Result<Str
             let name=target.ok_or("target")?;
             let path=name.strip_prefix("./").unwrap_or(name).replace('\\',"/");
             rows(&db,"SELECT id,harness,repo_name,file_path,tool_name,git_branch,git_head,hunk_headers,session_id,step_idx,transcript_path,prompt_excerpt,strftime('%Y-%m-%d %H:%M:%S',created_at) AS ts
-                FROM edit_provenance WHERE (?1 IS NULL OR repo_root=?1) AND file_path LIKE ?2 ORDER BY created_at DESC LIMIT ?3",
-                rusqlite::params![scope,format!("%{path}%"),limit])?
+                FROM edit_provenance WHERE (?1 IS NULL OR repo_root=?1) AND file_path LIKE ?2 ESCAPE '!' ORDER BY created_at DESC LIMIT ?3",
+                rusqlite::params![scope,literal_pattern(&path),limit])?
         }
         "checkpoints"=>rows(&db,"SELECT id,harness,repo_name,repo_root,session_id,turn_num,git_ref,tree_sha,commit_sha,base_head,git_branch,changed_files,prompt_excerpt,strftime('%Y-%m-%d %H:%M:%S',created_at) AS ts
             FROM turn_checkpoints WHERE (?1 IS NULL OR repo_root=?1) AND (?2 IS NULL OR session_id=?2) ORDER BY created_at DESC LIMIT ?3",
             rusqlite::params![scope,session,limit])?,
         "search"=>{
-            let pattern=format!("%{}%",target.ok_or("term")?);
+            let term=literal_pattern(target.ok_or("term")?);
             let mut out=Vec::new();
             for (table,kind,key,step,detail) in [
                 ("edit_provenance","provenance","file_path","step_idx","hunk_headers"),
                 ("turn_checkpoints","checkpoint","git_ref","turn_num","changed_files")]{
                 let sql=format!("SELECT '{kind}' AS kind,harness,repo_name,{key} AS target,session_id,{step} AS step_idx,prompt_excerpt,{detail} AS detail,transcript_path,strftime('%Y-%m-%d %H:%M:%S',created_at) AS ts
-                  FROM {table} WHERE (?1 IS NULL OR repo_root=?1) AND (prompt_excerpt LIKE ?2 OR {key} LIKE ?2 OR {detail} LIKE ?2) ORDER BY created_at DESC LIMIT ?3");
-                out.extend(rows(&db,&sql,rusqlite::params![scope,pattern,limit])?);
+                  FROM {table} WHERE (?1 IS NULL OR repo_root=?1) AND (prompt_excerpt LIKE ?2 ESCAPE '!' OR {key} LIKE ?2 ESCAPE '!' OR {detail} LIKE ?2 ESCAPE '!') ORDER BY created_at DESC LIMIT ?3");
+                out.extend(rows(&db,&sql,rusqlite::params![scope,term,limit])?);
             }
             out.sort_by(|a,b|b["ts"].as_str().cmp(&a["ts"].as_str()));
             out.truncate(limit as usize);

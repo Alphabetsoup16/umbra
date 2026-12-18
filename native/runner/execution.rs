@@ -112,7 +112,7 @@ fn node(code: i32, out: &[u8], n: usize) -> Result<Counts> {
         details: v["failures"].clone(),
     })
 }
-fn go(code: i32, out: &[u8]) -> Result<Counts> {
+fn go(code: i32, out: &[u8], mut required: BTreeSet<String>) -> Result<Counts> {
     let mut tests = 0;
     let mut skipped = 0;
     let mut started = BTreeSet::new();
@@ -139,6 +139,9 @@ fn go(code: i32, out: &[u8]) -> Result<Counts> {
                 skipped += 1
             }
             if !name.contains('/') && matches!(action, "pass" | "fail" | "skip") {
+                if let Some(pkg) = event["Package"].as_str() {
+                    required.remove(pkg);
+                }
                 tests += 1
             }
         } else if matches!(action, "start" | "pass" | "skip" | "fail") {
@@ -155,7 +158,7 @@ fn go(code: i32, out: &[u8]) -> Result<Counts> {
     }
     let code = if failed {
         1
-    } else if started.is_empty() || started != ended {
+    } else if !required.is_empty() || started.is_empty() || started != ended {
         2
     } else {
         0
@@ -272,7 +275,17 @@ pub(super) fn suite(
             }
             cmd.args(plan::GO_ARGS).args(&targets);
             let (code, out) = run(cmd)?;
-            go(code, &out)?
+            // A wildcard may include helper packages. Every explicitly selected
+            // package must contribute a top-level test, even alongside ./...
+            let root = module["Module"]["Path"]
+                .as_str()
+                .ok_or("missing module path")?;
+            let required = targets
+                .iter()
+                .filter(|s| *s != "./...")
+                .map(|s| format!("{root}{}", &s[1..]))
+                .collect();
+            go(code, &out, required)?
         }
         _ => return Err("unsupported suite".into()),
     };
@@ -366,7 +379,7 @@ fn locations(job: &Job, plan: &Plan, details: &Value) -> Result<Value> {
 #[test]
 fn nested_go_counts() {
     let events=b"{\"Action\":\"start\",\"Package\":\"p\"}\n{\"Action\":\"skip\",\"Test\":\"TestA/sub\"}\n{\"Action\":\"pass\",\"Test\":\"TestA\"}\n{\"Action\":\"pass\",\"Package\":\"p\"}\n";
-    let got = go(0, events).unwrap();
+    let got = go(0, events, BTreeSet::new()).unwrap();
     assert_eq!((got.tests, got.skipped), (1, 1));
 }
 

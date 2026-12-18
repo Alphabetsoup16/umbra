@@ -34,3 +34,19 @@ test("map and symbol use visible tracked working files without following links",
   assert.deepEqual(run("symbol","probe").matches,[]);
   assert.equal(run("symbol","probe").partial,true);
 });
+
+test("Rust lifetimes preserve real symbols while literals stay masked", t => {
+  const cwd = mkdtempSync(join(tmpdir(), "umbra-rust-nav-"));
+  t.after(() => rmSync(cwd, {recursive:true, force:true}));
+  execFileSync("git", ["init","-q"], {cwd});
+  writeFileSync(join(cwd,"lib.rs"), [
+    "fn borrow<'a>(arg: &'a str) -> &'a str { probe(arg); arg } // 'a",
+    "fn other<'a>(x: &'a str) { let c = 'p'; let s = \"probe(x)\"; }",
+    "/* probe() */ probe(x);"
+  ].join("\n"));
+  execFileSync("git", ["add","lib.rs"], {cwd});
+  const run = (...args) => JSON.parse(execFileSync(cli, [...args, "--json"], {cwd, encoding:"utf8"}));
+  assert.deepEqual(run("symbol","probe").matches.map(m=>m.line), [1,3]);
+  assert.deepEqual(run("symbol","p").matches, []);
+  assert.equal(run("search","probe").matches[0].line, 1);
+});

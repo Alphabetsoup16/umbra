@@ -81,7 +81,7 @@ New history goes to SQLite. Umbra never automatically opens or removes `memory.d
 
 To import, close writers using the old database, check free space for a second copy, then run `umbra sync --import-duckdb` using the installed Rust launcher. The optional DuckDB CLI must support safe read-only JSON Lines export. The command reads the two history tables from the current Umbra home and verifies each row and both counts in a single SQLite transaction. Matching IDs with identical content are skipped. A conflict or incomplete export cancels the import. The receipt contains counts. Repeating the import can restore previously pruned index entries. Keep the source private and review retention separately.
 
-Run history commands from the intended Git checkout. Search working code with `umbra search`. Use `--history` deliberately to query local edits and prompt excerpts. Opening an original transcript requires the underlying file to still exist.
+Run history commands from the intended Git checkout. Search working code with `umbra search`. Use `--history` deliberately to query local edits and prompt excerpts. Both `why` and `search --history` look for literal substrings. ASCII case is ignored and `%` and `_` match themselves. Opening an original transcript requires the underlying file to still exist.
 
 ```sh
 umbra why src/parser.py --limit 5
@@ -176,7 +176,7 @@ Trust is separate from editing. These tests execute real code with your user per
 
 | Authorization after review | Scope |
 | --- | --- |
-| `umbra trust go ./internal/delivery ./internal/events` | Selected root module packages. Omit targets for `./...`. Go uses the local toolchain, verifies cached modules and runs uncached tests with two build workers. No module downloads, workspace overrides, local replacements or nested modules. Counts top-level tests once, including parents of subtests. |
+| `umbra trust go ./internal/delivery ./internal/events` | Selected root module packages. Omit targets for `./...`. Go uses the local toolchain, verifies cached modules and runs uncached tests with two build workers. No module downloads, workspace overrides, local replacements or nested modules. Each named package must run a top-level test. The wildcard can include untested helpers if the suite runs tests elsewhere. Counts parents of subtests once. |
 | `umbra trust node scripts/check-brand.test.mjs scripts/check-go-boundaries.test.mjs` | Selected tracked Node test files. Omit targets for automatic discovery of JS, MJS or CJS files named test, test-*, *.test or *.spec. Uses node:test with two workers and structured summaries. No lifecycle scripts or copied node_modules. See optional offline packages below. Requires a recent Node with test:summary support (tested on Node 26). |
 | `umbra trust python` | Existing stdlib unittest discovery. Requires a fully clean checkout including ignored inputs, no executable files, up to 1,000 files and 8 MiB. |
 
@@ -259,6 +259,10 @@ Hooks, ownership, search, recovery, test coordination and Predict run in one exe
 | Papers, structure and verification | Python and the appropriate installed Hermes plugins |
 
 The native executable owns installation and rollback, including recognition of the original launcher. Node runs test fixtures and the structured test reporter. Python supports validation and optional integrations.
+
+The Node harness reports the Python reference calculations separately from the native CLI integration tests. The reference models live under `test/reference` and do not handle live events. Rust and Python both check request labels and timing boundaries against `test/prediction-contract.json`.
+
+Run `python3 -IB scripts/bench.py --stress` for an isolated check of prompt delivery during reports. Add `--cli /absolute/path/to/umbra-native` to test another reviewed build. The probe uses 15,900 synthetic events and checks five writes per condition. It reports timings and peak child memory. Missing or duplicated writes fail the check. Timing depends on machine load.
 
 Run from a reviewed checkout with the [build prerequisites](../README.md#try-it). Choose one command.
 
