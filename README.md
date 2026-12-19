@@ -4,7 +4,7 @@
 
 When a test fails, will your agent inspect a caller, edit the code or run another check? Umbra learns from the steps it can observe in your Git projects, predicts what comes next and checks its forecast against what happens.
 
-**[v0.22.0 developer preview](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.22.0) · Apple Silicon macOS · Apache 2.0**
+**[v0.26.0 developer preview](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.26.0) · Apple Silicon macOS · Apache 2.0**
 
 Predict learns locally. In managed projects, it can share a short hint with your agent when a pattern consistently beats simpler guesses. It never runs a command or grants permission.
 
@@ -44,7 +44,7 @@ umbra --version
 
 If Homebrew reports an **untrusted tap**, review the [formula](https://github.com/Alphabetsoup16/homebrew-tap/blob/main/Formula/umbra.rb). If you trust it, run `brew trust --formula alphabetsoup16/tap/umbra` and repeat the install. This limits trust to Umbra.
 
-Expect `umbra 0.22.0`. Try `umbra demo` before connecting any clients. Prefer a manual build? The [v0.22.0 release](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.22.0) includes the source ZIP, SHA-256 checksum and build instructions.
+Expect `umbra 0.26.0`. Try `umbra demo` before connecting any clients. Prefer a manual build? The [v0.26.0 release](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.26.0) includes the source ZIP, SHA-256 checksum and build instructions.
 
 ### Upgrade an existing installation
 
@@ -141,6 +141,8 @@ umbra predict --readiness
 For a seven-day overview, use `umbra predict --summary` with v0.15.0 or later. [See what the summary excludes](docs/alpha.md#your-local-report).
 
 Run `umbra predict --stats --json` to see [how the forecasts compare](docs/predict.md#adaptive-ranking). Under `adaptive`, compare `selected` with `repeat` and `common` on the same actions. Check `change_hits` to see whether Umbra anticipated a switch in activity. Under `different_file`, compare the shortlist with recently edited files. These scores appear as new outcomes arrive.
+
+To see what Umbra can learn when it stays silent, compare [training and scoring](docs/predict.md#training-and-scoring). [Sequence replay](docs/predict.md#comparing-sequences) tests whether recent context helps predict the next and third operations. [Preference ranking](docs/predict.md#preference-ranking) uses explicit choices across sessions. Neither experiment changes permissions.
 
 Read one project, client and forecast type at a time.
 

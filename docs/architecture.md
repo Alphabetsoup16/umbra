@@ -30,6 +30,10 @@ CLI request ──▶ dispatch ──▶ approval check ──▶ isolated tests
 
 The [engine](../src/predict/learning/engine/mod.rs) owns feature encoding, vote weighting and frozen trials. [Learners](../src/predict/learning/engine/models.rs) accept fixed categories and return tool probabilities plus a switch probability. They never see paths, prompts, credentials or client callbacks. [Resource ranking](../src/predict/learning/resources.rs) handles keyed file references separately.
 
+Live training and forecast grading have separate deadlines. A stored input without a vote can update parameters but cannot be scored. Keep that distinction when adding a model.
+
+[Sequence replay](../src/predict/learning/engine/sequence.rs) consumes the filtered report snapshot. It shares feature encoding, numerical helpers and baseline learners with the live engine. Its recurrent state and output layers live only for the duration of the report. Start new comparisons there before changing the live checkpoint format. [Preference ranking](../src/predict/preferences.rs) accepts direct choices independently of action prediction and check outcomes.
+
 To replace a learner, implement `Learner`, wire its outputs into the expert list and update the [checkpoint codec](../src/predict/learning/engine/storage.rs). Bump the format version if feature positions, weights or output meanings change. Keep old readers for historical score arrays or give new scores a distinct key. An unknown checkpoint disables adaptive ranking in favor of the rolling control. Never reinterpret earlier bytes as new weights.
 
 Exercise delayed outcomes, expired trials, recovery after a change of routine, checkpoint round trips, forgetting and project isolation. Compare with repeat and frequency on the same cases before changing the hint policy.

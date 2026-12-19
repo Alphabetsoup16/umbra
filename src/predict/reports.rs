@@ -101,7 +101,11 @@ fn observed(result: &mut V, host: &str, action: &str, exposed: bool, scores: &V)
         inc(result, "exposed");
         return;
     }
+    if let reason @ ("late" | "abstained" | "expired") = s(&scores["training"]) {
+        inc(&mut result["training"][host], reason)
+    }
     if let [hits, correct, changed, switched, heads] = list(&scores["ensemble_v1"]) {
+        inc(&mut result["training"][host], "scored");
         let tally = &mut result["adaptive"][host];
         inc(tally, "evaluated");
         for (name, hit) in crate::predict::learning::engine::NAMES
@@ -436,6 +440,9 @@ pub fn report(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<V>
         return Ok(summary(&out, &events));
     }
     let replay = view == "--replay";
+    if replay || view == "--stats" {
+        out["sequence_replay"] = crate::predict::learning::engine::sequence::evaluate(&events);
+    }
     // Preserve ingestion order across hosts for discounted project-level evidence.
     if replay {
         let cold = isolated_store()?;

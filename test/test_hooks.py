@@ -176,6 +176,8 @@ class Hooks(unittest.TestCase):
         prefs=self.cli("predict","--preferences")
         pair=prefs["request_comparisons"]["small patches"]
         self.assertEqual((pair["sessions"],pair["shadow_candidate"]),(3,"small patches"))
+        self.assertEqual(pair["ranking"]["leader"],"small patches")
+        self.assertFalse(pair["ranking"]["automatic_promotion"])
         self.assertEqual(prefs["inferred_candidates"],{})
         self.assertEqual(self.cli("predict","--stats")["collection"]["codex"]["request"],6)
 
@@ -228,6 +230,40 @@ class Hooks(unittest.TestCase):
             self.assertEqual(checkpoint(),original)
             self.cli("predict","--forget")
             self.assertIsNone(checkpoint())
+
+    def test_late_training_cannot_claim_credit_or_retrain_during_reports(self):
+        base=dict(conversationId="sample",workspacePaths=[str(self.cwd)])
+        def read(name):
+            call=dict(name="view_file",args=dict(AbsolutePath=str(self.cwd/name)))
+            self.cli("hook","antigravity","PostToolUse",payload=dict(base,toolCall=call))
+        read("calc.py")
+        with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
+            # Simulate a delayed observation in the disposable stream, without sleeping.
+            with db:
+                db.execute("""UPDATE streams SET seen=seen-60,body=json_set(body,
+                    '$.selection.engine.at',seen-60,'$.selection.trial.at',seen-60)""")
+                db.execute("UPDATE episodes SET seen=seen-60")
+            read("test_calc.py")
+            def snapshot():
+                return tuple(db.execute("SELECT * FROM "+t).fetchall() for t in ("predictor","episodes","streams"))
+            before=snapshot()
+            self.assertEqual(len(before[0]),1)
+            stats=self.cli("predict","--stats")
+            self.assertEqual(stats["training"]["antigravity"],{"late":1})
+            self.assertNotIn("adaptive",stats)
+            self.assertEqual(stats["sequence_replay"]["by_host"]["antigravity"]["next"]["evaluated"],0)
+            self.assertEqual(stats["sequence_replay"],self.cli("predict","--replay")["sequence_replay"])
+            self.assertEqual(snapshot(),before)
+            read("calc.py")
+            read("test_calc.py")
+            stats=self.cli("predict","--stats")
+            host=stats["sequence_replay"]["by_host"]["antigravity"]
+            self.assertEqual((host["next"]["evaluated"],host["third"]["evaluated"]),(2,1))
+            self.assertEqual(stats["training"]["antigravity"],{"late":1,"scored":2})
+            self.cli("predict","--forget")
+            cleared=self.cli("predict","--stats")
+            self.assertFalse(cleared["sequence_replay"]["by_host"])
+            self.assertNotIn("training",cleared)
 
     def test_ranked_test_precedes_recent_file_and_stale_digest_is_dropped(self):
         for name in ("alpha.rs","src/cart.rs","tests/cart.rs"):

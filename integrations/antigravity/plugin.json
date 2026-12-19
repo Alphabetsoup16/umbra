@@ -1,7 +1,7 @@
 {
   "name": "umbra",
   "displayName": "Umbra",
-  "version": "0.22.0",
+  "version": "0.26.0",
   "description": "Local prediction for coding agents. Compare forecasts with real work in shadow mode and inspect the evidence behind each change.",
   "suggestedPrompts": [
     "Why was this file changed recently? Check umbra provenance",

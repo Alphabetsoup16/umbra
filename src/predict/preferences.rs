@@ -41,7 +41,13 @@ pub fn comparison(prompt: &str) -> Option<&'static str> {
 
 #[derive(Default)]
 struct History {
-    sessions: BTreeMap<String, Option<usize>>,
+    sessions: BTreeMap<String, (usize, Option<usize>)>,
+    // One vote per session. Discount by independent sessions, never
+    // by the number of times the agent repeated a choice.
+    support: [f64; 2],
+    ranked: usize,
+    ranked_hits: usize,
+    ranked_majority_hits: usize,
     conflicts: usize,
     last: Option<usize>,
     streak: usize,
@@ -53,10 +59,22 @@ struct History {
 }
 
 impl History {
+    const DECAY: f64 = 0.9;
+    fn rank(&self) -> Option<usize> {
+        let best = usize::from(self.support[1] > self.support[0]);
+        (self.streak >= 3
+            && self.votes[best] >= 3
+            && self.last == Some(best)
+            && self.support[best] >= 2. * self.support[1 - best])
+            .then_some(best)
+    }
     fn observe(&mut self, session: &str, choice: usize) {
-        if let Some(prior) = self.sessions.get_mut(session) {
+        let index = self.sessions.len();
+        if let Some((order, prior)) = self.sessions.get_mut(session) {
             if prior.is_some() && *prior != Some(choice) {
                 self.votes[1 - choice] -= 1;
+                let old = &mut self.support[1 - choice];
+                *old = (*old - Self::DECAY.powi((index - 1 - *order) as i32)).max(0.);
                 *prior = None;
                 self.conflicts += 1;
                 self.last = None;
@@ -66,6 +84,13 @@ impl History {
         }
         // Score the first comparison once, before incorporating it. Later disagreement
         // cannot retroactively remove an error or cast another vote.
+        if let Some(pick) = self.rank() {
+            self.ranked += 1;
+            self.ranked_hits += usize::from(pick == choice);
+            self.ranked_majority_hits += usize::from(self.votes[choice] > self.votes[1 - choice]);
+        }
+        self.support = self.support.map(|v| v * Self::DECAY);
+        self.support[choice] += 1.;
         if self.streak >= 3 {
             self.evaluated += 1;
             self.ties += usize::from(self.votes[0] == self.votes[1]);
@@ -79,7 +104,8 @@ impl History {
             self.streak = 1;
         }
         self.votes[choice] += 1;
-        self.sessions.insert(session.to_owned(), Some(choice));
+        self.sessions
+            .insert(session.to_owned(), (index, Some(choice)));
     }
 }
 
@@ -112,6 +138,8 @@ impl Comparisons {
             }
             let candidate = h.last.filter(|_| h.streak >= 3).map(|i| pair[i]);
             result["request_comparisons"][pair[0]] = json!({
+                "ranking":{"leader":h.rank().map(|i|pair[i]),"evaluated":h.ranked,"correct":h.ranked_hits,
+                    "majority_correct":h.ranked_majority_hits,"abstained":h.sessions.len()-h.ranked,"automatic_promotion":false},
                 "alternatives":pair, "sessions":h.sessions.len(), "conflicting_sessions":h.conflicts,
                 "agreement_streak":h.streak, "shadow_candidate":candidate,
                 "prior_majority_correct": h.majority_hits, "prior_majority_ties": h.ties, "predictions":h.evaluated,"correct":h.hits, "abstentions":h.sessions.len()-h.evaluated
@@ -191,4 +219,30 @@ mod tests {
         h.report(&mut result);
         assert_eq!(result, json!({}));
     }
+}
+
+#[test]
+fn discounted_rank_never_double_counts_and_reverses_only_on_fresh_evidence() {
+    let mut h = History::default();
+    for i in 0..8 {
+        h.observe(&i.to_string(), 0);
+    }
+    assert_eq!(h.rank(), Some(0));
+    h.observe("8", 1);
+    assert_eq!((h.rank(), h.ranked, h.ranked_hits), (None, 6, 5));
+    for _ in 0..40 {
+        h.observe("8", 1);
+    }
+    assert_eq!(h.votes, [8, 1]);
+    h.observe("8", 0);
+    assert_eq!(h.rank(), None);
+    assert!(h.support[1].abs() < 1e-9);
+    for i in 9..12 {
+        h.observe(&i.to_string(), 1);
+    }
+    assert_eq!(h.rank(), None);
+    for i in 12..24 {
+        h.observe(&i.to_string(), 1);
+    }
+    assert_eq!(h.rank(), Some(1));
 }

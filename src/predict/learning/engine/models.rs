@@ -13,16 +13,19 @@ pub(super) trait Learner {
 pub(super) fn top(p: &Distribution) -> usize {
     (1..N).fold(0, |i, j| if p[j] > p[i] { j } else { i })
 }
-fn normalize(mut y: [f32; OUTPUTS]) -> [f32; OUTPUTS] {
-    let max = y[..N].iter().copied().fold(f32::NEG_INFINITY, f32::max);
+pub(super) fn softmax(y: &mut [f32]) {
+    let max = y.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let mut sum = 0.;
-    for v in &mut y[..N] {
+    for v in y.iter_mut() {
         *v = (*v - max).exp();
-        sum += *v
+        sum += *v;
     }
-    for v in &mut y[..N] {
-        *v /= sum
+    for v in y {
+        *v /= sum;
     }
+}
+fn normalize(mut y: [f32; OUTPUTS]) -> [f32; OUTPUTS] {
+    softmax(&mut y[..N]);
     y[N] = 1. / (1. + (-y[N]).exp());
     y
 }
@@ -31,7 +34,7 @@ fn error(mut y: [f32; OUTPUTS], x: Features, target: usize) -> [f32; OUTPUTS] {
     y[N] -= f32::from(target != x.action());
     y
 }
-fn adjust(w: &mut f32, d: f32) {
+pub(super) fn adjust(w: &mut f32, d: f32) {
     *w = (*w - 0.06 * d).clamp(-4., 4.);
 }
 
@@ -57,17 +60,19 @@ pub(super) struct Network {
     pub input: [[f32; HIDDEN]; WIDTH],
     pub output: [[f32; OUTPUTS]; HIDDEN],
 }
+pub(super) fn seeded_weights(scale: f32) -> impl FnMut() -> f32 {
+    let mut seed = 1729u32;
+    move || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        ((seed >> 16) as f32 / 65536. - 0.5) * scale
+    }
+}
 impl Default for Network {
     fn default() -> Self {
         // Deterministic symmetry breaking makes a chronological replay reproducible.
-        let mut seed = 1729u32;
+        let mut draw = seeded_weights(0.7);
         Self {
-            input: std::array::from_fn(|_| {
-                std::array::from_fn(|_| {
-                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                    ((seed >> 16) as f32 / 65536. - 0.5) * 0.7
-                })
-            }),
+            input: std::array::from_fn(|_| std::array::from_fn(|_| draw())),
             output: [[0.; OUTPUTS]; HIDDEN],
         }
     }

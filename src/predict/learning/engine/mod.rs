@@ -3,7 +3,10 @@
 //! controls updates, so delayed labels never rewrite previously issued scores.
 use super::*;
 mod models;
+pub(crate) mod sequence;
 mod storage;
+// A late label can update the learners, but never a forecast score.
+const LEARN_SECONDS: i64 = 300;
 use models::{Distribution, Learner, Linear, Network, top};
 const N: usize = TOOLS.len();
 const WIDTH: usize = 31;
@@ -25,7 +28,9 @@ impl Features {
             .then_some(Self(a))
     }
     fn encode(recent: &V, host: &str, goal: &str, outcome: &str) -> Option<Self> {
-        let ops = arr(recent);
+        Self::from_ops(arr(recent), host, goal, outcome)
+    }
+    fn from_ops(ops: &[V], host: &str, goal: &str, outcome: &str) -> Option<Self> {
         let current = ops.last()?;
         let op = TOOLS.iter().position(|x| current == *x)?;
         let prev = ops
@@ -134,12 +139,7 @@ impl Engine {
         for (loss, ok) in self.loss.iter_mut().zip(hits) {
             *loss = 0.94 * *loss + f32::from(!ok);
         }
-        self.linear.update(x, target);
-        self.network.update(x, target);
-        if self.history.len() == MEMORY {
-            self.history.remove(0);
-        }
-        self.history.push((x, target));
+        self.train(x, target);
         Some(json!([
             hits,
             pick == target,
@@ -147,6 +147,14 @@ impl Engine {
             pick != x.action(),
             switches
         ]))
+    }
+    fn train(&mut self, x: Features, target: usize) {
+        self.linear.update(x, target);
+        self.network.update(x, target);
+        if self.history.len() == MEMORY {
+            self.history.remove(0);
+        }
+        self.history.push((x, target));
     }
 }
 
@@ -163,8 +171,20 @@ impl Frame<'_> {
             return Ok(None);
         };
         let old = &previous["engine"];
+
+        // Save a compact input on abstention, never a fabricated vote.
+        // advance() clones its prior state, so consume any old input first.
+        state.as_object_mut().ok_or("selection")?.remove("sample");
+        if arr(&state["trial"]["picks"]).is_empty() {
+            state["sample"] = json!({"v":VERSION,"at":self.t,"x":x.0});
+        }
         let base = arr(&state["trial"]["picks"]);
-        if old.is_null() && base.is_empty() {
+        let pending = if old.is_null() {
+            &previous["sample"]
+        } else {
+            old
+        };
+        if pending.is_null() && base.is_empty() {
             return Ok(None);
         }
         let Some(mut engine) = Engine::load(self)? else {
@@ -173,6 +193,17 @@ impl Frame<'_> {
         if let Some(settled) = engine.settle(old, x.action(), self.t) {
             engine.save(self)?;
             scores["ensemble_v1"] = settled;
+        } else if pending["v"] == VERSION {
+            if !age(self.t, &pending["at"], LEARN_SECONDS) {
+                scores["training"] = json!("expired");
+            } else if (old.is_null() || !age(self.t, &pending["at"], NEXT.2))
+                && let Ok(indices) = serde_json::from_value(pending["x"].clone())
+                && let Some(input) = Features::parse(indices)
+            {
+                engine.train(input, x.action());
+                engine.save(self)?;
+                scores["training"] = json!(if old.is_null() { "abstained" } else { "late" });
+            }
         }
         let mut indices = [0; 3];
         if base.len() != indices.len() {

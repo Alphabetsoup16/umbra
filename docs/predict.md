@@ -43,6 +43,35 @@ Look at `changes` and `change_hits` separately. Predicting a switch from inspect
 
 For consecutive tracked single-file edits within five minutes, `different_file` compares the prepared shortlist with the three most recent other files. Repeated edits to the current file do not earn hits. Explicit references and matching tests take precedence over learned companions and recent edits. A preview checks the index and file contents before returning paths. The forecast is local and performs no speculative tool calls.
 
+### Training and scoring
+
+`umbra predict --stats --json` reports `training` per host. The live learners can use more observations than the scoreboard.
+
+| Counter | What arrived | Effect |
+| --- | --- | --- |
+| `scored` | A successor within 30 seconds of a recorded vote | Grade the frozen predictions, update expert weights and learn once |
+| `late` | A successor after 30 seconds and within five minutes | Train the linear and neural models and update example memory only |
+| `abstained` | A successor within five minutes of an eligible tool with no next-tool vote | Same training, no score |
+| `expired` | A pending input outside the learning window | Discard the pair |
+
+For example, an edit 45 seconds after inspection can teach a transition. It cannot turn an expired prediction into a hit. A request, restriction, exposure, task reset or closed turn interrupts training. These counters cover recorded pairs, so a session ending after a single action contributes no pair. Older scored votes remain visible. Earlier abstentions are never backfilled into live state.
+
+### Comparing sequences
+
+`sequence_replay.by_host` in `--stats` and `--replay` runs a separate experiment in memory. It starts fresh, reads eligible project observations in receipt order and fixes each prediction before the answer arrives. All hosts share the project’s model weights. Each stream has its own short-term state. The experiment tracks up to 128 active streams and reports evictions.
+
+- **Next** predicts the very next operation within 30 seconds. **Third** predicts exactly the third operation ahead within five minutes. Compare `hits` on the same `evaluated` examples and `change_hits` on the same `changes`. A third-step hit does not mean the entire sequence was correct.
+- **Repeat**, **linear** and **neural** provide controls. **GRU** uses a small gated recurrent unit with fixed recurrent weights and trained output layers. It sees recent activity, elapsed-time categories and the last verified result. Differences reflect both features and model design.
+- **Check after action** scores the pending pass or fail prediction only when the next operation is a verified check within five minutes. `prior_correct` uses the last known result, defaulting to pass. Compare detected failures and false alarms. A missing, skipped or inconclusive result supplies no outcome label. This does not establish that a prior action caused the result.
+
+These comparisons are retrospective. Repeating the report reuses the same evidence. No replay weights, extra transcripts or new preference labels are saved. Replay cannot change a hint, choose an action or grant approval.
+
+### Preference ranking
+
+In `umbra predict --preferences --json`, inspect `request_comparisons` → a pair → `ranking`. Only explicit, assigned direct choices qualify. Each new session for that pair discounts older votes by 10%. Repeats add no weight. A contradiction removes that session’s vote and breaks the streak.
+
+A leader needs three consecutive agreeing sessions and at least twice the opposing weighted support. Otherwise it remains unset. The first choice in each new session is scored against the prior ranking and simple majority before updating. Tied majorities earn no hit. Compare `correct` and `majority_correct` over `evaluated`, then check `abstained`. This is a local estimate of expressed choices, never proof of authorship, a standing instruction or permission. Passing checks and agent habits do not count as votes.
+
 ## Automatic hints
 
 Run `umbra status` in a project. New Predict stores learn automatically. Earlier stores remain silent until you run `umbra predict --auto`. Projects default to advisory coordination. Hints require [managed mode](guide.md#coordination), which also checks write claims. Choose `umbra predict --shadow` for silent learning or `umbra predict --off` to pause. Neither changes hook permissions.
