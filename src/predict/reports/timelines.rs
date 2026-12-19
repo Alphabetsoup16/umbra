@@ -256,6 +256,7 @@ pub(super) fn intent(events: &[&V]) -> V {
     let mut leads = vec![];
     let (mut total, mut known, mut graded, mut redirects, mut baseline, mut personalized) =
         (0, 0, 0, 0, 0, 0);
+    let (mut wins, mut losses, mut both, mut neither) = (0usize, 0usize, 0usize, 0usize);
     for c in events
         .iter()
         .filter_map(|e| e.get("follow").filter(|c| c.is_object()))
@@ -277,13 +278,65 @@ pub(super) fn intent(events: &[&V]) -> V {
             continue;
         }
         graded += 1;
+        // A missing control is unpaired, never a win for the candidate.
+        if !s(&c["baseline"]).is_empty() {
+            match (c["pick"] == c["actual"], c["baseline"] == c["actual"]) {
+                (true, false) => wins += 1,
+                (false, true) => losses += 1,
+                (true, true) => both += 1,
+                (false, false) => neither += 1,
+            }
+        }
         baseline += usize::from(c["baseline"] == c["actual"]);
         personalized += usize::from(c["baseline"] != c["pick"]);
         if c["pick"] == c["actual"] {
             leads.push(n(&c["delay"]))
         }
     }
-    json!({"followups":total,"recognized":known,"graded":graded,"hits":leads.len(),"redirects":redirects,"coverage":rate(graded,known),"accuracy":rate(leads.len(),graded),"baseline_hits":baseline,"personalized":personalized,"median_lead_seconds":median(leads),"gates":gates,"peer_signals":peers,"usefulness":"unmeasured","automatic_promotion":false})
+    let paired = wins + losses + both + neither;
+    json!({
+        "followups":total, "recognized":known, "graded":graded,
+        "hits":leads.len(), "redirects":redirects, "coverage":rate(graded,known),
+        "accuracy":rate(leads.len(),graded), "baseline_hits":baseline,
+        "personalized":personalized, "median_lead_seconds":median(leads),
+        "gates":gates, "peer_signals":peers, "usefulness":"unmeasured",
+        "automatic_promotion":false,
+        "paired":{
+            "scored":paired, "unpaired":graded-paired,
+            "wins":wins, "losses":losses, "both_correct":both, "both_wrong":neither,
+            "accuracy":rate(wins+both,paired), "baseline_accuracy":rate(losses+both,paired)
+        }
+    })
+}
+
+#[test]
+fn paired_intent_requires_two_predictions_and_a_known_result() {
+    let row = |pick, baseline, actual, redirect| {
+        json!({"follow":{
+            "pick":pick, "baseline":baseline, "actual":actual, "redirect":redirect
+        }})
+    };
+    let data = [
+        row("a", "b", "a", 0),
+        row("b", "a", "a", 0),
+        row("a", "a", "a", 0),
+        row("b", "c", "a", 0),
+        row("a", "", "a", 0),
+        row("", "a", "a", 0),
+        row("a", "b", "", 0),
+        row("a", "b", "a", 1),
+    ];
+    let report = intent(&data.iter().collect::<Vec<_>>());
+    assert_eq!(report["graded"], 5);
+    assert_eq!(report["recognized"], 6);
+    assert_eq!(report["hits"], 3);
+    assert_eq!(
+        report["paired"],
+        json!({"scored":4,"unpaired":1,"wins":1,"losses":1,
+        "both_correct":1,"both_wrong":1,"accuracy":0.5,"baseline_accuracy":0.5})
+    );
+    assert_eq!(report["automatic_promotion"], false);
+    assert!(intent(&[&data[4]])["paired"]["accuracy"].is_null());
 }
 
 pub(super) fn shadow(seq: &Series) -> V {
