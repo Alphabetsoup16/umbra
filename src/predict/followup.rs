@@ -7,10 +7,16 @@ const HOUR: i64 = 3600;
 /// Return direct word matches and a broader phrase-based interpretation.
 /// Reject ambiguous input instead of treating quoted or conditional steps as requests.
 pub(crate) fn classify(text: &str) -> Option<[u8; 2]> {
-    if text.len() > 2048
-        || text.chars().count() > 512
-        || text.contains(['<', '>', '"', '“', '”', '`', '\n'])
-    {
+    // Clients can frame a single message with blank lines. Bound the raw
+    // input before trimming and never join multiple instructions.
+    if text.len() > 2048 || text.chars().count() > 512 {
+        return None;
+    }
+    let text = text.trim();
+    if text.contains([
+        '<', '>', '"', '“', '”', '\x60', '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}',
+        '\u{2029}',
+    ]) {
         return None;
     }
     let clean = text.to_lowercase().replace('’', "'");
@@ -331,6 +337,32 @@ mod tests {
         ] {
             assert_eq!(classify(t), None, "{t}");
         }
+    }
+
+    #[test]
+    fn outer_whitespace_preserves_labels_and_abstentions() {
+        for edge in ["\n", "\r\n", " \t", "\u{2003}", "\n\n"] {
+            for input in [
+                "find",
+                "fix and review",
+                "run checks",
+                "ship",
+                "describe",
+                "don't deploy",
+                "assistant: edit",
+                "if ready, merge",
+                "unrecognized",
+                "",
+            ] {
+                assert_eq!(classify(&format!("{edge}{input}{edge}")), classify(input));
+            }
+        }
+        for sep in [
+            "\n", "\r", "\r\n", "\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}",
+        ] {
+            assert_eq!(classify(&format!("\nreview{sep}publish\n")), None);
+        }
+        assert_eq!(classify(&format!("{}fix", "\n".repeat(510))), None);
     }
 
     #[test]

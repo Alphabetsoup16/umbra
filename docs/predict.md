@@ -70,7 +70,7 @@ These comparisons are retrospective. Repeating the report reuses the same eviden
 
 Run `umbra predict --replay --json` and look under `by_host.<host>.workflow_shadow`. This experiment never displays a suggestion or changes automatic hints. It uses the existing blind replay window. Older records lack the new categories and cannot be backfilled.
 
-For a short direct request, Umbra can retain two six-bit category sets. One uses keywords and one adds common phrases. A request can include investigation, implementation, verification, review, explanation and delivery together. These are rough English-language labels. They carry no authority. The experiment stores no prompt text and reads no chat files.
+For a short direct request, Umbra ignores surrounding whitespace and skips messages with internal line breaks. It can retain two six-bit category sets. One uses keywords and one adds common phrases. A request can include investigation, implementation, verification, review, explanation and delivery together. These are rough English-language labels. They carry no authority. The experiment stores no prompt text and reads no chat files.
 
 | Question | How to read the result |
 | --- | --- |
