@@ -14,7 +14,7 @@ CAP = 128 * MIB
 PAGES = 48 * MIB // 4096
 DAY = 86400
 TABLES = {"streams": (512, 3600), "episodes": (16000, 7*DAY), "patterns": (16000, 90*DAY)}
-SCHEMA = ";".join(json.loads((Path(__file__).resolve().parents[2]/"src/schema.json").read_text())["predict"]) + ";"
+SCHEMA = ";".join(json.loads((Path(__file__).resolve().parents[2]/"resources/schema.json").read_text())["predict"]) + ";"
 
 
 def usage(folder):

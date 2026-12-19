@@ -10,10 +10,13 @@ Each row is one reachable change of phase. Read across a row. For example, a cle
 
 | Model | Bounded system | Safety | Progress assumption |
 | --- | --- | --- | --- |
+| Advice | One candidate, a change of qualification and an optional opt-out | Showing requires enabled, qualified, eligible and cooled down at the decision. A hold is always valid. | A pending decision eventually resolves. |
+| Rewind | One request, snapshot and restore | A preview cannot save or write. A restore requires explicit apply and a saved snapshot. | The request eventually completes or stops. |
+| Storage | One upgrade and two possible event timestamps | An interrupted transaction cannot expose a partial version. Duplicate or delayed observations cannot regress the modeled newest event. | A pending upgrade resolves. |
 | Writer | One checkout, two clients, two generations | Only the current owner and generation can pass a guard. Releasing or recovering a dirty reservation is forbidden. | If recovery stays enabled for a clean expired lease, someone eventually invokes it. |
 | Checks | One ordinary matching check key, two job generations, up to two followers per job | At most one job is authoritative. Publication requires a matching worker, current inputs and approval. | A continuously enabled finish eventually occurs, including abandonment. |
 
-Weak fairness is an assumption about scheduling. Recovery is still explicit. A single writer slot and atomic transitions model the intended transaction boundaries. The models cannot establish that every OS process stopped, that Git and SQLite update atomically together, or that another process cannot change files after a successful guard. Failed and invalid checks collapse into the no-success outcome. Fresh runs, different keys, external resources, reapproval and arbitrary interleavings outside these bounds need separate integration tests.
+The diagram and CLI trace comparison cover Writer and Checks. Advice abstracts scoring into a boolean. Storage abstracts SQLite transactions and a single retained timestamp. It does not model general deduplication. Rewind abstracts filesystem writes into a single step. Weak fairness is an assumption about scheduling. Recovery is still explicit. A single writer slot and atomic transitions model the intended transaction boundaries. The models cannot establish that every OS process stopped, that Git and SQLite update atomically together, or that another process cannot change files after a successful guard. Failed and invalid checks collapse into the no-success outcome. Fresh runs, different keys, external resources, reapproval and arbitrary interleavings outside these bounds need separate integration tests.
 
 ## Run on demand
 
@@ -26,8 +29,8 @@ python3 -IB formal/verify.py --engine /path/to/everystate --tlc /path/to/tla2too
 
 Use `--write` to regenerate the diagram after changing the model. Review the diff before committing. Use `--export` with an empty local directory to retain generated counterexamples. Each JSON array can be replayed with the matching model from this directory, for example `everystate conform -trace /path/to/Writer-stale.json Writer.tla`. Expect a mismatch at the final step.
 
-1. Both models must pass safety, progress and deadlock checks. Terminal states explicitly permit an idle step. If supplied, TLC must also pass and reach the same number of distinct states.
-2. The driver enables one fault at a time in temporary configurations. Stale writer, foreign writer, dirty release, duplicate job, stale worker, changed inputs and revoked approval must each violate the invariant. The corrected model must accept the prefix and reject the final transition. These generated regressions exercise the specification.
+1. All five models must pass safety, progress and deadlock checks. Terminal states explicitly permit an idle step. If supplied, TLC must also pass and reach the same number of distinct states.
+2. The driver enables one fault at a time in temporary configurations. Both supplied engines must reject every injected fault. The corrected model must accept the prefix and reject the final transition. These generated regressions exercise the specification.
 3. Four [CLI tests](../test/coord.test.mjs) emit partial traces from real commands in synthetic repositories. They cover a replacement lease, a guarded edit, three callers sharing one check, and revocation during execution. The shared trace reconstructs joins from the observed job IDs and caller results. The order of indistinguishable followers is immaterial. The checker must match every observation with no hidden steps. A conforming finite trace shows a possible execution and cannot establish progress.
 4. The diagram is generated from phase changes reported by the checker. The ordinary documentation check detects changed model inputs. It does not run a solver.
 

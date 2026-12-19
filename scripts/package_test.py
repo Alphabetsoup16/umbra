@@ -210,11 +210,15 @@ def check(binary, root):
             entry.unlink()
             run(app,"doctor","--setup",code=1)
             source=Path(__file__).resolve().parents[1]
-            (code/"native").mkdir()
-            for name in ("Cargo.toml","native/setup.rs"):
-                shutil.copyfile(source/name,code/name)
-            run(app,"doctor","--setup")
-            assert "No obsolete link" in run(app,"setup","--remove")
+            shutil.copyfile(source/"Cargo.toml", code/"Cargo.toml")
+            for layout in ("native", "src"):
+                (code/layout).mkdir(exist_ok=True)
+                marker = code/layout/"setup.rs"
+                shutil.copyfile(source/"src/setup.rs", marker)
+                run(app,"doctor","--setup")
+                assert "No obsolete link" in run(app,"setup","--remove")
+                marker.unlink()
+            shutil.copyfile(source/"src/setup.rs", code/"src/setup.rs")
             assert record.read_bytes()==old and not launcher.is_symlink()
             entry.symlink_to(hooks)
             run(app,"setup","--remove","--apply",code=1)

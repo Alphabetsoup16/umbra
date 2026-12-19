@@ -192,10 +192,10 @@ test("optional resources require explicit matching approvals and verified offlin
 
 const predictions=fileURLToPath(new URL("./test_predict.py",import.meta.url));
 test("reference models · prediction, research and recovery",()=>{
-  execFileSync(PYTHON,["-ISB",predictions,"Predict","Research","Recovery"]);
+  execFileSync(PYTHON,["-ISB",predictions]);
 });
 test("native CLI · prediction hooks, isolation and permissions",()=>{
-  execFileSync(PYTHON,["-ISB",predictions,"Hooks"]);
+  execFileSync(PYTHON,["-ISB",fileURLToPath(new URL("./test_hooks.py",import.meta.url))]);
 });
 
 test("explicit Go targets must each execute tests, while wildcard scans allow helpers", t => {

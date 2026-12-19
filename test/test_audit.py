@@ -6,7 +6,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
 
-audit=runpy.run_path("src/audit.py")
+audit=runpy.run_path("resources/audit.py")
 api=audit["api"]
 pin=("npm","example","1.0.0")
 sha="a"*64

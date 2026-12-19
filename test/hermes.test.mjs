@@ -132,3 +132,11 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "error" in call(query="compute_total")
 `,root,cli],{stdio:"pipe",env:{...process.env,GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1"}});
 });
+
+// Run each Python suite separately so module imports and mocks cannot leak.
+for (const suite of ["test_learning.py", "test_scratch.py", "test_execution.py"]) {
+  test(`Hermes offline · ${suite}`, () => {
+    const path = fileURLToPath(new URL(`./${suite}`, import.meta.url));
+    execFileSync("python3", ["-IB", path], {timeout: 60_000, stdio: "inherit"});
+  });
+}

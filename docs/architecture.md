@@ -1,0 +1,52 @@
+# Inside Umbra
+
+[Operator guide](guide.md) · [Trust boundaries](../TRUST.md) · [Formal models](../formal/README.md) · [Release checks](release.md)
+
+Umbra builds one executable. Each invocation handles a command or client event, closes its files and exits. A hook can observe an operation. Only the coordination and verification paths can authorize shared work.
+
+```text
+Agent event ──▶ hook envelope ──▶ turn ──▶ scoped observation
+                                    │              │
+                                    ▼              ▼
+                                history       local learning
+                                    │              │
+                                    ▼              ▼
+                               recovery      replay or advice
+
+CLI request ──▶ dispatch ──▶ approval check ──▶ isolated tests
+                                                       │
+                                                       ▼
+                                               verified receipt
+```
+
+## Follow one event
+
+1. [Dispatch](../src/dispatch.rs) resolves the home and isolation policy. The [hook adapter](../src/dispatch/hook.rs) handles malformed envelopes before turn processing.
+2. [Lifecycle](../src/lifecycle.rs) identifies the session. [Target parsing](../src/lifecycle/observation/targets.rs) recognizes literal tool inputs without evaluating them.
+3. [Learning](../src/predict/learning.rs) updates scoped predictions. [Reports](../src/predict/reports.rs) evaluate behavior. [Advice](../src/predict/learning/assist.rs) can withhold even a qualified prediction. No score grants a permission.
+4. [Storage](../src/store.rs) owns migrations. [Prediction storage](../src/store/prediction.rs) owns the disk budget and activation state. Both use lower-level helpers and stay independent of scoring.
+
+## Where changes belong
+
+| Concern | Location | Keep stable |
+| --- | --- | --- |
+| Runtime | [Rust modules](../src/) | One binary. Keep subprocess limits and fingerprint encoding independent of product policy. |
+| Shared inputs | [Resources](../resources/) | Review historical approval bytes before changing Python helpers. The standalone runner must match the reference literal. |
+| Client contracts | [Integrations](../integrations/) and [plugin](../plugins/umbra/) | Host-specific discovery paths and permission boundaries |
+| Behavioral checks | [Test harness](../test/) and [reference models](../test/reference/) | Independent scoring oracle. Keep the executable bound to scoped self-test approvals. |
+| Packaging | [Build scripts](../scripts/) | Publish only from a reviewed commit and verify the unpacked snapshot. |
+
+## Check a change
+
+Use a trusted checkout and a temporary directory outside any Git worktree. With the locked crates already cached, run `python3 -IB scripts/native.py --offline`. This checks docs and layout, formatting, Clippy, Rust tests, release compilation, CLI behavior and the integration harness. Omit `--offline` for a temporary dependency cache. Installation requires `--install`.
+
+For a quick integration check, point `UMBRA_TEST_CLI` at an absolute binary path and run `npm test`. Confirm which binary ran. Python results nested inside Node tests are separate counts. Inspect skips. Live guests and [model checking](../formal/README.md) run separately.
+
+Compare two reviewed builds on the same machine. Choose a temporary directory for the JSON output.
+
+```sh
+python3 -IB scripts/bench.py --stress --cli "$OLD" > "$LAB/before.json"
+python3 -IB scripts/bench.py --stress --cli "$NEW" --baseline "$LAB/before.json"
+```
+
+The benchmark checks every synthetic write and flags binary or store growth above 10%. Timing and peak child memory are diagnostic. Repeat alternating runs before attributing a slowdown to a change. The p95 estimate uses only twelve timed hooks.

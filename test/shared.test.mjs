@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-const tips = JSON.parse(readFileSync(new URL("../src/tips.json",import.meta.url)));
+const tips = JSON.parse(readFileSync(new URL("../resources/tips.json",import.meta.url)));
 
 const hash = s => createHash("sha256").update(s).digest("hex").slice(0,16);
 function fixture(t) {
@@ -64,7 +64,7 @@ for name,args in [("papers",["search","public topic"]),("structure",["python","p
     try: command(name,args)
     except ValueError as exc: assert "optional Hermes" in str(exc)
     else: raise AssertionError(name)`;
-  const missing=spawnSync(PYTHON,["-ISB","-c",probe,fileURLToPath(new URL("../src/shared.py",import.meta.url)),root],{encoding:"utf8"});
+  const missing=spawnSync(PYTHON,["-ISB","-c",probe,fileURLToPath(new URL("../resources/shared.py",import.meta.url)),root],{encoding:"utf8"});
   assert.equal(missing.status,0,missing.stderr);
   assert.notEqual(run(["papers","read","file:///tmp/sample"]).status,0);
 });

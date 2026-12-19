@@ -1,0 +1,224 @@
+//! Literal tool and project targets. No evaluation or filesystem access.
+use super::*;
+pub(super) fn choice<'a>(args: &'a Value, keys: &[&str]) -> Option<Option<&'a str>> {
+    let mut found = None;
+    for k in keys {
+        if let Some(v) = args.get(k) {
+            let s = v.as_str().filter(|s| !s.is_empty())?;
+            if found.is_some_and(|prev| prev != s) {
+                return None;
+            }
+            found = Some(s)
+        }
+    }
+    Some(found)
+}
+pub(super) fn absolute(base: Option<&Path>, p: &str) -> Option<PathBuf> {
+    if Path::new(p).is_absolute() {
+        Some(PathBuf::from(p))
+    } else {
+        Some(base?.join(p))
+    }
+}
+pub(super) fn shell(
+    line: &str,
+    mut base: Option<PathBuf>,
+) -> Option<(&'static str, PathBuf, Option<PathBuf>)> {
+    if line.len() > 4096 {
+        return None;
+    }
+    let mut command = Regex::new(r"^set -e\s*;\s*")
+        .ok()?
+        .replace(line.trim_start(), "")
+        .into_owned();
+    let prefix=Regex::new(r#"^(cd|git -C)\s+(?:'([^']+)'|"([^"$\x60\\]+)"|([^\s;&|<>"'$\\\x60*?()]+))\s*(?:(&&|;)\s*|\s+)"#).ok()?;
+    if let Some(m) = prefix.captures(&command) {
+        let cd = &m[1] == "cd";
+        if cd != m.get(5).is_some() {
+            return None;
+        }
+        let arg = (2..=4).find_map(|i| m.get(i))?.as_str();
+        base = if m.get(4).is_some() && arg.starts_with("~/") {
+            Some(PathBuf::from(std::env::var_os("HOME")?).join(&arg[2..]))
+        } else {
+            absolute(base.as_deref(), arg)
+        };
+        command = format!(
+            "{}{}",
+            if cd { "" } else { "git " },
+            &command[m.get(0)?.end()..]
+        );
+    }
+    let mut base = base?;
+    let line = command.trim();
+    if Regex::new(r"(?:^|\s|[;&|])(?:cd|pushd|popd|git\s+-C)\s|\$\(|\x60")
+        .ok()?
+        .is_match(line)
+    {
+        return None;
+    }
+    let mut inspected = None;
+    if Regex::new(r#"(?:^|\s)["']?(?:/|~/|\.\./)"#)
+        .ok()?
+        .is_match(line)
+    {
+        // A single literal path can identify the checkout even when a host
+        // launches the tool outside Git. Never parse combined commands here.
+        let m=Regex::new(r#"^(?:cat|head|tail|less|ls(?: -[alh]+)?|rg --files|rg [a-zA-Z0-9_]+|grep [a-zA-Z0-9_]+)\s+(?:'(/[^']+)'|"(/[^"$\x60\\]+)"|(/[^\s;&|<>"'$\\\x60*?()]+))$"#).ok()?.captures(line)?;
+        let file = Path::new((1..=3).find_map(|i| m.get(i))?.as_str())
+            .canonicalize()
+            .ok()?;
+        if file.is_dir() && (line.starts_with("ls ") || line.starts_with("rg ")) {
+            return Some((
+                if line.starts_with("ls ") {
+                    "inspect"
+                } else {
+                    "search"
+                },
+                file,
+                None,
+            ));
+        }
+        if !file.is_file() {
+            return None;
+        }
+        base = file.parent()?.to_owned();
+        inspected = Some(file);
+    } else if let Some(m) =
+        Regex::new(r"^(?:cat|head|tail|less) +([a-zA-Z0-9_][a-zA-Z0-9_./-]{0,159})$")
+            .ok()?
+            .captures(line)
+    {
+        let file = base.join(&m[1]);
+        if file.is_file() && file.canonicalize().ok()? == file {
+            base = file.parent()?.to_owned();
+            inspected = Some(file)
+        }
+    }
+    for (pattern, signal) in [
+        (
+            r"^(rg|grep|git grep|find|umbra (search|symbol|map))\s",
+            "search",
+        ),
+        (
+            r"^(ls|cat|sed|head|tail|less|git (show|diff|status))(\s|$)",
+            "inspect",
+        ),
+        (
+            r"^(cargo (test|nextest run)|npm (run )?test|go test|node --test|pytest|python3? -m (pytest|unittest))(\s|$)",
+            "attempt",
+        ),
+    ] {
+        if Regex::new(pattern).ok()?.is_match(line) {
+            return Some((signal, base, inspected));
+        }
+    }
+    None
+}
+// Outside Git, only an explicit single project is knowable before an operation.
+// A trailing action restriction does not negate the preceding project choice.
+// Strip it only for target detection. Learning still receives the original constraints.
+pub(super) fn named_project(text: &str) -> Option<&str> {
+    if text.len() > 240 || text.contains(['\n', '\r', '`', '"', '<', '>', '\\']) {
+        return None;
+    }
+    // Permit a single conversational lead-in only before an explicit target.
+    let lead = Regex::new(
+        r"(?i)^(?:(?:sweet|nice|okay|ok|great)[,!]?[ ]+)?(?:let['’]s |can we |could you |can you )",
+    )
+    .ok()?;
+    let text = lead.find(text).map_or(text, |m| &text[m.end()..]);
+    let restriction = Regex::new(r"(?i)[.!?;,]\s+no (?:other )?(?:reads?|edits?|writes?|changes?|operations?|tests?|web)(?:(?:, | or | and )(?:reads?|edits?|writes?|changes?|operations?|tests?|web))*[.!]?$").ok()?;
+    let text = restriction.find(text).map_or(text, |m| &text[..m.start()]);
+    let blocked = Regex::new(r"(?i)\b(no|not|never|avoid|ignore|except|unless|without|don't|leave|instead|quoted?|example|assistant|system|agent|if|or)\b").ok()?;
+    if blocked.is_match(text) {
+        return None;
+    }
+    let target=Regex::new(r"(?i)(?:^|\s)(?:in (?:the )?|inside (?:the )?|repo: |project: |repository: )(?:~/Repos/)?([a-z0-9_][a-z0-9_-]{0,63})(?:[.,:!?]|\s|$)").ok()?;
+    // A direct object must explicitly name a repository. Bare nouns are ambiguous.
+    let object=Regex::new(r"(?i)^(?:please )?(?:review|audit|inspect|check|search|debug|fix|test|push|commit|build|update) (?:(?:all|the|these|those|last|latest|recent|one|two|three|[0-9]{1,3}) )*([a-z0-9_][a-z0-9_-]{0,63}) (?:repository|repo|project|commits?|changes|tests?|docs|branch|build)(?:[.!?]|$)").ok()?;
+    let explicit_object = |text: &str| {
+        object.captures(text).is_some_and(|m| {
+            !matches!(
+                m[1].to_ascii_lowercase().as_str(),
+                "the"
+                    | "all"
+                    | "these"
+                    | "those"
+                    | "my"
+                    | "our"
+                    | "your"
+                    | "this"
+                    | "that"
+                    | "last"
+                    | "latest"
+                    | "recent"
+            )
+        })
+    };
+    if object.find(text).is_some_and(|m| m.end() != text.len()) {
+        return None;
+    }
+    let prefix = Regex::new(
+        r"^(?:~/Repos/)?([a-zA-Z0-9_][a-zA-Z0-9_-]{0,63})(?: repo| repository| project)?:\s",
+    )
+    .ok()?;
+    let label = prefix
+        .captures(text)
+        .or_else(|| object.captures(text).filter(|_| explicit_object(text)))
+        .filter(|m| {
+            !matches!(
+                m[1].to_ascii_lowercase().as_str(),
+                "repo" | "project" | "repository"
+            )
+        });
+    // Search again after the label so a second project cannot be
+    // hidden by overlapping matches such as "Sample repo: review in Other".
+    let (hit, rest) = if let Some(label) = label {
+        (label.get(1)?, &text[label.get(0)?.end()..])
+    } else {
+        let hit = target.captures(text)?.get(1)?;
+        (hit, &text[hit.end()..])
+    };
+    let name = hit.as_str();
+    let tail = &text[hit.end()..];
+    if tail.starts_with('.')
+        && tail
+            .as_bytes()
+            .get(1)
+            .is_some_and(|b| !b.is_ascii_whitespace())
+        || tail
+            .trim_start_matches([',', ' '])
+            .to_ascii_lowercase()
+            .split_whitespace()
+            .find(|word| !matches!(*word, "repo" | "repository" | "project"))
+            == Some("and")
+    {
+        return None;
+    }
+    if target.is_match(rest) || explicit_object(rest.trim()) {
+        return None;
+    }
+    // Never resolve a path supplied in prose. Accept only simple relative paths
+    // rooted at the same named project, or its explicit ~/Repos spelling.
+    for word in text.split_whitespace().filter(|w| w.contains('/')) {
+        let path = word.trim_end_matches([',', ':', '!', '?', ';']);
+        let path = path.strip_suffix('.').unwrap_or(path);
+        if path.strip_prefix("~/Repos/") == Some(name) && text[..hit.start()].ends_with("~/Repos/")
+        {
+            continue;
+        }
+        let (root, rest) = path.split_once('/')?;
+        if root != name
+            || rest.split('/').any(|part| {
+                matches!(part, "" | "." | "..")
+                    || !part
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            })
+        {
+            return None;
+        }
+    }
+    Some(name)
+}

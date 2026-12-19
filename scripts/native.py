@@ -318,7 +318,7 @@ def parity(binary, home):
     for args in [("why","sample.py"),("stats",),("search","--history","quoted"),("checkpoints",)]:
         equal(answer(native,*args,"--json"),answer(launcher,*args,"--json"))
         equal(run(*native,*args).stdout,run(*launcher,*args).stdout)
-    for name in json.loads((ROOT/"src/help.json").read_text())["commands"]:
+    for name in json.loads((ROOT/"resources/help.json").read_text())["commands"]:
         equal(run(*native,"help",name).stdout,run(*launcher,"help",name).stdout)
     equal(answer(native, "stats","--json")["checkpointCount"],1)
     equal(answer(native, "why","sample.py","--json")[0]["prompt_excerpt"],common["prompt_excerpt"])
@@ -326,7 +326,7 @@ def parity(binary, home):
     duck = shutil.which("duckdb",path=env["PATH"])
     if duck:
         source = state / "memory.duckdb"
-        schema = json.loads((ROOT/"src/schema.json").read_text())["history"]
+        schema = json.loads((ROOT/"resources/schema.json").read_text())["history"]
         def legacy(sql):
             run(duck, "-no-init", source, "-c", sql)
         legacy(";".join(s.replace("created_at TEXT","created_at TIMESTAMP") for s in schema[:2]))
@@ -495,7 +495,7 @@ def integration(binary, lab):
     tmp=home/"tmp"
     tmp.mkdir(parents=True)
     checkout=home/"source"
-    for folder in ("src","test","scripts","integrations"):
+    for folder in ("resources","test","scripts","integrations"):
         directory=ROOT/folder
         shutil.copytree(directory,checkout/folder,symlinks=True,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"))
@@ -513,6 +513,8 @@ def build(lab, offline=False):
     target = lab / "target"
     env = dict(os.environ, CARGO_HOME=str(lab / "cargo"), CARGO_TARGET_DIR=str(target),
                CARGO_INCREMENTAL="0", CARGO_NET_OFFLINE="true", CARGO_BUILD_JOBS="2")
+    if offline:
+        env["CARGO_HOME"] = os.environ.get("CARGO_HOME", str(Path.home() / ".cargo"))
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join((
         f"--remap-path-prefix={lab}=/build", f"--remap-path-prefix={ROOT}=/umbra"))
     host = subprocess.check_output(["rustc", "--print", "host-tuple"], env=env, text=True).strip()
@@ -528,16 +530,20 @@ def build(lab, offline=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--install", action="store_true")
+    parser.add_argument("--offline", action="store_true", help="Use already cached, locked crates")
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("Checks require assertions")
+    subprocess.run([sys.executable, "-IB", "docs/check.py"], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory(prefix="umbra-native-") as directory:
         lab = Path(directory).resolve()
-        binary = build(lab)
+        binary = build(lab, offline=args.offline)
         target = lab / "target"
         parity(binary, lab / "test home")
         print("Temporary target bytes", sum(p.stat().st_size for p in target.rglob("*") if p.is_file()),
               "binary bytes", binary.stat().st_size)
+        integration(binary, lab)
         if args.install:
-            integration(binary,lab)
             publish(binary, Path.home().resolve())
             print("Preview with ~/.local/lib/umbra/umbra-native setup")
 

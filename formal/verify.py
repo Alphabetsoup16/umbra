@@ -16,7 +16,11 @@ ROOT = HERE.parent
 ART = ROOT / "docs/lifecycle.svg"
 ENGINE = "ea787e1e6444cbe2869d8991259aadad9e3ac4a703b7fb71d0b3f907b1daa578"
 TLC = "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7"
-FAULTS = {"Writer": ("stale", "dirty", "foreign"), "Checks": ("stale", "duplicate", "revoked", "changed")}
+FAULTS = {
+    "Advice": ("disabled", "unqualified", "excluded", "repeat"),
+    "Rewind": ("preview", "unsaved"),
+    "Storage": ("partial", "late"),
+    "Writer": ("stale", "dirty", "foreign"), "Checks": ("stale", "duplicate", "revoked", "changed")}
 
 
 def require(condition, problem):
@@ -90,7 +94,8 @@ def verify(args, work):
     for name, faults in FAULTS.items():
         for suffix in (".tla", ".cfg"):
             file = HERE / (name + suffix)
-            fingerprint.update(file.read_bytes())
+            if name in ("Writer", "Checks"):
+                fingerprint.update(file.read_bytes())
             shutil.copyfile(file, work / file.name)
         spec = name + ".tla"
         good = json.loads(run(work, engine, "-json", "-dump", "projected:phase", name, spec))
@@ -108,6 +113,10 @@ def verify(args, work):
             (work / "broken.cfg").write_text(cfg)
             bad = json.loads(run(work, engine, "-json", "-config", "broken.cfg", spec, code=12))
             require(bad.get("name") == "Safe" and bad["status"] == "invariant", bad)
+            if jar:
+                failure = run(work, args.java, "-XX:+UseParallelGC", "-Xmx256m", "-cp", jar,
+                              "tlc2.TLC", "-workers", "1", "-config", "broken.cfg", name, code=12)
+                require("Invariant Safe is violated" in failure, failure[-1200:])
             steps = regression(bad["trace"])
             conform(name, steps, reject=True)
             print("  rejected", fault, "→", " → ".join(s["action"] for s in steps[1:]))

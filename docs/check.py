@@ -1,4 +1,5 @@
 """Offline consistency checks for Umbra's documented Markdown and SVG conventions."""
+import ast
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -7,7 +8,7 @@ import sys
 from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT/"test/reference"), str(ROOT/"src")]
+sys.path[:0] = [str(ROOT/"test/reference"), str(ROOT/"resources")]
 import calibration
 import predict_store
 
@@ -38,7 +39,39 @@ def check_svg(path):
                 require(ref.startswith("#") and ref[1:] in ids, f"{path.name} invalid reference {value}")
 
 
+def check_layout():
+    """Cheap source checks. Keep these independent of Cargo and installed clients."""
+    src, resources, tests = (ROOT / name for name in ("src", "resources", "test"))
+    # Check the deliberately small bottom layer, including grouped Rust imports.
+    for name in ("encoding", "subprocess", "store"):
+        for path in [src / f"{name}.rs", *(src / name).rglob("*.rs")]:
+            for dep in re.findall(r"\bcrate::(\w+|\{)", path.read_text()):
+                require(dep in {"Result", "execute", "encoding"} and
+                        (name == "store" or dep == "Result"),
+                        f"Review low-level import {dep} in {path.relative_to(ROOT)}")
+    # The old Python files are bytes in existing approvals. Read literals without
+    # executing them. No production code parses Python source to find the runner.
+    def literal(file, key):
+        for node in ast.parse((resources / file).read_text()).body:
+            if isinstance(node, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == key for t in node.targets):
+                return ast.literal_eval(node.value)
+        raise SystemExit(f"Missing {key} in {file}")
+
+    require(literal("checks.py", "RUNNER") == (resources / "unittest_runner.py").read_text(),
+            "Review compatibility of Python test approvals")
+    image = literal("test_resources.py", "IMAGE")
+    require(f'"{image}"' in (src / "runner/resources.rs").read_text(),
+            "Review the shared PostgreSQL image pin")
+    harness = "\n".join(p.read_text() for p in tests.glob("*.test.mjs"))
+    registered = set(re.findall(r"\btest_\w+\.py\b", harness))
+    missing = {p.name for p in tests.glob("test_*.py")} - registered
+    require(not missing, f"Python suites missing from the integration harness: {sorted(missing)}")
+    require(not (ROOT / "native").exists(), "Keep Rust modules in src/")
+
+
 def main():
+    check_layout()
     docs = ROOT / "docs"
     pages = [*sorted(ROOT.glob("*.md")), ROOT / "formal/README.md", *sorted(docs.glob("*.md"))]
     commands = set()
@@ -60,7 +93,7 @@ def main():
                 require(anchor in slugs, f"{page.name} missing heading {link}")
             links += 1
 
-    public = set(json.loads((ROOT/"src/help.json").read_text())["commands"]) - {"hook"}
+    public = set(json.loads((ROOT/"resources/help.json").read_text())["commands"]) - {"hook"}
     missing = public - commands
     unknown = commands - public - {"help", "hook"}
     require(not (missing or unknown), f"Undocumented commands {sorted(missing)}, unknown examples {sorted(unknown)}")

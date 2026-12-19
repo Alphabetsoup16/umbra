@@ -201,7 +201,7 @@ When SQLite is unavailable, managed commands return an error. Pause edits, wait 
 During review, specify resources on the applicable trust command. Review the committed package integrity and service scope first. Omitting the options when replacing a profile removes its resources. Existing approvals receive no additional access. Inspect them with `umbra status --json`. Run `umbra check` as usual.
 
 - `umbra trust node test/schema.test.mjs --npm yaml` permits one standalone package from a committed npm v2/v3 lock. Repeat the option for up to 16 packages. The elected job rechecks SHA-512 from the default local npm cache and unpacks into its private copy. No download, install scripts, native .node binaries, links or dependency resolution. The compressed limit is 8 MiB per package and the combined expanded limit is 32 MiB. Missing or modified archives block execution.
-- `umbra trust go ./internal/store --postgres` permits local Rancher Desktop startup and a temporary PostgreSQL 16 database. Requires the cached digest pinned in src/test_resources.py. Only Go tests receive the generated loopback DATABASE_URL. Storage is temporary with no host bind mounts. The runner takes a shared resource lock. On normal exit, failure or client disconnect, the runner removes its container and only shuts down an engine it started and can verify is idle. A forced process kill or machine crash may require manual cleanup. Inspect existing jobs and containers before removing stale locks.
+- `umbra trust go ./internal/store --postgres` permits local Rancher Desktop startup and a temporary PostgreSQL 16 database. Requires the cached image pinned in src/runner/resources.rs. Only Go tests receive the generated loopback DATABASE_URL. Storage is temporary with no host bind mounts. The runner takes a shared resource lock. On normal exit, failure or client disconnect, the runner removes its container and only shuts down an engine it started and can verify is idle. A forced process kill or machine crash may require manual cleanup. Inspect existing jobs and containers before removing stale locks.
 
 Resources follow the profile's existing revision or explicit input scope. Changing the helper or service tools requires review. Service startup and teardown count toward the 420-second PostgreSQL job budget. Skips remain inconclusive.
 
@@ -213,28 +213,25 @@ Only use `umbra audit --public npm:decimal.js@10.6.0` (also PyPI or Go) for an e
 
 ## Development
 
-See the [bounded verification guide](../formal/README.md) for the writer and shared check state machines, generated lifecycle diagram and optional trace checks. Run these when changing lease, recovery or publication behavior.
+Start with the [architecture map](architecture.md). See the [bounded verification guide](../formal/README.md) for the five bounded state machines, generated lifecycle diagram and optional trace checks. Run these when changing lease, recovery or publication behavior.
 
 Follow the [design guide](../DESIGN.md) for voice, diagrams and examples. When behavior changes, update the affected reference and check the example in the same change. In a full checkout, `npm test` starts with an offline check of local links, command coverage, diagrams and Predict review criteria. Run `python3 -IB docs/check.py` for that check alone. The scoped shared Node runner excludes documentation. The integration tests use the installed native executable. Set `UMBRA_TEST_CLI` to the absolute path of a freshly built executable to test a candidate. Umbra’s own scoped suite binds approval to the native executable digest as well as its tracked inputs. A different binary requires review.
 
 To measure the installed native binary, run `python3 -IB scripts/bench.py` on a trusted checkout. It creates and removes a synthetic repository with isolated stores. Two warm-ups precede twelve timed read hooks. Compare medians on the same machine under similar load. Peak child RSS includes fixture setup and excludes the parent. Store bytes are logical file sizes. These measurements cannot estimate time saved during real tasks. The regression suite checks Git call counts and nested checkout attribution without a timing cutoff.
 
-Run tests in a trusted clone. The Node suite uses the built-in test runner. The three standalone Python suites below cover additional Hermes behavior. Apple Container integration probes remain opt-in. Inspect skips, particularly when the private Mac profile is absent.
+Run the full local checks in a trusted clone with cached crates. Omit `--offline` to fetch locked crates into a temporary Cargo home. The Node harness includes the offline Hermes suites. Live Apple Container probes require separate provisioning and explicit selection.
 
 ```sh
-npm test
-python3 -IB test/test_learning.py
-python3 -IB test/test_scratch.py
-python3 -IB test/test_execution.py
+python3 -IB scripts/native.py --offline
 ```
 
 | Change | Start here |
 | --- | --- |
-| Command dispatch and help | [CLI](../native/main.rs), [catalogue](../src/help.json) |
-| History and recovery | [Hooks](../native/lifecycle.rs), [Git](../native/recovery.rs), [SQLite history](../native/history.rs) |
-| Navigation and task hints | [Tracked files](../native/navigation.rs), [events](../native/event.rs) |
-| Coordination and tests | [Reservations](../native/writer.rs), [runner](../native/runner.rs), [resources](../native/runner/resources.rs) |
-| Predict | [Collection](../native/learning/input.rs), [learning](../native/learning.rs), [evaluation](../native/reports.rs), [research](../native/reports/research.rs) |
+| Command dispatch and help | [CLI](../src/main.rs), [catalogue](../resources/help.json) |
+| History and recovery | [Hooks](../src/lifecycle.rs), [Git](../src/recovery.rs), [SQLite history](../src/history.rs) |
+| Navigation and task hints | [Tracked files](../src/navigation.rs), [events](../src/event.rs) |
+| Coordination and tests | [Reservations](../src/writer.rs), [runner](../src/runner.rs), [resources](../src/runner/resources.rs) |
+| Predict | [Collection](../src/predict/learning/input.rs), [learning](../src/predict/learning.rs), [evaluation](../src/predict/reports.rs), [research](../src/predict/reports/research.rs) |
 | Agent adapters | [Codex](../integrations/codex/), [Antigravity](../integrations/antigravity/), [Hermes](../integrations/hermes/), [Claude Code](../integrations/claude/hooks.json) |
 
 Use `umbra help <command>` for command syntax and [the tests](../test/) for executable examples.

@@ -20,7 +20,7 @@ Suppose an agent searches, reads a file and edits it. If the read is withheld, t
 
 Umbra relies on the local account, filesystem, Git, SQLite, installed executable and configured clients. A process that can replace your hooks or edit the database can falsify evidence. Keep untrusted code and tests in an isolated environment. Mark synthetic runs and use a disposable home. Unmarked synthetic activity may look real.
 
-The [writer and check models](formal/README.md) cover bounded state transitions. The [Rust contracts](native/reports/contracts.rs) check executable examples. Neither proves the entire binary correct. A bad specification can pass all its tests.
+The [writer and check models](formal/README.md) cover bounded state transitions. The [Rust contracts](src/predict/reports/contracts.rs) check executable examples. Neither proves the entire binary correct. A bad specification can pass all its tests.
 
 ## Change a predictor
 

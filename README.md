@@ -4,7 +4,7 @@
 
 When a test fails, will your agent inspect a caller, edit the code or run another check? Umbra learns from the steps it can observe in your Git projects, predicts what comes next and checks its forecast against what happens.
 
-**[v0.17.0 developer preview](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.17.0) · Apple Silicon macOS · Apache 2.0**
+**[v0.18.0 developer preview](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.18.0) · Apple Silicon macOS · Apache 2.0**
 
 Predict learns locally. In managed projects, it can share a short hint with your agent when a pattern consistently beats simpler guesses. It never runs a command or grants permission.
 
@@ -44,7 +44,7 @@ umbra --version
 
 If Homebrew reports an **untrusted tap**, review the [formula](https://github.com/Alphabetsoup16/homebrew-tap/blob/main/Formula/umbra.rb). If you trust it, run `brew trust --formula alphabetsoup16/tap/umbra` and repeat the install. This limits trust to Umbra.
 
-Expect `umbra 0.17.0`. Try `umbra demo` before connecting any clients. Prefer a manual build? The [v0.17.0 release](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.17.0) includes the source ZIP, SHA-256 checksum and build instructions.
+Expect `umbra 0.18.0`. Try `umbra demo` before connecting any clients. Prefer a manual build? The [v0.18.0 release](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.18.0) includes the source ZIP, SHA-256 checksum and build instructions.
 
 ### Upgrade an existing installation
 
@@ -58,7 +58,7 @@ umbra --version
 
 If you connected an agent, run `umbra setup` to preview changes. Review them before running `umbra setup --apply`, then check `umbra doctor --setup` and start a fresh thread. If the version looks wrong, compare `type -a umbra` with `/opt/homebrew/opt/umbra/bin/umbra --version`.
 
-**Existing Predict stores stay silent.** To enable [automatic hints](docs/predict.md#automatic-hints), run `umbra predict --auto` inside a Git project. The setting covers managed projects in this data home. Check `umbra status` for progress. Use `umbra predict --shadow` to return to silent learning.
+**Upgrades preserve your Predict setting.** To enable [automatic hints](docs/predict.md#automatic-hints), run `umbra predict --auto` inside a Git project. The setting covers managed projects in this data home. Check `umbra status` for progress. Use `umbra predict --shadow` to return to silent learning.
 
 ### Try a prediction
 
@@ -74,12 +74,12 @@ In a trusted Git checkout with at least one commit, replace `snapshot` with a fu
 umbra symbol snapshot
 ```
 
-In Umbra’s own Git checkout, look for the definition in [recovery.rs](native/recovery.rs) and the call in [lifecycle.rs](native/lifecycle.rs). The release ZIP has no Git history.
+In Umbra’s own Git checkout, look for the definition in [recovery.rs](src/recovery.rs) and the call in [lifecycle.rs](src/lifecycle.rs). The release ZIP has no Git history.
 
 <details>
 <summary>Build and test from a Git checkout</summary>
 
-With stable Rust installed, run `cargo build --release --locked`. The first build downloads the locked crates. Try `./target/release/umbra-native symbol snapshot` from the checkout.
+See the [architecture map](docs/architecture.md) for module boundaries and verification. With stable Rust installed, run `cargo build --release --locked`. The first build downloads the locked crates. Try `./target/release/umbra-native symbol snapshot` from the checkout.
 
 For a daily installation from source, add rustfmt, Clippy, Node.js 22.13+ and Python 3.11+ with SQLite. Run `python3 -IB scripts/native.py --install` from the reviewed checkout. This tests and installs the executable. Use `~/.local/lib/umbra/umbra-native` in place of `umbra` for setup. Choose one installation method to avoid conflicting launchers.
 

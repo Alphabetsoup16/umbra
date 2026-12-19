@@ -101,7 +101,7 @@ Review the installer preview before upgrading existing hooks. A standalone Codex
 
 ## Replay challengers
 
-Only `umbra predict --replay --json` runs the [challengers](../native/reports/challenger.rs). Inspect `by_host → decisions → holdout → experiments`. The training prefix is 70% of recorded decision events. Only new sessions with forecasts issued after that prefix enter the comparison. Separate the next request, first operation and subsequent operations. The request author is unknown.
+Only `umbra predict --replay --json` runs the [challengers](../src/predict/reports/challenger.rs). Inspect `by_host → decisions → holdout → experiments`. The training prefix is 70% of recorded decision events. Only new sessions with forecasts issued after that prefix enter the comparison. Separate the next request, first operation and subsequent operations. The request author is unknown.
 
 | Policy | What changes |
 | --- | --- |
@@ -123,7 +123,7 @@ Both are graded over the same horizon. A matching first or second read must have
 
 ## After a failed check
 
-Use `umbra predict --replay --json` and inspect `by_host → recovery`. This [comparison](../native/reports/recovery.rs) runs entirely in memory. No suggestion is displayed and nothing is promoted. Only fresh, attributed Python, Go and Node failures with runner evidence are eligible. Failures before this recording format have no candidate snapshot. An inconclusive check supplies no pass or fail label.
+Use `umbra predict --replay --json` and inspect `by_host → recovery`. This [comparison](../src/predict/reports/recovery.rs) runs entirely in memory. No suggestion is displayed and nothing is promoted. Only fresh, attributed Python, Go and Node failures with runner evidence are eligible. Failures before this recording format have no candidate snapshot. An inconclusive check supplies no pass or fail label.
 
 - **Evidence at the time.** A failure can offer the first runner-validated file, the file behind an existing prepared range, both or neither. The recorder uses the same checkout, branch and revision. It never opens source to run this comparison. For explicit single-file reads, the hook can pass a short relative path to the local recorder. Only keyed targets survive in the active stream. Episodes add availability and match flags, timing and an optional byte count. Indexed bytes can be referenced more than once.
 - **Outcome.** Compare the first identifiable inspection within eight events and five minutes. Searches may intervene. An ambiguous inspection, edit, attempted test, new check or turn boundary ends the opportunity. An unknown result remains ungraded, including category-only Hermes reads. A match is an observed file target, not proof of line use, correctness or time saved. A separate table groups the next action by the subsequent same-profile check outcome in that window. This associates events without assigning a root cause.
@@ -134,7 +134,7 @@ A project forget removes Predict data including pending comparisons. Late Hermes
 
 ## Offline policy research
 
-Run `umbra predict --research --json` when you want to compare alternatives. It never runs from a hook, changes a live forecast or counts toward readiness. The [search](../native/reports/research.rs) uses only assigned decision events from the last seven days. It skips exposed sessions and rejects reversed event order. It separates hosts and grades next request (author unknown), first operation and subsequent operations independently.
+Run `umbra predict --research --json` when you want to compare alternatives. It never runs from a hook, changes a live forecast or counts toward readiness. The [search](../src/predict/reports/research.rs) uses only assigned decision events from the last seven days. It skips exposed sessions and rejects reversed event order. It separates hosts and grades next request (author unknown), first operation and subsequent operations independently.
 
 1. Freeze training counts at the 60% event boundary. Select on the next 20% and grade the finalist on the last 20%. A later partition requires both a new session and a prediction issued strictly after the boundary. Each partition needs 12 graded cases across three sessions. `insufficient` means accuracy is unknown.
 2. Compare 16 fixed policies. Use exact context, previous signal alone or pooled counts with prior strength 2 or 4. Cross these with no decay or a two-day half-life and confidence floors of 55% or 70%. Even pooled policies require local support. Check masks, probabilities, support and abstention across a finite set of boundary cases and again on each forecast. A failed check or expired three-second computation budget discards the run.
