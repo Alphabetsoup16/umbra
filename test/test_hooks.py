@@ -207,11 +207,47 @@ class Hooks(unittest.TestCase):
         self.cli("hook","antigravity","PostToolUse",payload=dict(base,toolCall=dict(name="view_file",args={"AbsolutePath":str(self.cwd/"calc.py")})))
         self.assertEqual(self.cli("predict","--stats")["stage_changes"],stats["stage_changes"])
 
+    def test_prediction_updates_stay_local_and_forget_removes_checkpoint(self):
+        base=dict(conversationId="trial",workspacePaths=[str(self.cwd)])
+        def read(name):
+            call=dict(name="read_file",args={"Path":str(self.cwd/name)})
+            self.cli("hook","antigravity","PostToolUse",payload=dict(base,toolCall=call,error=""))
+        for name in ("calc.py","test_calc.py","calc.py","test_calc.py"):
+            read(name)
+        stats=self.cli("predict","--stats")
+        scored=stats["adaptive"]["antigravity"]
+        self.assertEqual((scored["evaluated"], scored["changes"]),(3,0))
+        self.assertEqual(scored["repeat"],3)
+        with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
+            def checkpoint():
+                return db.execute("SELECT body FROM predictor").fetchone()
+            original=checkpoint()
+            self.assertLess(len(original[0]),2304)
+            self.cli("predict","--why")
+            read("calc.py")
+            self.assertEqual(checkpoint(),original)
+            self.cli("predict","--forget")
+            self.assertIsNone(checkpoint())
+
+    def test_ranked_test_precedes_recent_file_and_stale_digest_is_dropped(self):
+        for name in ("alpha.rs","src/cart.rs","tests/cart.rs"):
+            p=self.cwd/name
+            p.parent.mkdir(exist_ok=True)
+            p.write_text("fn sample() {}\n")
+        self.git("add",".")
+        self.git("-c","user.name=Fixture","-c","user.email=test@example.invalid","commit","-qm","sources")
+        for i,name in enumerate(("alpha.rs","src/cart.rs")):
+            call=dict(name="write_file",id=str(i),args={"Path":str(self.cwd/name)})
+            self.cli("hook","antigravity","PostToolUse",payload=dict(conversationId="cart",workspacePaths=[str(self.cwd)],toolCall=call))
+        self.assertEqual(self.cli("predict","--why")["prepared"],["tests/cart.rs","alpha.rs"])
+        (self.cwd/"tests/cart.rs").write_text("fn changed() {}\n")
+        self.assertEqual(self.cli("predict","--why")["prepared"],["alpha.rs"])
+
     def test_direct_versioned_target_outside_git_and_no_guessed_target(self):
         self.cwd=self.cwd.rename(self.cwd.with_name("sample"))
         self.cli("mode","managed")
         for host in ("codex","antigravity"):
-            for i,text in enumerate(("Release Sample v1.2.3","Release Sample v1.2.3 and Other")):
+            for i,text in enumerate(("Release Sample v1.2.3, review the docs and run checks","Release Sample v1.2.3 and Other")):
                 base=dict(cwd=str(self.cwd.parent),session_id=f"session{i}",prompt=text)
                 if host=="antigravity":
                     base=dict(workspacePaths=[str(self.cwd.parent)],conversationId=f"session{i}",
@@ -252,7 +288,7 @@ class Hooks(unittest.TestCase):
         fake=self.cwd.parent/"user"
         fake.mkdir()
         self.env["HOME"]=str(fake)
-        for var in ("UMBRA_LAB","NODE_TEST_CONTEXT","PYTEST_CURRENT_TEST","UMBRA_HOME","AGENT_MEMORY_HOME"):
+        for var in ("UMBRA_LAB","NODE_TEST_CONTEXT","PYTEST_CURRENT_TEST","UMBRA_HOME","AGENT_MEMORY_HOME","UMBRA_PREDICT"):
             self.env.pop(var,None)
         return fake,fake/".local/share/umbra/predict/state.sqlite"
 

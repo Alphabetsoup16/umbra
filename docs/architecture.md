@@ -26,6 +26,14 @@ CLI request ──▶ dispatch ──▶ approval check ──▶ isolated tests
 3. [Learning](../src/predict/learning.rs) updates scoped predictions. [Reports](../src/predict/reports.rs) evaluate behavior. [Advice](../src/predict/learning/assist.rs) can withhold even a qualified prediction. No score grants a permission.
 4. [Storage](../src/store.rs) owns migrations. [Prediction storage](../src/store/prediction.rs) owns the disk budget and activation state. Both use lower-level helpers and stay independent of scoring.
 
+## Replacing a prediction model
+
+The [engine](../src/predict/learning/engine/mod.rs) owns feature encoding, vote weighting and frozen trials. [Learners](../src/predict/learning/engine/models.rs) accept fixed categories and return tool probabilities plus a switch probability. They never see paths, prompts, credentials or client callbacks. [Resource ranking](../src/predict/learning/resources.rs) handles keyed file references separately.
+
+To replace a learner, implement `Learner`, wire its outputs into the expert list and update the [checkpoint codec](../src/predict/learning/engine/storage.rs). Bump the format version if feature positions, weights or output meanings change. Keep old readers for historical score arrays or give new scores a distinct key. An unknown checkpoint disables adaptive ranking in favor of the rolling control. Never reinterpret earlier bytes as new weights.
+
+Exercise delayed outcomes, expired trials, recovery after a change of routine, checkpoint round trips, forgetting and project isolation. Compare with repeat and frequency on the same cases before changing the hint policy.
+
 ## Where changes belong
 
 | Concern | Location | Keep stable |

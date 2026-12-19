@@ -22,16 +22,26 @@ All views support `--json`. Existing project coordination opt-outs also suppress
 
 ## Reading the short-term forecasts
 
-Run `umbra predict --stats --json` inside a project. Two optional sections appear as new outcomes arrive. Older rows have no scores for these comparisons.
+Run `umbra predict --stats --json` inside a project. Optional sections appear as new outcomes arrive. Older rows have no scores for these comparisons.
 
 | Section | What one observation means |
 | --- | --- |
-| `selection` | The next tool arrived within 30 seconds. Compare `selected`, `model`, `repeat` and `common` hits against the same `evaluated` count. Missing hit counters mean zero. |
+| `selection` | The rolling control. The next tool arrived within 30 seconds. Compare `selected`, `model`, `repeat` and `common` hits against the same `evaluated` count. Missing hit counters mean zero. |
 | `stage_changes` | Work moved between exploration (inspect or search), implementation (edit) and verification (a check) within five minutes. Compare `hits` against `prior_hits` for the fixed explore → implement → verify → explore cycle. |
 
 The selector begins with the original model. Once a comparable outcome arrives, it uses the strongest rule over at most 16 recent observations, preferring simpler rules on ties. It keeps abstentions and leaves forecasts with explicit exclusions alone. Each score uses the choice made before observing the answer. Stage predictions learn the more frequent destination from each stage. Repeated edits do not count as stage changes. A shell attempt breaks the stage chain.
 
 These are local forecasts. They grant no permissions and do not change the separate gates for showing a hint. An echoed prompt on an Antigravity edit is tool context only. Within an active stream Umbra remembers up to eight keyed edit identities to distinguish repeated delivery from separate edits to the same path. Without an ID the one-second fingerprint check still applies.
+
+### Adaptive ranking
+
+The local forecast can use a weighted vote when the original forecast names a tool. On a new project the workflow prior goes first. Each observed successor within 30 seconds grades the votes recorded before it arrived. Recent misses reduce an expert’s influence. The rolling selector remains a control and a fallback. Constraints, missing evidence, previews and new tasks limit which observations can train the model. A tool that first identifies a checkout can start a forecast for the *following* tool only.
+
+In `adaptive` compare `selected` with `raw`, `repeat`, `common`, `memory`, `linear` and `neural` on the same `evaluated` cases. The memory vote uses up to 32 recent examples in this project. The linear and neural models learn the next tool and whether activity will change. Each client is a feature within a shared project model. A check outcome describes the current state and never substitutes for a human preference.
+
+Look at `changes` and `change_hits` separately. Predicting a switch from inspection to search when an edit actually followed detects a switch but misses the next tool. The `switches` counters show detections and false alarms. These scores never enable agent hints or authorize work.
+
+For consecutive tracked single-file edits within five minutes, `different_file` compares the prepared shortlist with the three most recent other files. Repeated edits to the current file do not earn hits. Explicit references and matching tests take precedence over learned companions and recent edits. A preview checks the index and file contents before returning paths. The forecast is local and performs no speculative tool calls.
 
 ## Automatic hints
 

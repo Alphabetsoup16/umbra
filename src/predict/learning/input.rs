@@ -185,6 +185,8 @@ fn prepare(root: &Path, project: &[u8], payload: &V, hints: &V, e: &mut V) -> Re
             lines.entry(name).or_insert(line);
         }
     }
+    // Existing navigation safety checks below still apply to every candidate.
+    // Bound candidate generation even when a host submits a multi-file edit.
     for p in &edits {
         if re!(r"(?i)(?:^|[./_-])tests?(?:[./_-]|$)|\.spec\.").is_match(p) {
             continue;
@@ -192,13 +194,29 @@ fn prepare(root: &Path, project: &[u8], payload: &V, hints: &V, e: &mut V) -> Re
         let Some((stem, ext)) = p.rsplit_once('.') else {
             continue;
         };
+        if has(&e["omit"], "check") {
+            continue;
+        }
+        let (dir, file) = stem.rsplit_once('/').unwrap_or(("", stem));
+        if ext == "rs" && (dir == "src" || dir.ends_with("/src")) {
+            paths.push(format!("{stem}/tests.rs"));
+            paths.push(format!(
+                "{}tests/{file}.rs",
+                dir.strip_suffix("src").unwrap_or_default()
+            ));
+        }
         match lang(p) {
             "python" => {
                 let split = p.rfind('/').map_or(0, |i| i + 1);
                 paths.push(format!("{}test_{}", &p[..split], &p[split..]));
+                paths.push(format!("tests/test_{file}.py"));
             }
             "go" => paths.push(format!("{stem}_test.go")),
-            "node" => paths.extend([format!("{stem}.test.{ext}"), format!("{stem}.spec.{ext}")]),
+            "node" => paths.extend([
+                format!("{stem}.test.{ext}"),
+                format!("{stem}.spec.{ext}"),
+                format!("test/{file}.test.{ext}"),
+            ]),
             _ => (),
         }
     }

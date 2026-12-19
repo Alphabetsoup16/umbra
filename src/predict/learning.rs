@@ -13,8 +13,10 @@ use std::{
 };
 pub(crate) mod assist;
 mod decision;
+pub(crate) mod engine;
 mod forecast;
 mod input;
+mod resources;
 mod selection;
 mod shadow;
 const DAY: i64 = 86400;
@@ -401,6 +403,19 @@ impl Frame<'_> {
         } else {
             st.get("last_edit").cloned().unwrap_or(json!([]))
         };
+        let resources = if blind && (continuing || linked) && arr(&omit).is_empty() {
+            resources::rank(
+                &st["resources"],
+                action,
+                current,
+                edits,
+                t,
+                &mut refs,
+                &mut scores,
+            )
+        } else {
+            V::Null
+        };
         let (history, branches) = if blind {
             self.paths(goal, &st["history"], action, signal, &omit)?
         } else {
@@ -409,7 +424,9 @@ impl Frame<'_> {
         let trail = append(&st["trail"], json!([t, goal, signal]), 8);
         let seq = json!(append(&st["seq"], json!(signal), 3));
         let (mut picks, mut why) = self.forecast(goal, &seq, &gaps, !refs.is_empty(), &omit)?;
-        let selection = if blind && continuing {
+        // A validated late link starts at the observed operation. Forecast only
+        // its successor, never grant credit for the tool that located the repo.
+        let mut selection = if blind && (continuing || linked) {
             selection::advance(
                 &st["selection"],
                 action,
@@ -422,6 +439,17 @@ impl Frame<'_> {
         } else {
             V::Null
         };
+        // Leave the rolling selector as a paired control. An abstention or an
+        // explicit constraint always takes precedence over adaptive ranking.
+        if selection.is_object()
+            && arr(&omit).is_empty()
+            && let Some(next) =
+                self.adapt(&st["selection"], &mut selection, goal, outcome, &mut scores)?
+            && picks["next"] != next
+        {
+            picks["next"] = json!(next);
+            why[next] = json!(["adaptive tool ranking"]);
+        }
         let files: Vec<_> = refs.iter().map(|v| &v[0]).collect();
         let mut prediction = picks.clone();
         if !files.is_empty() {
@@ -576,6 +604,9 @@ impl Frame<'_> {
             "closed": false,
             "exposed": exposed
         });
+        if resources.is_object() {
+            data["resources"] = resources;
+        }
         if !selection.is_null() {
             data["selection"] = selection;
         }
@@ -656,10 +687,14 @@ impl Frame<'_> {
         let db = self.db;
         let t = self.t;
         for (name, limit, ttl) in [
+            ("predictor", 128, 7 * DAY),
             ("streams", 512, 3600),
             ("episodes", 16000, 7 * DAY),
             ("patterns", 16000, 90 * DAY),
         ] {
+            if name == "predictor" && !db.table_exists(None, name)? {
+                continue;
+            }
             for (filter, at) in [("seen<? ORDER BY seen", t - ttl), ("seen>?", t + 1)] {
                 db.execute(&format!("DELETE FROM {name} WHERE rowid IN (SELECT rowid FROM {name} WHERE {filter} LIMIT 64)"),[at])?;
             }

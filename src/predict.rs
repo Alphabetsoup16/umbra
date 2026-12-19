@@ -81,7 +81,14 @@ pub fn inspect(user: &Path, home: &Path, category: &str, view: &str) -> Result<V
             .as_millis() as i64;
         tx.execute("INSERT OR REPLACE INTO link_boundary VALUES(1,?)", [at])?;
         if view == "--forget" {
-            for table in ["streams", "episodes", "patterns", "delivery", "research"] {
+            for table in [
+                "streams",
+                "episodes",
+                "patterns",
+                "delivery",
+                "research",
+                "predictor",
+            ] {
                 if tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
                     [table],
@@ -285,7 +292,8 @@ fn prepared(
     }
     let dir = std::fs::File::open(&s.root)?;
     let index = git(&s.root, &["ls-files", "--stage", "-z"])?;
-    let mut checked = 0;
+    let mut ranked = vec![None; refs.len()];
+    let mut remaining = refs.len();
     for row in index.split_terminator('\0') {
         let (meta, path) = row.split_once('\t').ok_or("index")?;
         if !(meta.starts_with("100644 ") || meta.starts_with("100755 "))
@@ -305,14 +313,11 @@ fn prepared(
         let Some(rank) = refs.iter().position(|(k, _)| *k == key) else {
             continue;
         };
+        remaining = remaining.saturating_sub(1);
         let Ok(text) = read(&dir, path) else { continue };
-        checked += 1;
         let content = format!("{:x}", Blake2b::<U16>::digest(text.as_bytes()));
         if opaque(project, &[meta, &content])? == refs[rank].1 {
-            result["prepared"]
-                .as_array_mut()
-                .ok_or("prepared")?
-                .push(json!(path));
+            ranked[rank] = Some(path);
             if why {
                 let ranged = window && w["key"] == key && w["digest"] == refs[rank].1;
                 if ranged {
@@ -327,10 +332,11 @@ fn prepared(
                     };
             }
         }
-        if checked >= 3 {
+        if remaining == 0 {
             break;
         }
     }
+    result["prepared"] = json!(ranked.into_iter().flatten().take(3).collect::<Vec<_>>());
     Ok(())
 }
 

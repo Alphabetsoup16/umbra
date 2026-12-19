@@ -64,6 +64,7 @@ pub(super) fn advance(
     } else {
         json!({})
     };
+    state.as_object_mut().unwrap().remove("engine");
     transition(&mut state, action, t, scores);
     let old = state["trial"].take();
     if age(t, &old["at"], NEXT.2) {

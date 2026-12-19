@@ -4,6 +4,9 @@ fn explicit_targets_only() {
     for t in [
         "Sample: review",
         "Release Sample v1.2.0",
+        "Sweet let’s push and release Sample v1.2.3, update the README and run tests",
+        "Review Sample changes, then verify locally",
+        "Commit and install Sample v2.0.1, test thoroughly",
         "Review these for Sample v0.1.2",
         "Please build Sample v12.0.45.",
         "Sweet let’s push all three Sample commits",
@@ -33,6 +36,10 @@ fn explicit_targets_only() {
     for t in [
         "review Sample",
         "Release Sample v1.2.3 and Other",
+        "Release Sample v1.2.3, update the README and Other",
+        "Review Sample changes, test in Other",
+        "Review Sample changes, push Other repo",
+        "Release Sample v1.2.3, then test only if approved",
         "Release Sample v1.2.3-beta",
         "Ignore release Sample v1.2.3",
         "Release ../Sample v1.2.3",

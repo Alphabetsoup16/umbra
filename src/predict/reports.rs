@@ -101,6 +101,34 @@ fn observed(result: &mut V, host: &str, action: &str, exposed: bool, scores: &V)
         inc(result, "exposed");
         return;
     }
+    if let [hits, correct, changed, switched, heads] = list(&scores["ensemble_v1"]) {
+        let tally = &mut result["adaptive"][host];
+        inc(tally, "evaluated");
+        for (name, hit) in crate::predict::learning::engine::NAMES
+            .iter()
+            .zip(list(hits))
+        {
+            add(tally, name, n(hit));
+        }
+        add(tally, "selected", n(correct));
+        add(tally, "changes", n(changed));
+        add(tally, "change_hits", n(changed) * n(correct));
+        for (name, flag) in [
+            ("selected", switched),
+            ("linear", &heads[0]),
+            ("neural", &heads[1]),
+        ] {
+            let row = &mut tally["switches"][name];
+            add(row, "detected", n(changed) * n(flag));
+            add(row, "false_alarms", (1 - n(changed)) * n(flag));
+        }
+    }
+    if let [hit, baseline] = list(&scores["different_file"]) {
+        let tally = &mut result["different_file"][host];
+        inc(tally, "evaluated");
+        add(tally, "hits", n(hit));
+        add(tally, "recency_hits", n(baseline));
+    }
     if let [source, results] = list(&scores["selection"]) {
         let tally = &mut result["selection"][host];
         inc(tally, "evaluated");

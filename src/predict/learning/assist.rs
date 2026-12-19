@@ -5,7 +5,7 @@ const DAYS: usize = 3;
 const LABELS: [&str; 7] = [
     "search", "inspect", "go", "node", "python", "edit", "attempt",
 ];
-const GOALS: [&str; 6] = [
+pub(super) const GOALS: [&str; 6] = [
     "locate",
     "compare",
     "debug",

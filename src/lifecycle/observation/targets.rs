@@ -128,10 +128,21 @@ pub(super) fn named_project(text: &str) -> Option<&str> {
     )
     .ok()?;
     let text = lead.find(text).map_or(text, |m| &text[m.end()..]);
+    // Strip only complete, target-free follow-up clauses. Never scan an
+    // arbitrary sentence for a repository substring or ignore a second name.
+    let follow = Regex::new(r"(?i)^(?:then )?(?:(?:review|update|run|check|verify|add|fix|write) (?:the )?(?:tests|regression tests|checks|readme|docs|documentation|changelog|homebrew formula|formula|release notes|build)|(?:commit|push|install|test|validate|verify)(?: it| locally| thoroughly)?)[.!?]?$").ok()?;
+    let mut text = text;
+    while let Some((head, tail)) = text.rsplit_once(", ") {
+        if tail.split(" and ").all(|clause| follow.is_match(clause)) {
+            text = head;
+        } else {
+            break;
+        }
+    }
     let restriction = Regex::new(r"(?i)[.!?;,]\s+no (?:other )?(?:reads?|edits?|writes?|changes?|operations?|tests?|web)(?:(?:, | or | and )(?:reads?|edits?|writes?|changes?|operations?|tests?|web))*[.!]?$").ok()?;
     let text = restriction.find(text).map_or(text, |m| &text[..m.start()]);
     let blocked = Regex::new(r"(?i)\b(no|not|never|avoid|ignore|except|unless|without|don't|leave|instead|quoted?|example|assistant|system|agent|if|or)\b").ok()?;
-    if blocked.is_match(text) {
+    if blocked.is_match(text) || text.contains(", ") {
         return None;
     }
     let target=Regex::new(r"(?i)(?:^|\s)(?:in (?:the )?|inside (?:the )?|repo: |project: |repository: )(?:~/Repos/)?([a-z0-9_][a-z0-9_-]{0,63})(?:[.,:!?]|\s|$)").ok()?;
@@ -165,7 +176,7 @@ pub(super) fn named_project(text: &str) -> Option<&str> {
     .ok()?;
     // A release number disambiguates the project from a bare noun. Require
     // one target and a complete request rather than scanning arbitrary prose.
-    let release = Regex::new(r"(?i)^(?:please )?(?:(?:push and )?(?:release|ship|test|review|prepare|build|publish)|(?:implement|test|review) (?:all|these|those)(?: [0-9]+)? for) ([a-z0-9_][a-z0-9_-]{0,63}) v[0-9]+[.][0-9]+[.][0-9]+[.!?]?$").ok()?;
+    let release = Regex::new(r"(?i)^(?:please )?(?:(?:(?:commit|push|review|build|test) and )?(?:release|ship|test|review|prepare|build|publish|install|upgrade|implement|verify|validate)|(?:implement|test|review) (?:all|these|those)(?: [0-9]+)? for) ([a-z0-9_][a-z0-9_-]{0,63}) v[0-9]+[.][0-9]+[.][0-9]+[.!?]?$").ok()?;
     let label = prefix
         .captures(text)
         .or_else(|| release.captures(text))
