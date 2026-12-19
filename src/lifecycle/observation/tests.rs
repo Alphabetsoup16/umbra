@@ -3,6 +3,9 @@ use super::*;
 fn explicit_targets_only() {
     for t in [
         "Sample: review",
+        "Release Sample v1.2.0",
+        "Review these for Sample v0.1.2",
+        "Please build Sample v12.0.45.",
         "Sweet let’s push all three Sample commits",
         "Review the latest Sample changes.",
         "Check Sample tests",
@@ -29,6 +32,10 @@ fn explicit_targets_only() {
     }
     for t in [
         "review Sample",
+        "Release Sample v1.2.3 and Other",
+        "Release Sample v1.2.3-beta",
+        "Ignore release Sample v1.2.3",
+        "Release ../Sample v1.2.3",
         "review the changes",
         "push Sample commits and Other changes",
         "review the Sample changes then Other",
@@ -199,7 +206,11 @@ fn named_turns_are_scored_before_tools_and_closed_outside_git() -> Result<()> {
             home: &home,
             user: &user,
             host: "antigravity",
-            session: "fixture-alt",
+            session: if payload.get("error").is_some() {
+                "fixture-read"
+            } else {
+                "fixture-alt"
+            },
             event: "PostToolUse",
             cwd: workspace.to_owned(),
             payload,
@@ -223,6 +234,22 @@ fn named_turns_are_scored_before_tools_and_closed_outside_git() -> Result<()> {
     tool["args"] = json!({"Path":workspace});
     run(&json!({"toolCall":tool}))?;
     assert_eq!(count()?, initial + 1);
+    // Native Antigravity sends a top-level empty error on successful reads.
+    let read = json!({"name":"read_file","id":"read-1","args":{"Path":repo.join("a.txt")}});
+    for failure in [
+        json!({"error":"failed"}),
+        json!({"error":" "}),
+        json!({"error":"","success":false}),
+        json!({"error":"","toolResult":{"error":"denied"}}),
+        json!({"error":"","toolResult":{"exit_code":1}}),
+    ] {
+        let mut payload = failure;
+        payload["toolCall"] = read.clone();
+        run(&payload)?;
+        assert_eq!(count()?, initial + 1);
+    }
+    run(&json!({"toolCall":read,"error":""}))?;
+    assert_eq!(count()?, initial + 2);
     let ag_event = |event, text: &str, num: u64| {
         Turn {
             home: &home,

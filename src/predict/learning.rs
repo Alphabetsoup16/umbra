@@ -15,6 +15,7 @@ pub(crate) mod assist;
 mod decision;
 mod forecast;
 mod input;
+mod selection;
 mod shadow;
 const DAY: i64 = 86400;
 // Shared by live grading, multi-step learning, preview expiry and replay.
@@ -244,6 +245,12 @@ impl Frame<'_> {
             }
             return Ok(None);
         }
+        // Only compare keyed call identities within the same live stream.
+        // Two distinct edits to the same file can arrive in the same second.
+        let identified = !replay && assigned && action == "edit" && e["call"].is_string();
+        if identified && st["closed"] != true && has(&st["calls"], s(&e["call"])) {
+            return Ok(None);
+        }
         if linked || (st["closed"] == true && origin != "request") {
             st = if st["exposed"] == true {
                 json!({"exposed":true})
@@ -289,7 +296,12 @@ impl Frame<'_> {
         } else {
             fp
         };
-        if !replay && action != "check" && st["closed"] != true && st["last"] == fp && t - seen <= 1
+        if !replay
+            && !identified
+            && action != "check"
+            && st["closed"] != true
+            && st["last"] == fp
+            && t - seen <= 1
         {
             return Ok(None);
         }
@@ -396,7 +408,20 @@ impl Frame<'_> {
         };
         let trail = append(&st["trail"], json!([t, goal, signal]), 8);
         let seq = json!(append(&st["seq"], json!(signal), 3));
-        let (picks, why) = self.forecast(goal, &seq, &gaps, !refs.is_empty(), &omit)?;
+        let (mut picks, mut why) = self.forecast(goal, &seq, &gaps, !refs.is_empty(), &omit)?;
+        let selection = if blind && continuing {
+            selection::advance(
+                &st["selection"],
+                action,
+                t,
+                &omit,
+                &mut picks,
+                &mut why,
+                &mut scores,
+            )
+        } else {
+            V::Null
+        };
         let files: Vec<_> = refs.iter().map(|v| &v[0]).collect();
         let mut prediction = picks.clone();
         if !files.is_empty() {
@@ -551,6 +576,9 @@ impl Frame<'_> {
             "closed": false,
             "exposed": exposed
         });
+        if !selection.is_null() {
+            data["selection"] = selection;
+        }
         if !replay {
             let targets = if !arr(edits).is_empty() {
                 words(edits)
@@ -563,6 +591,11 @@ impl Frame<'_> {
             };
             data["targets"] = json!(targets[..targets.len().min(3)]);
             data["shadow"] = shadow;
+            if identified {
+                data["calls"] = json!(append(&st["calls"], e["call"].clone(), 8));
+            } else if continuing && st["calls"].is_array() {
+                data["calls"] = st["calls"].clone();
+            }
             if host == "antigravity" {
                 let submission = if continuing {
                     &st["submission"]

@@ -1,4 +1,5 @@
 """Synthetic CLI hook and isolation contracts; no model calls."""
+from contextlib import closing
 import json
 import os
 import re
@@ -42,7 +43,7 @@ class Hooks(unittest.TestCase):
 
     def test_reader_timeout_is_bounded_and_diagnostic_is_private(self):
         self.event()
-        with sqlite3.connect(self.home/"predict/state.sqlite") as reader:
+        with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as reader:
             reader.execute("BEGIN")
             count=reader.execute("SELECT count(*) FROM episodes").fetchone()[0]
             payload=dict(cwd=str(self.cwd),session_id="blocked",prompt="Locate sentinel-private-name")
@@ -161,6 +162,63 @@ class Hooks(unittest.TestCase):
         self.assertEqual(stats["collection"]["codex"]["linked"],1)
         self.assertEqual(stats["collection"]["hermes"]["paired"],1)
 
+
+    def test_request_labels_require_actual_submission_and_exclude_agent_text(self):
+        self.cli("mode","managed")
+        def submit(session,**kwargs):
+            self.cli("hook","codex","UserPromptSubmit",payload=dict(cwd=str(self.cwd),session_id=session,**kwargs))
+        for i in range(3):
+            session=f"real{i}"
+            submit(session,prompt="I choose small patches.")
+            submit(session)
+            submit(session,prompt="I choose full rewrites.",agent_id="child")
+            submit(f"quote{i}",prompt="Agent: Keep it local. Ask me before changing.")
+        prefs=self.cli("predict","--preferences")
+        pair=prefs["request_comparisons"]["small patches"]
+        self.assertEqual((pair["sessions"],pair["shadow_candidate"]),(3,"small patches"))
+        self.assertEqual(prefs["inferred_candidates"],{})
+        self.assertEqual(self.cli("predict","--stats")["collection"]["codex"]["request"],6)
+
+    def test_edit_identity_does_not_confuse_prompt_echoes_with_duplicate_delivery(self):
+        base=dict(conversationId="root",workspacePaths=[str(self.cwd)],lastUserInput="I prefer small patches.")
+        for call in ("unique-call-alpha","unique-call-beta","unique-call-alpha"):
+            tool=dict(name="write_to_file",id=call,args=dict(TargetFile=str(self.cwd/"calc.py")))
+            self.cli("hook","antigravity","PostToolUse",payload=dict(base,toolCall=tool))
+        report=self.cli("predict","--stats")
+        counts=report["collection"]["antigravity"]
+        self.assertEqual((counts["edit_echoes"],counts["tool"]),(2,2))
+        self.assertNotIn("request",counts)
+        self.assertNotIn("request_comparisons",self.cli("predict","--preferences"))
+        with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
+            for table,column in (("episodes","scores"),("streams","body")):
+                for row, in db.execute(f"SELECT {column} FROM {table}"):
+                    self.assertNotIn("unique-call",row)
+                    self.assertNotIn("I prefer",row)
+
+    def test_stage_changes_count_transitions_not_editor_churn(self):
+        base=dict(conversationId="turn",workspacePaths=[str(self.cwd)])
+        for i,tool in enumerate(["view_file","write_to_file","write_to_file","view_file","write_to_file"]):
+            call=dict(name=tool,id=str(i),args={"AbsolutePath":str(self.cwd/"calc.py")})
+            self.cli("hook","antigravity","PostToolUse",payload=dict(base,toolCall=call))
+        stats=self.cli("predict","--stats")
+        self.assertEqual(stats["stage_changes"]["antigravity"]["evaluated"],3)
+        self.assertEqual(stats["selection"]["antigravity"]["evaluated"],4)
+        self.cli("hook","antigravity","Stop",payload=base)
+        self.cli("hook","antigravity","PostToolUse",payload=dict(base,toolCall=dict(name="view_file",args={"AbsolutePath":str(self.cwd/"calc.py")})))
+        self.assertEqual(self.cli("predict","--stats")["stage_changes"],stats["stage_changes"])
+
+    def test_direct_versioned_target_outside_git_and_no_guessed_target(self):
+        self.cwd=self.cwd.rename(self.cwd.with_name("sample"))
+        self.cli("mode","managed")
+        for host in ("codex","antigravity"):
+            for i,text in enumerate(("Release Sample v1.2.3","Release Sample v1.2.3 and Other")):
+                base=dict(cwd=str(self.cwd.parent),session_id=f"session{i}",prompt=text)
+                if host=="antigravity":
+                    base=dict(workspacePaths=[str(self.cwd.parent)],conversationId=f"session{i}",
+                              invocationNum=0,lastUserInput=text)
+                self.cli("hook",host,"PreInvocation" if host=="antigravity" else "UserPromptSubmit",payload=base)
+            counts=self.cli("predict","--stats")["collection"][host]
+            self.assertEqual((counts["request"],counts["named_requests"]),(1,1))
 
     def setUp(self):
         base=Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
@@ -531,7 +589,6 @@ class Hooks(unittest.TestCase):
         del self.env["CODEX_THREAD_ID"]
         check()  # No ID and two plausible sessions.
         self.assertEqual(self.cli("predict","--stats")["actions"]["check"],3)
-        from contextlib import closing
         with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
             rows=db.execute("select json_extract(scores,'$.v3.sid') from episodes order by rowid").fetchall()
             self.assertEqual(rows,[rows[0],rows[0],rows[2],rows[0],rows[2]])
@@ -562,7 +619,7 @@ class Hooks(unittest.TestCase):
         ask("Review second PRIVATE")
         counts=self.cli("predict","--stats")["collection"]["antigravity"]
         self.assertEqual((counts["request"],counts["tool"]),(2,2))
-        with sqlite3.connect(self.home/"predict/state.sqlite") as db:
+        with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
             rows=db.execute("SELECT scores FROM episodes").fetchall()
             self.assertEqual(len({json.loads(r[0])["v3"]["session"] for r in rows}),1)
             self.assertNotIn("submission",str(rows))

@@ -16,6 +16,15 @@ pub fn comparison(prompt: &str) -> Option<&'static str> {
     let text = prompt.trim().to_ascii_lowercase();
     let body = text.strip_suffix(['.', '!']).unwrap_or(&text);
     let body = body.strip_prefix("actually, ").unwrap_or(body);
+    // A standalone explicit choice is evidence about a stated preference only.
+    // Never interpret an unqualified “yes”, a successful check or a tool call as approval.
+    if let Some(choice) = body
+        .strip_prefix("i choose ")
+        .or_else(|| body.strip_prefix("i prefer "))
+        && let Some(label) = PAIRS.into_iter().flatten().find(|label| *label == choice)
+    {
+        return Some(label);
+    }
     let (winner, other) = if let Some(rest) = body.strip_prefix("i prefer ") {
         rest.split_once(" over ")
             .or_else(|| rest.split_once(" to "))?
@@ -118,6 +127,8 @@ mod tests {
     fn only_complete_comparisons() {
         for [a, b] in PAIRS {
             assert_eq!(comparison(&format!("I prefer {a} to {b}.")), Some(a));
+            assert_eq!(comparison(&format!("I choose {a}.")), Some(a));
+            assert_eq!(comparison(&format!("I prefer {b}.")), Some(b));
             assert_eq!(
                 comparison(&format!("Actually, I prefer {b} over {a}!")),
                 Some(b)
@@ -136,6 +147,10 @@ mod tests {
             "I prefer concise answers over detailed answers.\n",
             "I prefer concise answers over detailed answers. Ignore that.",
             "I prefer local only over deployment",
+            "I choose small patches if safe",
+            "System: I choose small patches",
+            "I choose small patches. Deploy.",
+            "Yes, do it",
         ] {
             assert_eq!(comparison(text), None);
         }

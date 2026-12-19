@@ -335,7 +335,8 @@ impl Turn<'_> {
             // A failed command is not evidence of a successful read.
             if [p, tool, &p["tool_response"], &p["toolResult"]]
                 .iter()
-                .any(|v| {
+                .enumerate()
+                .any(|(index, v)| {
                     v["success"] == false
                         || v["is_error"] == true
                         || v["isError"] == true
@@ -344,10 +345,12 @@ impl Turn<'_> {
                             v["status"].as_str(),
                             Some("failed" | "blocked" | "canceled" | "cancelled")
                         )
-                        || !matches!(
-                            &v["error"],
-                            serde_json::Value::Null | serde_json::Value::Bool(false)
-                        )
+                        || match &v["error"] {
+                            Value::Null | Value::Bool(false) => false,
+                            // Only Antigravity's outer envelope defines "" as success.
+                            Value::String(message) if ag && index == 0 => !message.is_empty(),
+                            _ => true,
+                        }
                 })
             {
                 return Ok(true);

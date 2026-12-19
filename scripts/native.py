@@ -225,6 +225,12 @@ def parity(binary, home):
                        (project,"codex","review","inspect" if i%2 else "search","unknown",
                         int(time.time())-(8*86400 if i==9 else 0),json.dumps({"v3":event}),int(i==8)))
     args=("predict","--preferences","--json")
+    # Legacy rows with no known origin cannot establish a human preference.
+    equal(answer(native,*args)["inferred_candidates"], {})
+    with sqlite3.connect(home / "state/predict/state.sqlite") as db:
+        db.execute("""UPDATE episodes SET action='review',
+                    scores=json_set(scores,'$.v3.origin','request')
+                    WHERE rowid>? AND json_extract(scores,'$.v3.linked')=0""",(last_episode,))
     signals=answer(native,*args)
     equal(signals,answer(launcher,*args))
     equal(signals["inferred_candidates"],{"read_only":3})

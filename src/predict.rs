@@ -358,6 +358,9 @@ fn preferences(db: &rusqlite::Connection, project: &[u8], at: i64) -> Result<Val
         }
         let linked = data["linked"] == true;
         for pair in data["preferences"].as_array().ok_or("preferences")? {
+            if !linked && data["origin"] != "request" {
+                continue;
+            }
             let field = match (linked, pair[0].as_str()) {
                 (false, Some("correction")) => "correction_signals",
                 (true, Some("correction")) => "linked_correction_signals",

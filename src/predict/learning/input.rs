@@ -12,7 +12,7 @@ pub(crate) fn task_start(text: &str) -> bool {
     re!(r"^\s*(?:/plan )?(?:(?:okay|ok|sweet|nice|great)[,!]? +)?(?:new|next|separate|different|unrelated)\s+(?:task|topic|question)\s*[:.?!—-]").is_match(text)
 }
 fn preferences(text: &str, linked: bool, correction: bool) -> V {
-    if text.is_empty() {
+    if text.is_empty() || re!(r#"(?m)^[ >]*(?:assistant|developer|agent|system|tool|user|example|instructions?)\s*:|[“”`]|(?:^|\s)> |\b(?:said|says|quoted?|unless|if)\b"#).is_match(text) {
         return json!([]);
     }
     let mut body = text;
@@ -377,12 +377,13 @@ fn record(
     } else {
         ""
     });
-    e["preferences"] =
-        if linked && (payload["linkedComplete"] != true || source.chars().nth(240).is_some()) {
-            json!([])
-        } else {
-            preferences(&text, linked, correction)
-        };
+    e["preferences"] = if source.encode_utf16().take(240).count() >= 240
+        || linked && payload["linkedComplete"] != true
+    {
+        json!([])
+    } else {
+        preferences(&text, linked, correction)
+    };
     if (event == "UserPromptSubmit" || (event == "PreInvocation" && host == "antigravity"))
         && !matches!(session, "" | "unknown-session")
         && let Some(choice) = crate::predict::preferences::comparison(prompt)
@@ -474,6 +475,14 @@ fn record(
     let project = token(&salt, &[&scope.project])?;
     // Only the active stream gets a keyed equality check. Neither raw
     // prompt text nor this digest is exported to episodes or reports.
+    if host == "antigravity"
+        && event == "PostToolUse"
+        && let Some(call) = payload["call_id"].as_str()
+        && !call.is_empty()
+        && call.len() <= 128
+    {
+        e["call"] = json!(id(&project, &[session, call])?);
+    }
     if host == "antigravity" && !prompt.is_empty() {
         e["submission"] = json!(id(&project, &[session, prompt])?);
     }

@@ -101,6 +101,28 @@ fn observed(result: &mut V, host: &str, action: &str, exposed: bool, scores: &V)
         inc(result, "exposed");
         return;
     }
+    if let [source, results] = list(&scores["selection"]) {
+        let tally = &mut result["selection"][host];
+        inc(tally, "evaluated");
+        for (i, name) in ["model", "repeat", "common"].into_iter().enumerate() {
+            if results[i] == true {
+                inc(tally, name);
+                if source == name {
+                    inc(tally, "selected");
+                }
+            }
+        }
+    }
+    if let [hit, prior] = list(&scores["stage"]) {
+        let stage = &mut result["stage_changes"][host];
+        inc(stage, "evaluated");
+        if hit == true {
+            inc(stage, "hits");
+        }
+        if prior == true {
+            inc(stage, "prior_hits");
+        }
+    }
     for name in list(&scores["issued"]) {
         inc(&mut result["issued"], s(name))
     }

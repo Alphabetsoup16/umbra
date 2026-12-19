@@ -163,8 +163,12 @@ pub(super) fn named_project(text: &str) -> Option<&str> {
         r"^(?:~/Repos/)?([a-zA-Z0-9_][a-zA-Z0-9_-]{0,63})(?: repo| repository| project)?:\s",
     )
     .ok()?;
+    // A release number disambiguates the project from a bare noun. Require
+    // one target and a complete request rather than scanning arbitrary prose.
+    let release = Regex::new(r"(?i)^(?:please )?(?:(?:push and )?(?:release|ship|test|review|prepare|build|publish)|(?:implement|test|review) (?:all|these|those)(?: [0-9]+)? for) ([a-z0-9_][a-z0-9_-]{0,63}) v[0-9]+[.][0-9]+[.][0-9]+[.!?]?$").ok()?;
     let label = prefix
         .captures(text)
+        .or_else(|| release.captures(text))
         .or_else(|| object.captures(text).filter(|_| explicit_object(text)))
         .filter(|m| {
             !matches!(

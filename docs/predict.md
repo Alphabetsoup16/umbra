@@ -20,6 +20,19 @@ Predict estimates the next observable workflow steps and files. Codex, Antigravi
 
 All views support `--json`. Existing project coordination opt-outs also suppress new observations. Use the dedicated Predict switch to pause without changing test approvals.
 
+## Reading the short-term forecasts
+
+Run `umbra predict --stats --json` inside a project. Two optional sections appear as new outcomes arrive. Older rows have no scores for these comparisons.
+
+| Section | What one observation means |
+| --- | --- |
+| `selection` | The next tool arrived within 30 seconds. Compare `selected`, `model`, `repeat` and `common` hits against the same `evaluated` count. Missing hit counters mean zero. |
+| `stage_changes` | Work moved between exploration (inspect or search), implementation (edit) and verification (a check) within five minutes. Compare `hits` against `prior_hits` for the fixed explore → implement → verify → explore cycle. |
+
+The selector begins with the original model. Once a comparable outcome arrives, it uses the strongest rule over at most 16 recent observations, preferring simpler rules on ties. It keeps abstentions and leaves forecasts with explicit exclusions alone. Each score uses the choice made before observing the answer. Stage predictions learn the more frequent destination from each stage. Repeated edits do not count as stage changes. A shell attempt breaks the stage chain.
+
+These are local forecasts. They grant no permissions and do not change the separate gates for showing a hint. An echoed prompt on an Antigravity edit is tool context only. Within an active stream Umbra remembers up to eight keyed edit identities to distinguish repeated delivery from separate edits to the same path. Without an ID the one-second fingerprint check still applies.
+
 ## Automatic hints
 
 Run `umbra status` in a project. New Predict stores learn automatically. Earlier stores remain silent until you run `umbra predict --auto`. Projects default to advisory coordination. Hints require [managed mode](guide.md#coordination), which also checks write claims. Choose `umbra predict --shadow` for silent learning or `umbra predict --off` to pause. Neither changes hook permissions.
@@ -171,7 +184,7 @@ Use `umbra predict --stats` to see `pending_intents` and each host's `next_inten
 
 **Replay and preferences.** Replay runs only on request, in recording order, with retained features and an empty model. It can differ from live forecasts with older history. Manual previews exclude subsequent observations until a reset. Repeated direct request labels become descriptive candidates after three sessions. They never set permissions or override a current instruction. Project controls come directly from coordination settings and valid test grants.
 
-**Explicit comparisons in native shadow mode.** The native CLI automatically recognizes short, complete requests such as “I prefer small patches over full rewrites.” The three supported pairs are concise answers versus detailed answers, small patches versus full rewrites, and testing as we go versus testing at the end. Either order works. Only the chosen category enters the existing episode. Linked text, missing session IDs, tool results and repeated actions cannot supply comparisons. Direct requests can also come from automation, so authorship remains unknown.
+**Explicit choices in native shadow mode.** The native CLI automatically recognizes short, complete requests such as “I prefer small patches over full rewrites.” A standalone “I choose small patches” or “I prefer small patches” also counts. A generic “yes” does not identify a choice. The three supported pairs are concise answers versus detailed answers, small patches versus full rewrites, and testing as we go versus testing at the end. Either order works. Only the chosen category enters the existing episode. Linked text, missing session IDs, tool results and repeated actions cannot supply comparisons. Direct requests can also come from automation, so authorship remains unknown.
 
 Run `umbra predict --preferences --json` to see `request_comparisons` when present. It replays the project's last seven days of unexposed comparisons. For each pair, the first choice per session counts once. Three consecutive agreeing sessions yield a shadow candidate. An opposite choice breaks the streak. A conflict within a session retires that vote and clears the streak without rewriting earlier scores. Each new session is scored before its vote enters the history. Compare correct predictions with prior majority on the same opportunities, counting majority ties separately. Check abstentions before interpreting accuracy. These scores never enter readiness, guidance or permissions. No extra database, background job or model is needed.
 
@@ -293,4 +306,4 @@ In `umbra predict --readiness --json` and `--replay --json`, inspect `by_host.<h
 
 For each host and horizon, compare the available simple rules on the last 128 settled cases. Start with the first rule on ties. Prefer the recorded forecast after at least 20 cases if it leads the best available rule by at least three hits and five percentage points. Use it immediately if no rule has a candidate. A result enters the comparison only after its full window resolves and the timestamp advances. Reversed clocks suppress this comparison. `choices` counts decisions, and `lift` compares accuracy against the best single baseline over the whole sample. A tie does not show personalized value.
 
-Outside Git, an explicit managed project can be named by a request such as “Review the latest Sample changes.” Ambiguous targets stay unassigned. The collection report separates `named_requests` from tool-linked context and `edit_echoes`. A tool echo alone never counts as a new prompt. Antigravity uses a project-keyed digest of the scrubbed excerpt and session for equality checks in short-lived stream state. It is absent from episodes and reports. Requests differing only beyond the excerpt may be indistinguishable.
+Outside Git, an explicit managed project can be named by a request such as “Review the latest Sample changes.” A single versioned release target such as “Release Sample v1.2.3” also qualifies. Ambiguous targets stay unassigned. The collection report separates `named_requests` from tool-linked context and `edit_echoes`. A tool echo alone never counts as a new prompt. Antigravity uses a project-keyed digest of the scrubbed excerpt and session for equality checks in short-lived stream state. It is absent from episodes and reports. Requests differing only beyond the excerpt may be indistinguishable.

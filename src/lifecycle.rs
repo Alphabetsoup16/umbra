@@ -357,6 +357,14 @@ impl Turn<'_> {
                 } else {
                     ""
                 });
+                // A prompt echo is metadata, never evidence of a second request.
+                if self.host == "antigravity"
+                    && let Some(call) = self.payload["toolCall"]["id"].as_str()
+                    && !call.is_empty()
+                    && call.len() <= 128
+                {
+                    data["call_id"] = json!(call);
+                }
                 data["paths"] = json!(visible);
                 self.notify(dir, self.session, data);
             }
@@ -481,11 +489,27 @@ impl Turn<'_> {
             p["prompt"]
                 .as_str()
                 .or_else(|| p["user_prompt"].as_str())
-                .or_else(|| session["lastPrompt"].as_str())
+                .or_else(|| {
+                    (self.event != "UserPromptSubmit")
+                        .then(|| session["lastPrompt"].as_str())
+                        .flatten()
+                })
         }
         .unwrap_or_default();
         let cleaner = Scrubber::new()?;
         let prompt = cleaner.clean(raw, 240);
+        if self.event == "UserPromptSubmit" && prompt.trim().is_empty() {
+            // A missing submission must neither replay nor re-arm the previous prompt.
+            edit(self.home, |state| {
+                let Some(session) = state["sessions"][&k].as_object_mut() else {
+                    return Ok(false);
+                };
+                session.remove("pendingRead");
+                session.remove("lastPrompt");
+                Ok(true)
+            })?;
+            return Ok(output);
+        }
         match self.event {
             "SessionStart" => {
                 if let Some(dir) = root(&self.cwd) {
