@@ -19,6 +19,8 @@ struct Attention {
     contexts: [[Histogram; 5]; REQUESTS.len()],
     eligible: usize,
     graded: usize,
+    objective: usize,
+    disagreements: usize,
     base: usize,
     contextual: usize,
     recorded: usize,
@@ -119,6 +121,8 @@ impl Signals {
             majority(&a.contexts[goal][t.context]),
         ) {
             a.graded += 1;
+            a.objective += usize::from(goal == actual);
+            a.disagreements += usize::from(goal != pick);
             a.base += usize::from(base == actual);
             a.contextual += usize::from(pick == actual);
             a.recorded += usize::from(recorded == actual);
@@ -201,7 +205,7 @@ impl Signals {
         let m = &self.memory;
         json!({
           "attention":{"target":"direct_follow_up_category","authorship":"unknown","eligible":a.eligible,
-              "matched":a.graded,"abstained":a.eligible-a.graded,"request_only_hits":a.base,
+              "objective_hits":a.objective,"objective_disagreements":a.disagreements,"matched":a.graded,"abstained":a.eligible-a.graded,"request_only_hits":a.base,
               "context_hits":a.contextual,"recorded_baseline_hits":a.recorded,"wins":a.gains,"losses":a.losses},
           "progress":{"without_edit":self.repeats[0].report(),"after_edit":self.repeats[1].report(),
               "warnings_avoided":self.repeats[1].issued,"missed_repeats":self.repeats[1].failed,

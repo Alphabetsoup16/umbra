@@ -95,10 +95,67 @@ fn compare(rows: &[Case], starts: &Map<&str, i64>) -> V {
     });
     out
 }
+// Choose at the failure, before looking at the next read. Two distinct
+// candidates collide. Both are still eligible for the preparation control.
+#[derive(Default)]
+struct Timing {
+    prepared: usize,
+    ready: usize,
+    collisions: usize,
+    issued: usize,
+    unknown: usize,
+    late: usize,
+    stale: usize,
+    hits: usize,
+    wrong: usize,
+    interrupted: usize,
+}
+impl Timing {
+    fn observe(&mut self, mask: i64, same: bool, read: Option<(i64, i64)>, stopped: bool) {
+        if !(1..=3).contains(&mask) {
+            return;
+        }
+        self.prepared += 1;
+        if read.is_some_and(|(hits, age)| hits & mask != 0 && (5..=60).contains(&age)) {
+            self.ready += 1;
+        }
+        if mask == 3 && !same {
+            self.collisions += 1;
+            return;
+        }
+        self.issued += 1;
+        match read {
+            None if stopped => self.interrupted += 1,
+            None => self.unknown += 1,
+            Some((_, 0..=4)) => self.late += 1,
+            Some((_, 61..)) => self.stale += 1,
+            Some((hits, _)) if hits & mask != 0 => self.hits += 1,
+            _ => self.wrong += 1,
+        }
+    }
+    fn report(&self) -> V {
+        json!({"simulation":true,"silence":{"sent":0,"net":0},
+    "prepare_only":{"sent":0,"attempts":self.prepared,"timely_read_matches":self.ready},
+    "one_hint":{"hypothetical":self.issued,"collisions_suppressed":self.collisions,
+    "timely_matches":self.hits,"wrong":self.wrong,"late":self.late,"stale":self.stale,
+    "interrupted":self.interrupted,"unknown":self.unknown,
+    "observed_net":self.hits as i64-2*(self.wrong+self.late+self.stale+self.interrupted) as i64}})
+    }
+}
+fn interrupted(e: &V) -> bool {
+    e["resumed"] == true
+        || e["linked"] == true
+        || e["exposed"] == true
+        || e["blind_break"] == true
+        || e["assigned"] == false
+        || e["omit"].as_array().is_some_and(|v| !v.is_empty())
+}
 pub(super) fn summary(seq: &Series) -> V {
     let mut starts = Map::new();
     let mut groups: Map<&str, Vec<Case>> = Map::new();
     let mut totals = json!({});
+    let mut timing = Timing::default();
+    let mut repairs = json!({});
     let mut paths = json!({});
     for (i, &e) in seq.events.iter().enumerate() {
         let at = n(&e["at"]);
@@ -110,7 +167,10 @@ pub(super) fn summary(seq: &Series) -> V {
         if e["action"] != "check" {
             continue;
         }
-        if !profile(&e["profile"]) || !matches!(s(&e["outcome"]), "passed" | "failed") {
+        if e["origin"] != "runner"
+            || !profile(&e["profile"])
+            || !matches!(s(&e["outcome"]), "passed" | "failed")
+        {
             inc(&mut totals, "inconclusive");
             continue;
         }
@@ -119,32 +179,44 @@ pub(super) fn summary(seq: &Series) -> V {
         }
         inc(&mut totals, "verification_failures");
         let options = &e["experiment"];
-        if options.get("options").is_none() || sid.is_empty() {
+        if sid.is_empty() || interrupted(e) {
             inc(&mut totals, "unrecorded");
             continue;
         }
+        let mut edited = false;
         let mut first = "unobserved";
         let mut result = "unknown";
         let mut label = None;
+        let mut stopped = false;
         let mut end = at;
         for (distance, other) in seq.next(i, 8).enumerate() {
             let age = n(&other["at"]) - at;
             if !(0..=300).contains(&age)
                 || matches!(s(&other["origin"]), "request" | "lifecycle")
-                || other["resumed"] == true
+                || interrupted(other)
+                || s(&other["session"]) != sid
             {
+                stopped = true;
                 break;
             }
+            edited |=
+                other["action"] == "edit" && other["origin"] == "tool" && other["tracked"] == true;
             end = at + age;
             if distance == 0 {
                 first = s(&other["action"])
             }
             let read = &other["experiment"]["read"];
-            if read[0] == distance + 1 && read[1] == age {
+            if label.is_none()
+                && other["action"] == "inspect"
+                && read[0] == distance + 1
+                && read[1] == age
+                && read[2].as_i64().is_some_and(|x| (0..=3).contains(&x))
+            {
                 label = Some((n(&read[2]), age))
             }
             if other["action"] == "check" {
-                if other["profile"] == e["profile"]
+                if other["origin"] == "runner"
+                    && other["profile"] == e["profile"]
                     && matches!(s(&other["outcome"]), "passed" | "failed")
                 {
                     result = s(&other["outcome"])
@@ -152,8 +224,21 @@ pub(super) fn summary(seq: &Series) -> V {
                 break;
             }
         }
+        inc(
+            &mut repairs[if edited {
+                "after_tracked_edit"
+            } else {
+                "without_tracked_edit"
+            }],
+            result,
+        );
+        if options.get("options").is_none() {
+            inc(&mut totals, "unrecorded");
+            continue;
+        }
         inc(&mut paths[first], result);
         let mask = n(&options["options"]);
+        timing.observe(mask, options["same_file"] == true, label, stopped);
         if mask == 0 {
             inc(&mut totals, "no_target");
             continue;
@@ -186,5 +271,5 @@ pub(super) fn summary(seq: &Series) -> V {
     for (key, rows) in &groups {
         profiles[*key] = compare(rows, &starts)
     }
-    json!({"status":if groups.is_empty(){"insufficient"}else{"observed"},"counts":totals,"next_step_recheck":paths,"by_profile":profiles,"sent":0,"time_saved":null,"range_usefulness":null,"automatic_promotion":false})
+    json!({"status":if groups.is_empty(){"insufficient"}else{"observed"},"counts":totals,"timing":timing.report(),"repair":repairs,"next_step_recheck":paths,"by_profile":profiles,"sent":0,"time_saved":null,"range_usefulness":null,"automatic_promotion":false})
 }

@@ -541,6 +541,7 @@ def main():
     if not __debug__:
         parser.error("Checks require assertions")
     subprocess.run([sys.executable, "-IB", "docs/check.py"], cwd=ROOT, check=True)
+    subprocess.run([sys.executable, "-IB", "scripts/release_test.py"], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory(prefix="umbra-native-") as directory:
         lab = Path(directory).resolve()
         binary = build(lab, offline=args.offline)

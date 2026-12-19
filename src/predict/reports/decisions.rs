@@ -3,7 +3,7 @@ use super::*;
 use std::collections::VecDeque;
 pub(super) const ROLES: [&str; 3] = ["request", "interaction", "agent"];
 pub(super) const TOOLS: [&str; 5] = ["search", "inspect", "edit", "attempt", "check"];
-pub(super) const REQUESTS: [&str; 10] = [
+pub(crate) const REQUESTS: [&str; 10] = [
     "debug",
     "implement",
     "verify",

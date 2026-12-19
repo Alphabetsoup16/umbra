@@ -379,3 +379,66 @@ In `umbra predict --readiness --json` and `--replay --json`, inspect `by_host.<h
 For each host and horizon, compare the available simple rules on the last 128 settled cases. Start with the first rule on ties. Prefer the recorded forecast after at least 20 cases if it leads the best available rule by at least three hits and five percentage points. Use it immediately if no rule has a candidate. A result enters the comparison only after its full window resolves and the timestamp advances. Reversed clocks suppress this comparison. `choices` counts decisions, and `lift` compares accuracy against the best single baseline over the whole sample. A tie does not show personalized value.
 
 Outside Git, an explicit managed project can be named by a request such as “Review the latest Sample changes.” A single versioned release target such as “Release Sample v1.2.3” also qualifies. Ambiguous targets stay unassigned. The collection report separates `named_requests` from tool-linked context and `edit_echoes`. A tool echo alone never counts as a new prompt. Antigravity uses a project-keyed digest of the scrubbed excerpt and session for equality checks in short-lived stream state. It is absent from episodes and reports. Requests differing only beyond the excerpt may be indistinguishable.
+
+### Frozen public GRU
+
+In `--stats` and `--replay`, `sequence_replay.by_host.<host>.public_gru` scores a 24-unit GRU trained on public action categories. The original `gru` control remains separate. Only consecutive search, inspection, edit and test-attempt pairs within 30 seconds qualify. A check clears public state. Each stream restarts after 48 inputs, and gaps, exclusions and new tasks isolate sequences. No training records, weights or preferences are sent anywhere.
+
+Compare hits against repeat and linear on the same cases. A surprise means the observed class had under 10% probability. The Brier score sums squared class errors, lower is better. Simulated net awards one point for an exact predicted switch above two-thirds probability and charges two for a wrong one. Silence scores zero. It cannot measure time saved.
+
+The first 70% of eligible observations form the training prefix. Later scores require a session absent from that prefix. The two transition tables freeze at the split. One counts all transitions, the other skips repeats after four identical inputs. Both grade the same later observations. Empty samples provide no evidence. No result changes live suggestions.
+
+The attention report compares focus inferred from work with repeating the current objective on identical follow-ups. Each explicit comparison also has a scoped replay. Three agreeing sessions for the same objective within 48 hours qualify a prediction on the next independent session. Conflicts cancel a vote. The latest explicit choice across objectives is scored on exactly those same predictions. Unknown objectives abstain and stay outside the scoped sample. Neither measure changes instructions.
+
+Each host’s `verified_outcomes` compares the last result, a transition rate and an action-conditioned rate on later sessions absent from the first 70% of events. Only typed runner receipts count. The action rate borrows four observations from the transition estimate, so sparse cells fall back to that control. Brier loss is lower for better probability estimates. This measures risk conditional on running that profile. Recovery separately records the first recheck within eight actions and five minutes after failure, with and without a tracked edit. A pass after an edit does not prove the edit caused recovery.
+
+### Timing and intervention
+
+The recovery replay compares silence, preparing candidate references and one hypothetical hint at failure time. Two distinct targets suppress the hint. A matching first read 5–60 seconds later earns one proxy point. A wrong, late, stale or interrupted suggestion costs two. Missing reads remain ungraded. Preparation counts attempts and timely matches separately, with no assumption about time saved. The simulation sends nothing. Existing assistance reports count observed first operations in that same time window separately for shown and withheld trials, excluding previewed controls. Neither timing nor prediction accuracy establishes a causal benefit.
+
+### Local calibration
+
+Read `public_gru.model` to identify which forecast the local layer adjusts. Public packages use [Compact](../MODEL_CARD.md). The matching object under `public_gru` holds the scores below. The top-level frozen baseline always uses the same compact weights. Unsupported prediction heads are omitted.
+
+Within each project and host, a small table compares actual and expected action counts during the first 70% of replay. Buckets separate the previous action, pace and latest typed check result within five minutes. After 16 examples, each score is multiplied by (observed + 8) / (expected + 8), limited to 0.5–2, then normalized. Unseen contexts use the original probabilities. No local table survives the report.
+
+Compare `personalized_later` with `later.next` on the same sessions absent from the training prefix. `adjusted` counts supported opportunities. A high-confidence change above two thirds earns one simulated point if correct and loses two otherwise. Silence scores zero. Compare issued, rewarded, false alarms and exact switch hits together. Replaying an overlapping window does not add independent evidence. No forecast triggers a tool or changes hint eligibility.
+
+### Reading the shadow comparisons
+
+These measurements are computed on demand. They do not train a live policy or authorize actions. Each model is scored on the same eligible transitions. The compact distribution carries one model. An internal build can compare more than one without changing collection.
+
+| Question | Evidence | Interpretation |
+| --- | --- | --- |
+| Will the action change? | `switch` | Detected plus missed equals all actual changes. Wrong destination counts detected changes with an incorrect next action. |
+| Which action if it changes? | `destination` | Score the best alternative only on observed changes with positive alternative probability. This diagnostic knows a switch occurred. It cannot be used as end-to-end accuracy. |
+| Would a confident suggestion help? | `policies` | Compare silence with forecasts for a different action strictly above two thirds or 80%. Compare precision with mean confidence, and check issued counts and simulated net. |
+| Is the behavior personal? | `supported_later` | Repeat the local comparison requiring at least three distinct prefix sessions and 16 examples in that context. Otherwise use frozen probabilities. This limits single-session conclusions. It does not balance session sizes. |
+| What was explicitly preferred? | `later_preferences` under replay request comparisons | Freeze the discounted ranking at the split. Score only the first eligible choice per pair in each unseen session. No tools, linked requests, exposed turns or omitted observations count as votes. These are request proxies, never permissions. |
+| What worked? | `verified_outcomes` | Compare typed runner results within five minutes. The edit-context estimate conditions on whether a tracked edit intervened. After a failure, read counts with and without that evidence separately. Neither is a causal estimate. |
+
+A lower Brier loss indicates better probability forecasts. Missing evidence gives null rates or zero evaluated cases. A simulation can reward fewer mistakes while missing useful opportunities. Always check coverage and compare independent windows before drawing conclusions.
+
+## Desktop report
+
+Run `umbra predict --dashboard --json` from any directory for the same account-wide snapshot used by the optional [Hermes panel](../integrations/hermes/README.md#desktop-review-panel). The command reads existing stores without creating, migrating, training or marking forecasts exposed. It works offline and accepts no path or query from the panel.
+
+Schema 1 includes the capture time, global configuration, availability and truncation flags, and fixed client keys under `agents`. Per-client values include observed actions, graded hits, change counts, request signals, prior CLI previews, check outcomes and grouped review prompts derived from checkpoint categories. No file paths, project names, session IDs, transcripts or arbitrary agent text are returned. Times, turn numbers and activity counts can still be sensitive.
+
+The rolling seven-day limits are 10,000 prediction events and 500 nonempty checkpoints across all clients. Each store is read separately. Result counts can move while agents work. Oversized records can be skipped. Filename categories are heuristic, including legacy comma-separated filenames. Category counts overlap. Review the source diff locally before drawing conclusions. A missing history store does not mean no changes happened. Pausing Predict does not remove old records or stop checkpoints.
+
+### Offline attribution challenge
+
+Can a matcher recognize a paraphrase when the right answer moves? Will it abstain if the answer disappears? Run the [synthetic challenge](../scripts/attention/verify_attention.py) from this checkout on macOS with Python 3.11+, Apple command line tools and the built-in English sentence embedding (revision 1).
+
+```sh
+python3 -ISB scripts/attention/verify_attention.py
+```
+
+The script compiles a temporary helper and runs it with networking disabled. All questions are fixed examples. It reads no conversations or project history, writes no scores and changes no hints. If the embedding is unavailable the check stops. This experiment runs separately from the CLI and the Compact action model.
+
+- **References** have an explicit artifact identifier as an answer key. The matcher sees the follow-up with that identifier removed. Check reference_errors, group_errors and ambiguous_links. A group selection cannot prove a single line was preferred.
+- **Paraphrases** include a related alternative and an unrelated one. Compare raw_first with correct, wrong and abstained over cases. A high abstention count can hide missed opportunities.
+- **Negative controls** move the target, remove it and repeat it. Inspect order_changes, false_links_without_target and tie_links. Review any false link even when the script completes successfully.
+
+These examples test specific failure modes. They cannot establish a user's intent, predict real-world precision or enable a recommendation. Keep thresholds fixed during evaluation and use fresh examples after changes.

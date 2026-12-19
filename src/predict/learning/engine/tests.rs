@@ -198,7 +198,7 @@ fn scored_pairs_are_not_trained_twice() -> Result<()> {
     Ok(())
 }
 
-fn event(i: i64, action: &str) -> V {
+pub(super) fn event(i: i64, action: &str) -> V {
     json!({"host":"codex","sid":"s","action":action,"at":100+i,"assigned":true,"origin":"tool","goal":"review","omit":[]})
 }
 #[test]
@@ -310,5 +310,176 @@ fn recurrent_head_keeps_simple_controls_on_changing_workflows() {
             n(&row["gru"]["hits"]) * 10 >= 9 * n(&row["linear"]["hits"]),
             "{row}"
         );
+    }
+}
+
+#[test]
+fn public_prior_separates_fresh_sessions_and_never_bridges_checks() {
+    let mut rows: Vec<_> = (0..10)
+        .map(|i| {
+            let mut e = event(i, "edit");
+            e["session"] = json!("first");
+            e
+        })
+        .collect();
+    let read = |r: &[V]| sequence::evaluate(r)["by_host"]["codex"]["public_gru"].clone();
+    let a = read(&rows);
+    assert_eq!(a["all"]["evaluated"], 9);
+    assert_eq!(a["later"]["evaluated"], 0);
+    assert_eq!(a["weighting"]["discounted"], 3);
+    for e in &mut rows[7..] {
+        e["sid"] = json!("new");
+        e["session"] = json!("second");
+    }
+    assert_eq!(read(&rows)["later"]["evaluated"], 2);
+    rows[8]["action"] = json!("check");
+    assert_eq!(read(&rows)["later"]["evaluated"], 0);
+    rows[8]["action"] = json!("edit");
+    rows[8]["exposed"] = json!(true);
+    assert_eq!(read(&rows)["later"]["evaluated"], 0);
+}
+#[test]
+fn verified_outcomes_freeze_transitions_and_require_same_session_receipts() {
+    let mut rows = Vec::new();
+    for i in 0..10 {
+        for (j, a) in ["check", "edit", "check"].into_iter().enumerate() {
+            let mut e = event(i * 3 + j as i64, a);
+            e["session"] = json!(format!("id{i}"));
+            if a == "check" {
+                e["origin"] = json!("runner");
+                e["profile"] = json!("node");
+                e["outcome"] = json!(if j == 0 || i == 9 { "failed" } else { "passed" });
+            }
+            rows.push(e)
+        }
+    }
+    let score = |rows: &[V]| {
+        sequence::evaluate(rows)["by_host"]["codex"]["verified_outcomes"]["node"].clone()
+    };
+    let x = score(&rows);
+    assert_eq!(x["evaluated"], 3);
+    assert_eq!(x["last"]["false_alarms"], 2);
+    assert_eq!(x["action"]["correct"], 2);
+    assert!(x["action"]["brier"].as_f64().unwrap() < x["last"]["brier"].as_f64().unwrap());
+    rows[21]["origin"] = json!("tool");
+    rows[24]["profile"] = json!("go");
+    rows[27]["session"] = json!("id1");
+    assert_eq!(score(&rows)["evaluated"], 0);
+}
+
+#[test]
+fn private_layer_uses_only_earlier_supported_host_contexts() {
+    let rows: Vec<_> = (0..100)
+        .map(|i| {
+            let mut row = event(i, "inspect");
+            row["session"] = json!(if i < 70 { "a" } else { "b" });
+            row
+        })
+        .collect();
+    let read = |rows: &[V], host: &str| {
+        sequence::evaluate(rows)["by_host"][host]["public_gru"][extension::KEYS[0]].clone()
+    };
+    let r = read(&rows, "codex");
+    assert_eq!(r["later"]["next"]["evaluated"], 29);
+    if extension::HAS_AUXILIARY {
+        assert_eq!(r["later"]["third"]["evaluated"], 27);
+    } else {
+        assert!(r["later"].get("third").is_none());
+        assert!(r["all"].get("switch_brier").is_none());
+    }
+    assert_eq!(r["adjusted"], 28);
+    assert_ne!(
+        r["later"]["next"]["brier"],
+        r["personalized_later"]["brier"]
+    );
+    assert_eq!(r["persistent"], false);
+    for flag in ["session", "host", "pace", "anonymous", "receipt"] {
+        let mut sample = rows.clone();
+        let mut host = "codex";
+        match flag {
+            "host" => {
+                host = "antigravity";
+                for e in &mut sample[70..] {
+                    e["host"] = json!(host);
+                }
+            }
+            "session" => {
+                for e in &mut sample[70..] {
+                    e["session"] = json!("a");
+                }
+            }
+            "pace" => {
+                for (i, e) in sample[70..].iter_mut().enumerate() {
+                    e["at"] = json!(170 + i * 10);
+                }
+            }
+            "anonymous" => {
+                for e in &mut sample[..70] {
+                    e["session"] = V::Null;
+                }
+            }
+            _ => {
+                sample[70] = json!({"at":170,"host":"codex","origin":"runner","sid":"s","session":"b","assigned":true,"action":"check","profile":"go","outcome":"failed"});
+            }
+        }
+        let v = read(&sample, host);
+        assert_eq!(v["adjusted"], 0, "{flag}");
+        assert_eq!(v["personalized_later"], v["later"]["next"], "{flag}");
+    }
+}
+
+#[test]
+fn guard_requires_independent_context_support_per_model() {
+    let mut rows: Vec<_> = (0..100)
+        .map(|i| {
+            let mut e = event(i, "inspect");
+            e["session"] = json!(if i < 70 { 0 } else { 3 }.to_string());
+            e
+        })
+        .collect();
+    for sessions in 1..=3 {
+        for (i, row) in rows[..70].iter_mut().enumerate() {
+            row["session"] = json!((i * sessions / 70).to_string());
+        }
+        let r = sequence::evaluate(&rows);
+        for key in extension::KEYS {
+            let m = &r["by_host"]["codex"]["public_gru"][key];
+            assert_eq!(m["adjusted"], 28);
+            if sessions < 3 {
+                assert_eq!(m["supported_adjustments"], 0);
+                assert_eq!(m["supported_later"], m["later"]["next"]);
+            } else {
+                assert_eq!(m["supported_adjustments"], 28);
+                assert_eq!(m["supported_later"], m["personalized_later"]);
+            }
+        }
+    }
+}
+#[test]
+fn verified_rechecks_respect_tracking_and_total_age() {
+    let mut rows = Vec::new();
+    for i in 0..10 {
+        for (offset, action) in [
+            (0, "check"),
+            (150, "edit"),
+            (if i == 9 { 301 } else { 300 }, "check"),
+        ] {
+            let mut r = event(i * 400 + offset, action);
+            r["session"] = json!(format!("a{i}"));
+            if action == "check" {
+                r["profile"] = json!("node");
+                r["origin"] = json!("runner");
+                r["outcome"] = json!(if offset == 0 { "failed" } else { "passed" });
+            } else {
+                r["tracked"] = json!(i != 8);
+            }
+            rows.push(r);
+        }
+    }
+    let r = sequence::evaluate(&rows);
+    let v = &r["by_host"]["codex"]["verified_outcomes"]["node"];
+    assert_eq!(v["evaluated"], 2);
+    for k in ["after_tracked_edit", "without_tracked_edit"] {
+        assert_eq!(v["rechecks_after_failure"][k]["evaluated"], 1);
     }
 }

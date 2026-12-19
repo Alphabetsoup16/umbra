@@ -304,5 +304,49 @@ pub fn configure(home: &Path, setting: &str) -> Result<serde_json::Value> {
     Ok(serde_json::json!({"mode":setting}))
 }
 
+/// Inspect an existing private store without creating it or running migrations.
+pub fn read_only(home: &Path, name: &str) -> Result<Option<Connection>> {
+    let folder = home.join(name);
+    let path = folder.join("state.sqlite");
+
+    if path.try_exists()? {
+        for f in [home, folder.as_path(), path.as_path()] {
+            let m = f.symlink_metadata()?;
+            if m.uid() != uid()
+                || m.mode() & (if f == home { 0o022 } else { 0o077 }) != 0
+                || if f == path {
+                    !m.is_file() || m.nlink() != 1
+                } else {
+                    !m.is_dir()
+                }
+            {
+                return Err("private storage required".into());
+            }
+        }
+        if name == "predict" {
+            prediction::usage(home, uid())?;
+        }
+        let db = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.busy_timeout(std::time::Duration::from_millis(if name == "live" {
+            650
+        } else {
+            100
+        }))?;
+        db.execute_batch(
+            "PRAGMA trusted_schema=OFF;PRAGMA query_only=ON;PRAGMA temp_store=MEMORY;",
+        )?;
+        if db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))?
+            > if name == "live" { 2 } else { 1 }
+        {
+            return Err("unknown database version".into());
+        }
+        return Ok(Some(db));
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests;

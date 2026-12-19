@@ -236,3 +236,7 @@ not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
+
+## Public action model
+
+The experimental weights in `src/predict/learning/engine/weights.rs` were trained on derived action labels from [NVIDIA Open-SWE-Traces](https://huggingface.co/datasets/nvidia/Open-SWE-Traces/tree/ff9795fd83e47a856aacbbe8c3775ba5ec3100c8), NVIDIA, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The transformation removes text, partitions by repository and fits a four-class GRU. No endorsement is implied. Public evaluation included [UW SyFI TraceLab v0.0.1](https://github.com/uw-syfi/TraceLab/releases/tag/v0.0.1), CC BY 4.0, using only a subset of identifiable tool transitions. No TraceLab rows or personal training data are included.

@@ -28,7 +28,9 @@ Review the committed tree and use a new destination outside it.
 python3 -IB scripts/release.py ../preview.zip
 ```
 
-When paths change, review the complete file list and the path diff against the last approved tree. Only after approval, update `MANIFEST` in the exporter using `git ls-files | LC_ALL=C sort | shasum -a 256` on a clean tree or reviewed index. Content changes still require separate review.
+When paths change, review the complete file list and the path diff against the last approved tree. Only after approval, update `MANIFEST` in the exporter using the sorted public member paths, one per line, without the top-level archive directory on a clean tree or reviewed index. Content changes still require separate review.
+
+The release boundary is the reviewed source ZIP. The exporter checks the SHA-256 of the adapter and weights, and rejects an unexpected source layout. An exported checkout must reproduce the identical ZIP. Build release binaries and Homebrew packages only from these extracted sources. A local developer binary or a generic Git archive is not a release artifact.
 
 The exporter reads HEAD directly, skips working changes and rejects unexpected paths, links and binary data. It includes tests and documentation. Inspect the member list and compare the extracted bytes and executable bits with the approved tree. Verify the digest after transfer. Identify a build by its reviewed commit and checksum. A version string alone cannot distinguish private builds. The archive omits Git history and author metadata. File contents still need human review. Initialize a disposable Git repository around the extracted files for the [demo](demo.md) and first-run checks.
 

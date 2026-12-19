@@ -55,6 +55,8 @@ fn attention_uses_only_prior_work_and_requires_direct_outcomes() {
     let a = report(&rows, 42);
     let attention = &a["signals"]["attention"];
     assert_eq!(attention["eligible"], 1);
+    assert_eq!(attention["objective_hits"], 0);
+    assert_eq!(attention["objective_disagreements"], 1);
     assert_eq!(attention["context_hits"], 1);
     assert_eq!(attention["wins"], 1);
     assert_eq!(attention["recorded_baseline_hits"], 0);

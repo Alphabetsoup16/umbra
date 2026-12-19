@@ -162,9 +162,9 @@ fn invalid_choices_pause_and_clock_reversal_do_not_write_history() -> Result<()>
 #[test]
 fn recovery_respects_resets_and_requires_a_matching_probe() {
     let rows = [
-        json!({"sid":"s","session":"s","action":"check","profile":"go","outcome":"failed","at":1,"experiment":{"options":3,"same_file":true}}),
+        json!({"sid":"s","session":"s","origin":"runner","action":"check","profile":"go","outcome":"failed","at":1,"experiment":{"options":3,"same_file":true}}),
         json!({"sid":"s","session":"s","action":"inspect","at":9,"experiment":{"read":[1,8,3]}}),
-        json!({"sid":"s","session":"s","action":"check","profile":"go","outcome":"failed","at":12,"experiment":{"options":1}}),
+        json!({"sid":"s","session":"s","origin":"runner","action":"check","profile":"go","outcome":"failed","at":12,"experiment":{"options":1}}),
         json!({"sid":"s","session":"s","action":"inspect","at":20,"reset":true,"experiment":{"read":[1,8,1]}}),
     ];
     let r = recovery::summary(&Series::new(rows.iter().collect()));
@@ -352,4 +352,60 @@ fn followups_can_span_normal_turn_closure_but_never_a_blind_gap() {
     assert_eq!(workflow(&[&request, &next])["followups"]["pairs"], 1);
     next["blind_break"] = json!(true);
     assert_eq!(workflow(&[&request, &next])["followups"]["pairs"], 0);
+}
+
+#[test]
+fn repair_needs_verified_follow_up_even_without_options() {
+    let mut rows = [
+        json!({"sid":"s","session":"a","at":1,"origin":"runner","action":"check","profile":"go","outcome":"failed"}),
+        json!({"sid":"s","session":"a","at":2,"origin":"tool","action":"edit","tracked":true}),
+        json!({"sid":"s","session":"a","at":3,"origin":"runner","action":"check","profile":"go","outcome":"passed"}),
+    ];
+    let eval = |r: &[V]| {
+        recovery::summary(&Series::new(r.iter().collect()))["repair"]["after_tracked_edit"].clone()
+    };
+    assert_eq!(eval(&rows)["passed"], 1);
+    for (key, val) in [
+        ("origin", json!("tool")),
+        ("at", json!(302)),
+        ("profile", json!("node")),
+        ("blind_break", json!(true)),
+        ("session", json!("b")),
+    ] {
+        let mut r = rows.clone();
+        r[2][key] = val;
+        assert_eq!(eval(&r)["unknown"], 1, "{key}");
+    }
+    rows[1]["tracked"] = json!(false);
+    assert!(eval(&rows).is_null());
+}
+
+#[test]
+fn timing_commits_before_the_read_and_distinguishes_abstention_from_missing() {
+    let start = json!({"sid":"s","session":"s","origin":"runner","action":"check","profile":"node","outcome":"failed","at":10,"experiment":{"options":1}});
+    for (delay, hits, key) in [
+        (4, 1, "late"),
+        (5, 1, "timely_matches"),
+        (60, 1, "timely_matches"),
+        (61, 1, "stale"),
+        (6, 0, "wrong"),
+        (301, 1, "interrupted"),
+    ] {
+        let read = json!({"sid":"s","session":"s","action":"inspect","at":10+delay,"experiment":{"read":[1,delay,hits]}});
+        let r = recovery::summary(&Series::new(vec![&start, &read]));
+        assert_eq!(r["timing"]["one_hint"][key], 1, "{key}");
+        assert_eq!(r["sent"], 0);
+    }
+    let mut e = start;
+    for (mask, same, key) in [
+        (1, false, "unknown"),
+        (3, false, "collisions_suppressed"),
+        (3, true, "unknown"),
+    ] {
+        e["experiment"] = json!({"options":mask,"same_file":same});
+        assert_eq!(
+            recovery::summary(&Series::new(vec![&e]))["timing"]["one_hint"][key],
+            1
+        );
+    }
 }

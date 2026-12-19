@@ -73,6 +73,7 @@ struct Track {
     held_previewed: usize,
     matches: [usize; 2],
     resolved: [usize; 2],
+    timely: [usize; 2],
     last_hint: i64,
     last_miss: i64,
 }
@@ -171,6 +172,12 @@ impl History {
             if shown || x[3] == "hold" {
                 let arm = usize::from(shown);
                 track.resolved[arm] += 1;
+                if x[2]
+                    .as_i64()
+                    .is_some_and(|t| (5..=60).contains(&seen.saturating_sub(t)))
+                {
+                    track.timely[arm] += 1;
+                }
                 track.matches[arm] += usize::from(x[4] == x[1]);
                 if shown && x[4] != x[1] {
                     track.last_miss = seen;
@@ -203,6 +210,7 @@ impl History {
                 "hits":g.hits,"common_hits":g.common,"repeat_hits":g.repeat,
                 "requests":g.issued,"observed":g.observed,"shown":g.shown,"held":g.held,
                 "held_previewed":g.held_previewed,
+                "shown_5_to_60s":g.timely[1],"held_5_to_60s":g.timely[0],
                 "shown_matches":g.matches[1],"shown_resolved":g.resolved[1],
                 "held_matches":g.matches[0],"held_resolved":g.resolved[0]
             });
@@ -448,6 +456,18 @@ mod tests {
         assert_eq!(goal["held_matches"], 1);
         assert_eq!(goal["shown_resolved"], 1);
         assert_eq!(goal["shown_matches"], 1);
+        Ok(())
+    }
+
+    #[test]
+    fn timing_separates_shown_and_held_receipts() -> Result<()> {
+        let db = database()?;
+        sample(&db, NOW - 100, "locate", "search", "shown")?;
+        sample(&db, NOW - 60, "locate", "inspect", "hold")?;
+        db.execute("UPDATE episodes SET seen=seen+5 WHERE seen=?", [NOW - 99])?;
+        let r = report(&db)?;
+        assert_eq!(r["locate"]["shown_5_to_60s"], 1);
+        assert_eq!(r["locate"]["held_5_to_60s"], 0);
         Ok(())
     }
 }

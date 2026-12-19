@@ -1,5 +1,6 @@
 //! Forward-only challengers. Nothing from replay is written to the live model.
 //! One project, shared weights, independent recurrent state per stream.
+use super::prior;
 use super::*;
 use std::collections::{HashMap, VecDeque};
 
@@ -116,6 +117,7 @@ impl Models {
     }
 }
 struct Trial {
+    public: Option<prior::Vote>,
     at: i64,
     x: Features,
     h: State,
@@ -125,6 +127,10 @@ struct Trial {
 }
 #[derive(Default)]
 struct Stream {
+    outcomes: outcomes::Trail,
+    session: String,
+    public: prior::State,
+    receipt: Option<(i64, usize)>,
     recent: Vec<V>,
     pending: VecDeque<Trial>,
     last_check: Option<usize>,
@@ -157,6 +163,8 @@ impl Score {
 }
 #[derive(Default)]
 struct Metrics {
+    outcomes: outcomes::Audit,
+    public: prior::Audit,
     tools: [Score; 2],
     checks: usize,
     correct: usize,
@@ -173,7 +181,13 @@ pub(crate) fn evaluate(events: &[V]) -> V {
     let mut streams: HashMap<(&str, &str), Stream> = HashMap::new();
     let mut results: HashMap<&str, Metrics> = HashMap::new();
     let mut evictions = 0;
-    for e in events {
+    let cut = events.len() * 7 / 10;
+    let prefix: HashMap<_, _> = events[..cut]
+        .iter()
+        .enumerate()
+        .map(|(i, e)| ((s(&e["host"]), s(&e["session"])), i + 1))
+        .collect();
+    for (index, e) in events.iter().enumerate() {
         let host = s(&e["host"]);
         let key = (host, s(&e["sid"]));
         let at = n(&e["at"]);
@@ -218,17 +232,60 @@ pub(crate) fn evaluate(events: &[V]) -> V {
         {
             *stream = Stream::default();
         }
+        let session = s(&e["session"]);
+        if stream.session != session {
+            *stream = Stream {
+                session: session.to_owned(),
+                ..Stream::default()
+            };
+        }
+        let session_key = prefix.get(&(host, session)).copied();
+        let held = index >= cut && !session.is_empty() && session_key.is_none();
+        if !session.is_empty() {
+            metrics.outcomes.observe(
+                &mut stream.outcomes,
+                e,
+                stream.pending.back().map(|t| t.x.action()),
+                index < cut,
+                held,
+            );
+        }
         // Grade the frozen vote, then update. Never rescore a pending
         // prediction with weights changed by another session.
         for (i, (steps, seconds)) in HORIZONS.into_iter().enumerate() {
             if let Some(t) = stream.pending.iter().rev().nth(steps - 1)
                 && at - t.at <= seconds
             {
+                if i == 0
+                    && let Some(v) = t.public
+                {
+                    metrics.public.grade(
+                        v,
+                        label,
+                        t.votes[0][1],
+                        session_key.filter(|_| index < cut && !session.is_empty()),
+                        held,
+                    );
+                }
+                // A third-action forecast cannot bridge a check or a long gap.
+                if i == 1
+                    && let Some(v) = t.public
+                    && stream.pending.iter().all(|p| p.public.is_some())
+                    && at - t.at <= NEXT.2
+                {
+                    metrics.public.third(v, label, t.votes[i][1], held);
+                }
                 metrics.tools[i].add(t.votes[i], label, label != t.x.action());
                 models[i].train(t.x, readout(t.h, t.x), label);
             }
         }
         let outcome = s(&e["outcome"]);
+        if e["action"] == "check" {
+            stream.receipt = (e["origin"] == "runner"
+                && matches!(s(&e["profile"]), "go" | "node" | "python")
+                && matches!(outcome, "passed" | "failed"))
+            .then_some((at, usize::from(outcome == "failed")));
+        }
         if e["action"] == "check" && matches!(outcome, "passed" | "failed") {
             let failed = usize::from(outcome == "failed");
             if let Some(t) = stream.pending.back() {
@@ -263,10 +320,19 @@ pub(crate) fn evaluate(events: &[V]) -> V {
         let h = cell.step(input, prev.map_or([0.; H], |t| t.h));
         let features = readout(h, x);
         let votes = std::array::from_fn(|i| models[i].predict(x, features));
+        let receipt = stream
+            .receipt
+            .filter(|(t, _)| (0..=LEARN_SECONDS).contains(&(at - t)))
+            .map(|(_, result)| result);
+        let public = stream
+            .public
+            .next(x)
+            .map(|v| v.context(prev.map(|t| at - t.at), receipt));
         if stream.pending.len() == 3 {
             stream.pending.pop_front();
         }
         stream.pending.push_back(Trial {
+            public,
             at,
             x,
             h,
@@ -278,7 +344,7 @@ pub(crate) fn evaluate(events: &[V]) -> V {
     let mut out =
         json!({"version":1,"automatic_promotion":false,"evictions":evictions,"by_host":{}});
     for (host, m) in results {
-        out["by_host"][host] = json!({"next":m.tools[0].report(),"third":m.tools[1].report(),
+        out["by_host"][host] = json!({"verified_outcomes":m.outcomes.report(),"public_gru":m.public.report(),"next":m.tools[0].report(),"third":m.tools[1].report(),
             "check_after_action":{"evaluated":m.checks,"correct":m.correct,"prior_correct":m.baseline,
             "failures":m.failed,"detected":m.detected,"false_alarms":m.alarms}});
     }

@@ -244,6 +244,7 @@ pub(super) fn launch() -> io::Result<i32> {
         ["review"] => Some(cli::review(None)),
         ["review", symbol] => Some(cli::review(Some(symbol))),
         ["sweep"] | ["sweep", "--apply"] => Some(store::sweep(&store, request.len() == 2)),
+        ["predict", "--dashboard"] => Some(predict::reports::dashboard::report(&store)),
         ["predict"]
         | [
             "predict",

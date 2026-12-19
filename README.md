@@ -16,6 +16,8 @@ Predict learns locally. In managed projects, it can share a short hint with your
 | Try Umbra without connecting an agent | [Install with Homebrew](#install-with-homebrew) · [Run a local lookup](#locate-a-symbol-without-connecting-an-agent) |
 | Understand what stays on my machine | [Storage, retention and removal](docs/privacy.md) |
 | Connect a client or troubleshoot setup | [Check the installation](#connect-your-agent) |
+| Review changes in Hermes Desktop | [Set up the read-only panel](integrations/hermes/README.md) using the CLI built from this branch |
+| Test how attribution handles ambiguous replies | [Run the offline challenge](docs/predict.md#offline-attribution-challenge) with synthetic examples |
 | Evaluate prediction quality | [Read your first report](#see-what-umbra-can-measure) |
 | Get help or suggest a change | [Choose an issue form](#get-help-or-share-an-idea) |
 
@@ -44,7 +46,7 @@ umbra --version
 
 If Homebrew reports an **untrusted tap**, review the [formula](https://github.com/Alphabetsoup16/homebrew-tap/blob/main/Formula/umbra.rb). If you trust it, run `brew trust --formula alphabetsoup16/tap/umbra` and repeat the install. This limits trust to Umbra.
 
-Expect `umbra 0.26.0`. Try `umbra demo` before connecting any clients. Prefer a manual build? The [v0.26.0 release](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.26.0) includes the source ZIP, SHA-256 checksum and build instructions.
+The published package reports `umbra 0.26.0`. Building this branch gives you `umbra 0.37.0` with [shadow comparisons for action changes, preferences, check outcomes and timing](docs/predict.md#frozen-public-gru). The [Compact model card](MODEL_CARD.md) covers the embedded weights, limits and evaluation. Try `umbra demo` before connecting any clients. Prefer a manual build? The [v0.26.0 release](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.26.0) includes the source ZIP, SHA-256 checksum and build instructions.
 
 ### Upgrade an existing installation
 
@@ -111,7 +113,7 @@ If you connected a client, disconnect before uninstalling with Homebrew. Review 
 | [Codex](integrations/codex/hooks.json) | Review the native hook commands in the client. Start a new thread in the project. |
 | [Antigravity](integrations/antigravity/README.md) | Enable the plugin and start a new conversation. |
 | [Claude Code](integrations/claude/hooks.json) | Experimental. Review the settings merge and inspect hooks in a new session. Tested with fixtures only. |
-| [Hermes](integrations/hermes/README.md) | Connect separately with explicit repository aliases. |
+| [Hermes](integrations/hermes/README.md) | Review local decisions in Desktop or connect agent tools with explicit repository aliases. |
 
 [Replay a three-agent handoff](docs/demo.md) in a disposable repository.
 

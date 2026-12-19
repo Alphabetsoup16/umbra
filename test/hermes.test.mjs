@@ -140,3 +140,96 @@ for (const suite of ["test_learning.py", "test_scratch.py", "test_execution.py"]
     execFileSync("python3", ["-IB", path], {timeout: 60_000, stdio: "inherit"});
   });
 }
+
+test("Desktop report is read-only, bounded, cross-project and redacted",()=>{
+  execFileSync("python3",["-IB","-c",String.raw`
+import json, os, sqlite3, subprocess, sys, tempfile, time
+from pathlib import Path
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory).resolve()
+    home = root/"state"
+    def report(ok=True):
+        p = subprocess.run([sys.argv[1],"predict","--dashboard","--json"], cwd=root,
+            env=dict(HOME=str(root),UMBRA_HOME=str(home),PATH="/usr/bin:/bin"),capture_output=True)
+        assert (p.returncode==0)==ok, p.stderr
+        assert b"PRIVATE" not in p.stdout
+        return json.loads(p.stdout)
+    assert report()["state"]=="empty" and not home.exists()
+    home.mkdir(mode=0o700)
+    def create(name):
+        folder=home/name
+        folder.mkdir(mode=0o700)
+        file=folder/"state.sqlite"
+        file.touch(mode=0o600)
+        return sqlite3.connect(file)
+    db=create("predict")
+    db.executescript("""
+        CREATE TABLE meta(paused);
+        INSERT INTO meta VALUES(0);
+        CREATE TABLE assistance(id,enabled);
+        INSERT INTO assistance VALUES(1,1);
+        CREATE TABLE episodes(host,action,seen,exposed,outcome,scores);
+        CREATE TABLE streams(host,seen,body);
+    """)
+    now=int(time.time())
+    trial=[[True,False,True,True,False,True],True,True,True,[False,True]]
+    def add(host="codex",action="edit",age=10,exposed=0,linked=False,raw=None):
+        payload=dict(ensemble_v1=trial,next=[[1,0,4]],workflow=[[0,1,92],[1,0,55]],
+            v3=dict(assigned=True,origin="request",linked=linked,sid="PRIVATE",
+                preferences=[["instruction","read_only"],["correction","PRIVATE"]]))
+        db.execute("INSERT INTO episodes VALUES(?,?,?,?,?,?)",
+            (host,action,now-age,exposed,"failed",raw or json.dumps(payload)))
+    add()
+    add(action="check",linked=True)
+    add(exposed=1)
+    add(age=604802)
+    add(age=-600)
+    add(host="PRIVATE")
+    add(host="claude",raw='{"ensemble_v1":[[0],1,0,0,0],"next":[[8,2,4]]}')
+    add(host="hermes",raw="PRIVATE")
+    add(host="antigravity",action="PRIVATE")
+    def stream(exposed,age=1):
+        db.execute("DELETE FROM streams")
+        db.execute("INSERT INTO streams VALUES(?,?,?)",("codex",now-age,
+            json.dumps(dict(closed=False,exposed=exposed,picks=dict(next="search",workflow="PRIVATE")))))
+        db.commit()
+    stream(False)
+    history=create("history")
+    history.execute("CREATE TABLE turn_checkpoints(harness,turn_num,created_at,changed_files)")
+    history.execute("INSERT INTO turn_checkpoints VALUES('codex',7,datetime('now'),'PRIVATE/migrations/1.sql, tests/PRIVATE.py, Cargo.lock, Cargo.toml')")
+    history.commit()
+    history.close()
+    path=home/"predict/state.sqlite"
+    before=path.read_bytes()
+    out=report()
+    assert before==path.read_bytes()
+    assert out["schema"]==1 and out["mode"]=="automatic"
+    c=out["agents"]["codex"]
+    assert c["decisions"]["dependencies"]["count"]==1
+    assert "tests" in c["decisions"]["schema"]["alongside"] and c["decisions"]["tests"]["turn"]==7
+    assert c["checks"]["failed"]["count"]==1 and not c["picks"]
+    assert (c["events"],c["graded"],c["exposed"],c["change_hits"])==(3,2,1,2)
+    assert c["hits"]["selected"]==2 and c["hits"]["repeat"]==0
+    assert c["direct"]==c["linked"]==1 and c["signals"]=={"read_only":{"instruction":1}}
+    assert c["horizons"]=={"next":[2,2],"workflow":[2,4]}
+    assert not out["agents"]["claude"]["graded"] and out["skipped"]==2
+    stream(True)
+    assert report()["agents"]["codex"]["picks"]=={"next":"search"}
+    db.execute("UPDATE assistance SET enabled=0")
+    db.commit()
+    assert not report()["agents"]["codex"]["picks"]
+    db.execute("UPDATE meta SET paused=1")
+    db.executemany("INSERT INTO episodes VALUES('hermes','inspect',?,0,NULL,'{}')",[(now-1,)]*10001)
+    db.commit()
+    assert report()["limited"] and report()["mode"]=="paused"
+    db.execute("BEGIN EXCLUSIVE")
+    report(False)
+    db.close()
+    path.chmod(0o644)
+    report(False)
+    path.chmod(0o600)
+    path.rename(home/"linked")
+    path.symlink_to(home/"linked")
+    report(False)
+`,cli],{timeout:15000})
+})

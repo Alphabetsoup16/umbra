@@ -2,9 +2,14 @@
 //! Freeze each expert's vote before seeing the next operation. Receipt order
 //! controls updates, so delayed labels never rewrite previously issued scores.
 use super::*;
+mod extension;
 mod models;
+mod outcomes;
+mod prior;
+mod recurrent;
 pub(crate) mod sequence;
 mod storage;
+mod weights;
 // A late label can update the learners, but never a forecast score.
 const LEARN_SECONDS: i64 = 300;
 use models::{Distribution, Learner, Linear, Network, top};

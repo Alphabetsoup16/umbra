@@ -1,4 +1,4 @@
-"""Build a private, reproducible ZIP from the reviewed HEAD, never the worktree."""
+"""Build a compact, reproducible ZIP from the reviewed HEAD, never the worktree."""
 import hashlib
 import io
 import json
@@ -11,7 +11,26 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 # Commit the new digest only after reviewing the path diff (docs/release.md).
-MANIFEST = "e08f6e2429cc279bf1d14f614493f4c66f180845005a57a58a385ae5add2ae14"
+MANIFEST = "586fe189b9b6313d94132fdd8fd72f51f89dd5372fbb48b0287222847850eb03"
+
+
+ENGINE = "src/predict/learning/engine/"
+ADAPTER = ENGINE + "extension.rs"
+WEIGHTS = ENGINE + "weights.rs"
+APPROVED = {
+    WEIGHTS: "cbb3f193b34719d69ae7a3b516faa6cab36c8cd2e8fc18566e202e8f207674f1",
+    ADAPTER: "82d708621fa2d99a8832f06551734bde16e10d951074c3dc56a85da52186c587",
+}
+
+
+def manifest(paths):
+    return hashlib.sha256("".join(p + "\n" for p in sorted(paths)).encode()).hexdigest()
+
+
+def distribution(tree):
+    if manifest(tree) != MANIFEST:
+        raise SystemExit("Review changed distribution paths against docs/release.md")
+    return tree
 
 
 def git(*args):
@@ -19,6 +38,8 @@ def git(*args):
 
 
 def inspect(name, data):
+    if name in APPROVED and hashlib.sha256(data).hexdigest() != APPROVED[name]:
+        raise SystemExit(f"Unapproved model component in {name}")
     # Synthetic redaction tests deliberately include two fictitious home paths.
     if name == "test/shared.test.mjs":
         data = data.replace(b"/Users/" + b"example/private", b"")
@@ -56,19 +77,18 @@ def version(files):
 def build():
     tree = git("rev-parse", "--verify", "HEAD^{tree}").strip().decode()
     output = io.BytesIO()
-    names = set()
+    records = {}
+    for record in git("ls-tree", "-rz", tree).rstrip(b"\0").split(b"\0"):
+        info, raw = record.split(b"\t", 1)
+        mode, kind, blob = info.decode().split()
+        name = raw.decode("ascii")
+        expected = "100755" if name == "scripts/install.sh" else "100644"
+        if kind != "blob" or mode != expected or name in records:
+            raise SystemExit(f"Review unexpected entry {name!r}")
+        records[name] = mode, blob
     files = {}
     with zipfile.ZipFile(output, "w") as archive:
-        for record in git("ls-tree", "-rz", tree).rstrip(b"\0").split(b"\0"):
-            info, raw = record.split(b"\t", 1)
-            mode, kind, blob = info.decode().split()
-            name = raw.decode("ascii")
-            if kind != "blob" or mode not in {"100644", "100755"} or name.lower() in names:
-                raise SystemExit(f"Review unexpected entry {name!r}")
-            executable = name == "scripts/install.sh"
-            if (mode == "100755") != executable:
-                raise SystemExit(f"Review executable mode for {name}")
-            names.add(name.lower())
+        for name, (mode, blob) in sorted(distribution(records).items()):
             data = git("cat-file", "blob", blob)
             data.decode("utf-8")
             if b"\0" in data:
@@ -79,14 +99,11 @@ def build():
             entry.create_system = 3
             entry.external_attr = int(mode, 8) << 16
             archive.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED)
-    paths = "".join(n + "\n" for n in sorted(files))
-    if hashlib.sha256(paths.encode()).hexdigest() != MANIFEST:
-        raise SystemExit("Review changed distribution paths against docs/release.md")
     version(files)
     with zipfile.ZipFile(output) as check:
         if check.testzip() or any(check.read("umbra/" + n) != data for n, data in files.items()):
             raise SystemExit("Archive mismatch")
-    return output.getvalue(), len(names)
+    return output.getvalue(), len(files)
 
 
 if __name__ == "__main__":

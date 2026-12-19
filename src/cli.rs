@@ -238,8 +238,7 @@ fn counts<'a>(groups: &Groups<'a>, limit: usize) -> Vec<(&'a str, usize)> {
 }
 
 pub fn evidence(home: &Path, opts: &[&str]) -> Result<Value> {
-    use rusqlite::{Connection, OpenFlags, params};
-    use std::os::unix::fs::MetadataExt;
+    use rusqlite::params;
     let mut term = None;
     let mut limit = 6usize;
     let mut args = opts.iter().copied();
@@ -260,49 +259,25 @@ pub fn evidence(home: &Path, opts: &[&str]) -> Result<Value> {
         return Err("invalid limit".into());
     }
     let s = Scope::at(Path::new("."))?;
-    let folder = home.join("live");
-    let path = folder.join("state.sqlite");
     let mut hits = Vec::new();
-    if path.try_exists()? {
-        for f in [home, folder.as_path(), path.as_path()] {
-            let m = f.symlink_metadata()?;
-            if m.uid() != uid()
-                || m.mode() & (if f == home { 0o022 } else { 0o077 }) != 0
-                || if f == path {
-                    !m.is_file() || m.nlink() != 1
-                } else {
-                    !m.is_dir()
-                }
-            {
-                return Err("private storage required".into());
-            }
-        }
-        let db = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
-        db.busy_timeout(std::time::Duration::from_millis(650))?;
-        db.execute_batch("PRAGMA trusted_schema=OFF;PRAGMA query_only=ON;")?;
-        if db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))? > 2 {
-            return Err("unknown database version".into());
-        }
-        if db.table_exists(None, "failures")? {
-            let mut stmt=db.prepare("SELECT id,profile,host,state,tests,skipped,locations FROM jobs JOIN failures ON job=id WHERE project=?1 AND tree=?2 AND branch=?3 AND base=?4 AND state='failed' AND seen BETWEEN ?5 AND ?6 AND (?7='' OR profile=?7 OR CAST(id AS TEXT)=?7) ORDER BY id DESC LIMIT ?8")?;
-            let at = now()?;
-            let mut rows = stmt.query(params![
-                s.project,
-                s.tree,
-                s.branch,
-                s.head,
-                at - 86400.,
-                at,
-                term.unwrap_or_default(),
-                limit as i64 + 1
-            ])?;
-            while let Some(r) = rows.next()? {
-                let locations: Value = serde_json::from_str(r.get_ref(6)?.as_str()?)?;
-                hits.push(json!({"id":r.get::<_,i64>(0)?,"profile":r.get::<_,String>(1)?,"host":r.get::<_,String>(2)?,"state":"failed","tests":r.get::<_,Option<i64>>(4)?,"skipped":r.get::<_,Option<i64>>(5)?,"locations":locations}));
-            }
+    if let Some(db) = read_only(home, "live")?
+        && db.table_exists(None, "failures")?
+    {
+        let mut stmt=db.prepare("SELECT id,profile,host,state,tests,skipped,locations FROM jobs JOIN failures ON job=id WHERE project=?1 AND tree=?2 AND branch=?3 AND base=?4 AND state='failed' AND seen BETWEEN ?5 AND ?6 AND (?7='' OR profile=?7 OR CAST(id AS TEXT)=?7) ORDER BY id DESC LIMIT ?8")?;
+        let at = now()?;
+        let mut rows = stmt.query(params![
+            s.project,
+            s.tree,
+            s.branch,
+            s.head,
+            at - 86400.,
+            at,
+            term.unwrap_or_default(),
+            limit as i64 + 1
+        ])?;
+        while let Some(r) = rows.next()? {
+            let locations: Value = serde_json::from_str(r.get_ref(6)?.as_str()?)?;
+            hits.push(json!({"id":r.get::<_,i64>(0)?,"profile":r.get::<_,String>(1)?,"host":r.get::<_,String>(2)?,"state":"failed","tests":r.get::<_,Option<i64>>(4)?,"skipped":r.get::<_,Option<i64>>(5)?,"locations":locations}));
         }
     }
     let truncated = hits.len() > limit;

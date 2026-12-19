@@ -333,6 +333,7 @@ pub(super) struct Audit<'a> {
     corrections: usize,
     reviews: usize,
     choices: crate::predict::preferences::Comparisons,
+    frozen: crate::predict::preferences::Frozen<'a>,
 }
 pub(super) struct Pending<'a> {
     pub(super) session: &'a str,
@@ -355,6 +356,7 @@ impl<'a> Audit<'a> {
         }
         if i < self.cut || !self.prefix.contains(session) {
             self.assistance.record(e, i < self.cut);
+            self.frozen.observe(e, i < self.cut);
         }
         if e["linked"] == true {
             self.linked += usize::from(e["boundary_only"] != true);
@@ -458,6 +460,7 @@ impl<'a> Audit<'a> {
         let mut requests = json!({"direct":self.requests,"linked":self.linked,
             "corrections":self.corrections,"authorship":"unknown","approval":"unmeasured"});
         self.choices.report(&mut requests);
+        requests["later_preferences"] = self.frozen.report();
         json!({"version":1,"automatic_promotion":false,
           "behavior":{"actions":tools,"single_action":self.actions.iter().filter(|&&n|n>0).count()==1,
             "runs":self.runs.report(),"edit_to_attempt":self.steps[0],"edit_to_runner":self.steps[1],

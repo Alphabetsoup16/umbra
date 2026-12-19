@@ -5,7 +5,9 @@ use serde_json::{Value as V, json};
 use std::collections::{HashMap as Map, HashSet as Set};
 
 mod challenger;
+pub(crate) mod dashboard;
 mod decisions;
+pub(crate) use decisions::REQUESTS;
 mod recovery;
 mod research;
 mod timelines;
