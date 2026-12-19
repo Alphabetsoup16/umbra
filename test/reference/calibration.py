@@ -184,7 +184,7 @@ def score(events, name, policy):
         sessions[e.get("session",e["sid"])].append(result)
     n=sum(map(len,sessions.values()))
     rate=hits.pop("model",0)/n if n else None
-    baseline={k:round(v/n,4) for k,v in hits.items()}
+    baseline={k:v/n for k,v in hits.items()}
     # Cluster by session so one busy session cannot supply thousands of
     # independent votes. Report a conservative diagnostic, not a guarantee.
     lower={}
@@ -192,7 +192,7 @@ def score(events, name, policy):
         for label in ["accuracy",*baseline]:
             values=[statistics.mean(r["model"]-(r[label] if label!="accuracy" else 0) for r in group)
                     for group in sessions.values()]
-            lower[label]=round(statistics.mean(values)-2*statistics.stdev(values)/math.sqrt(len(values)),4)
+            lower[label]=statistics.mean(values)-2*statistics.stdev(values)/math.sqrt(len(values))
     coverage=n/cases if cases else 0
     reasons=[]
     if len(events)<MIN_EVENTS: reasons.append("events")
@@ -207,8 +207,9 @@ def score(events, name, policy):
     return dict(issued=issued,opportunities=cases,evaluated=n,hits=len(leads),sessions=len(sessions),
                 coverage=round(coverage,4),accuracy=round(rate,4) if n else None,
                 median_lead_seconds=statistics.median(leads) if leads else None,
-                baseline=baseline,lift=round(rate-max(baseline.values()),4) if baseline else None,
-                session_lower_estimates=lower,minimum_accuracy=TARGET[name],
+                baseline={k:round(v,4) for k,v in baseline.items()},
+                lift=round(rate-max(baseline.values()),4) if baseline else None,
+                session_lower_estimates={k:round(v,4) for k,v in lower.items()},minimum_accuracy=TARGET[name],
                 state="collecting" if reasons else "review_candidate",missing=reasons)
 
 

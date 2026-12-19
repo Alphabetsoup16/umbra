@@ -195,6 +195,7 @@ pub(super) fn score(
     }
     let mut baseline = json!({});
     let mut lower = json!({});
+    let mut estimates = [0.; 3];
     let mut best = 0.0f64;
     let groups = sessions.len();
     for (j, label) in std::iter::once("accuracy")
@@ -203,7 +204,7 @@ pub(super) fn score(
     {
         if j > 0 && evaluated > 0 {
             baseline[label] = json!(rate(hits[j], evaluated));
-            best = best.max(f(&baseline[label]))
+            best = best.max(hits[j] as f64 / evaluated as f64)
         }
         if groups >= 2 {
             let values = sessions
@@ -214,7 +215,8 @@ pub(super) fn score(
             let se = (values.iter().map(|v| (v - avg).powi(2)).sum::<f64>()
                 / ((groups - 1) * groups) as f64)
                 .sqrt();
-            lower[label] = json!(rounded(avg - 2. * se, 4));
+            estimates[j] = avg - 2. * se;
+            lower[label] = json!(rounded(estimates[j], 4));
         }
     }
     let coverage = evaluated as f64 / cases.max(1) as f64;
@@ -226,12 +228,9 @@ pub(super) fn score(
         (evaluated < MIN_CASES, "scored"),
         (groups < MIN_SESSIONS, "sessions"),
         (coverage < 0.2, "coverage"),
+        (accuracy < target || estimates[0] < target, "accuracy"),
         (
-            accuracy < target || f(&lower["accuracy"]) < target,
-            "accuracy",
-        ),
-        (
-            accuracy <= best || labels.iter().any(|&key| f(&lower[key]) <= 0.),
+            accuracy <= best || estimates[1..=labels.len()].iter().any(|&x| x <= 0.),
             "baseline",
         ),
         (f(&lead) <= 0., "lead_time"),

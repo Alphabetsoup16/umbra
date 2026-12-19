@@ -297,7 +297,10 @@ impl Turn<'_> {
                 .unwrap_or(&repo.head);
             let changes = git(&repo.dir, &["diff", "--name-only", "-z", base, &tree, "--"])
                 .unwrap_or_default();
-            let changed: Vec<_> = changes.split_terminator('\0').collect();
+            let changed: Vec<_> = changes
+                .split_terminator('\0')
+                .filter(|p| !sensitive(p))
+                .collect();
             let (name_ref, commit) = snapshot(&repo.dir, &tree, &repo.head, false)?;
             let now = timestamp()?;
             let mut rows = vec![
@@ -305,10 +308,9 @@ impl Turn<'_> {
             ];
             if let Some(prior) = previous {
                 for path in changed {
-                    if sensitive(path)
-                        || prior
-                            .as_array()
-                            .is_some_and(|v| v.iter().any(|p| p == path))
+                    if prior
+                        .as_array()
+                        .is_some_and(|v| v.iter().any(|p| p == path))
                     {
                         continue;
                     }

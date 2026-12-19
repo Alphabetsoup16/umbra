@@ -973,3 +973,59 @@ test("Antigravity directory and search aliases stay observations, never edits", 
     assert.equal(JSON.parse(runCli(["stats","--json"],{cwd:repo,env}).stdout).provenanceCount,0);
   } finally {rmSync(base,{recursive:true,force:true});}
 });
+
+for (const [kind, broken] of [
+  ["oversized", () => "x".repeat(8 * 1024 * 1024 + 1)],
+  ["incomplete", () => JSON.stringify({ type:"provenance", id:"missing" })],
+]) {
+  test("spool damage isolates " + kind + " rows without losing neighbours", t => {
+    const {base, repo, memHome, env} = setupTestEnv();
+    t.after(() => rmSync(base, {recursive:true, force:true}));
+    const row = id => JSON.stringify({type:"provenance", id, harness:"codex", repo_root:repo,
+      repo_name:"repo", session_id:"fixture", created_at:"2026-01-01T00:00:00Z",
+      file_path:"sample.py", tool_name:"Edit"});
+    const file = path.join(memHome,"spool.123.456.jsonl");
+    const batch = [row("first"), broken(), row("last")].join("\n");
+    writeFileSync(file, batch);
+    const sync = runCli(["sync"], {cwd:repo,env});
+    assert.equal(sync.status,0,sync.stderr);
+    assert.equal(readFileSync(file+".damaged","utf8"),batch);
+    const why = runCli(["why","sample.py","--json"],{cwd:repo,env});
+    assert.deepEqual(JSON.parse(why.stdout).map(r=>r.id).sort(),["first","last"]);
+  });
+}
+
+test("checkpoint metadata excludes sensitive filenames alongside ordinary changes", t => {
+  const {base,repo,env}=setupTestEnv();
+  t.after(()=>rmSync(base,{recursive:true,force:true}));
+  for(const event of ["SessionStart","Stop"]){
+    if(event==="Stop"){
+      writeFileSync(path.join(repo,"app.js"),"updated");
+      writeFileSync(path.join(repo,"client-credentials.json"),"fixture");
+    }
+    const r=runCli(["hook","codex",event],{cwd:repo,env,input:JSON.stringify({session_id:"fixture",cwd:repo})});
+    assert.equal(r.status,0,r.stderr);
+  }
+  const rows=JSON.parse(runCli(["checkpoints","--json"],{cwd:repo,env}).stdout);
+  assert.ok(rows.some(r=>r.changed_files.includes("app.js")));
+  assert.ok(rows.every(r=>!r.changed_files.includes("credentials")));
+});
+
+test("conflicting history identities still roll back the entire batch", t => {
+  const {base,repo,memHome,env}=setupTestEnv();
+  t.after(()=>rmSync(base,{recursive:true,force:true}));
+  const row = file_path => JSON.stringify({type:"provenance",id:"same",harness:"codex",
+    repo_root:repo,repo_name:"repo",session_id:"fixture",created_at:"2026-01-01T00:00:00Z",
+    file_path,tool_name:"Edit"});
+  const batch = [row("first.py"),row("second.py")].join("\n");
+  const file = path.join(memHome,"spool.123.456.jsonl");
+  writeFileSync(file,batch);
+  const result = runCli(["sync"],{cwd:repo,env});
+  assert.notEqual(result.status,0);
+  assert.equal(readFileSync(file,"utf8"),batch);
+  const {DatabaseSync} = process.getBuiltinModule("node:sqlite");
+  const db = new DatabaseSync(path.join(memHome,"history","state.sqlite"),{readOnly:true});
+  try {
+    assert.equal(db.prepare("SELECT count(*) AS n FROM edit_provenance").get().n,0);
+  } finally { db.close(); }
+});

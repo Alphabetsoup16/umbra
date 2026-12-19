@@ -614,9 +614,6 @@ impl Frame<'_> {
             "INSERT OR REPLACE INTO streams VALUES(?,?,?,?,?,?)",
             params![project, scope, actor, host, t, data.to_string()],
         )?;
-        if !replay {
-            self.trim()?;
-        }
         Ok(Some(
             json!({"candidate":prediction,"cold":branches,"hint":hint}),
         ))

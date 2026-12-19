@@ -210,3 +210,15 @@ test("explicit Go targets must each execute tests, while wildcard scans allow he
   run(["trust","go","./..."]);
   assert.equal(run(["check","go"]).tests,1);
 });
+
+test("Node approvals reject tracked node_modules in selected inputs",t=>{
+  const {run,write,commit,cwd}=fixture(t);
+  write(".gitignore",".local\n");
+  mkdirSync(join(cwd,"fixtures/node_modules/demo"),{recursive:true});
+  write("fixtures/node_modules/demo/index.js","export default 1;");
+  commit();
+  run(["trust","node","unit.test.mjs"],2);
+  run(["trust","node","unit.test.mjs","--include","unit.test.mjs","--include","fixtures"],2);
+  run(["trust","node","unit.test.mjs","--include","unit.test.mjs"]);
+  assert.equal(run(["check","node"]).state,"passed");
+});

@@ -302,3 +302,20 @@ fn snapshot_releases_reader_before_scoring_and_keeps_ingest_order() -> Result<()
     assert_eq!(events[1]["blind_break"], true);
     Ok(())
 }
+
+#[test]
+fn tied_counts_cannot_clear_the_baseline_gate() {
+    // Twenty small sessions win once each. One busy session loses twenty
+    // times. The session estimate favors the model, but both hit 483/503.
+    let mut events = Vec::new();
+    for i in 0..503 {
+        let sid = i.min(20).to_string();
+        events.push(json!({"sid":sid,"reset":true,"at":2*i,"action":"inspect",
+            "forecast":{"next":if i < 40 {"edit"} else {"inspect"}}}));
+        events.push(json!({"sid":sid,"at":2*i+1,"action":if i < 20 {"edit"} else {"inspect"}}));
+    }
+    let score = next_score(&Series::new(events.iter().collect()));
+    assert_eq!(score["accuracy"], score["baseline"]["repeat"]);
+    assert_eq!(score["missing"], json!(["baseline"]));
+    assert_eq!(score["state"], "collecting");
+}

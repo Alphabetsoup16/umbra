@@ -477,3 +477,31 @@ test("managed multi-repository edits reserve all paths or none",t=>{
   assert.deepEqual(run(pre,0,patch),{});
   for(const repo of [cwd,other])assert.ok(run(["status",...alice],0,{},repo).generation);
 });
+
+test("reapproving identical inputs cannot revive an earlier worker", async t => {
+  const {run,asyncRun}=fixture(t);
+  run(["trust","python"]);
+  const worker=asyncRun(["check","python"]);
+  const running=await waitForJob(run);
+  const follower=asyncRun(["check","python"]);
+  await new Promise(resolve=>setTimeout(resolve,160));
+  run(["mode","managed"]);
+  run(["trust","python"]);
+  const fresh=asyncRun(["check","python"]);
+  const [result,observed,next]=await Promise.all([worker,follower,fresh]);
+  assert.equal(result.rc,2);
+  assert.equal(observed.rc,2);
+  assert.equal(run(["status"]).jobs.find(j=>j.id===running.id).state,"abandoned");
+  assert.notEqual(next.id,running.id);
+  assert.equal(next.source,"executed");
+  assert.equal(next.state,"passed");
+});
+
+test("duplicate separators in a claim still match the staged path",t=>{
+  const {run,write,git,cwd}=fixture(t);
+  mkdirSync(join(cwd,"nested"));
+  const gen=run(["claim",...alice,"nested//new.txt"]).generation;
+  write("nested/new.txt","text");
+  git("add","nested/new.txt");
+  assert.ok(run(["guard",...alice,"--generation",String(gen)]).review);
+});

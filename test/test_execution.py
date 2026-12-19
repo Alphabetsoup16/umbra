@@ -131,6 +131,16 @@ class Checks(unittest.TestCase):
             self.assertFalse({"--volume","--mount","--ssh","--publish","--env-file","--privileged","--virtualization"} & set(cmd))
             self.assertIn("docker.io/library/"+e["IMAGES"][lang],cmd)
             self.assertNotIn("SSH_AUTH_SOCK",e["ENV"])
+    def test_closed_output_timeout(self):
+        child=[sys.executable,"-ISB","-c","import os,time; os.close(1); os.close(2); time.sleep(5)"]
+        self.assertEqual(e["stream"](child,b"x",0.5),("timeout",None,b""))
+
+    def test_explicit_exclusions(self):
+        for exclusion in ("no VM","no run","no containers","without tools","no compilation","static only"):
+            with self.subTest(exclusion=exclusion):
+                self.assertFalse(request("Run Python, "+exclusion))
+                self.assertFalse(f["review_probe"]("Review Python, "+exclusion+"\ndef f(): pass"))
+
     def test_intent(self):
         self.assertEqual(request("Please run this Python example"),{"python"})
         self.assertEqual(request("Run the temporary demo.js"),{"node"})

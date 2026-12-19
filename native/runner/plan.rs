@@ -99,6 +99,13 @@ impl Plan {
             if !matches!(*mode, "100644" | "100755") || !path_valid(name) {
                 return Err("unsafe snapshot path".into());
             }
+            if profile == "node"
+                && name
+                    .split('/')
+                    .any(|s| s.eq_ignore_ascii_case("node_modules"))
+            {
+                return Err("exclude tracked node_modules from Node check inputs".into());
+            }
             let bytes = len.parse::<usize>()?;
             size = size.checked_add(bytes).ok_or("size overflow")?;
             if files.len() >= 12000 || size > 128 << 20 {

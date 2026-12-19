@@ -9,7 +9,11 @@ import stat
 import time
 
 LANGUAGES = {"rust": "rust", "python": r"python(?:3)?|py", "node": r"node(?:\.js)?|javascript|js|mjs", "go": r"go|golang"}
-DENY = re.compile(r"(?i)\b(?:do not|don['’]t|never|no (?:tools?|execution|code execution|running|sandbox|commands?|tests?)|without (?:running|executing)|dry run|plan only|read.only|skip execution|avoid running)\b")
+DENY = re.compile(
+    r"(?i)\b(?:do not|don['’]t|never|dry run|plan only|read.only|explain only|static (?:(?:analysis|review) )?only"
+    r"|no (?:(?:other |more )?tools?|(?:code )?(?:runs?|execution)|running|sandbox|commands?|tests?|vms?|containers?|compiling|compilation|probes?)"
+    r"|without (?:running|executing|tools?|compiling)|skip (?:tools|compilation|execution)|avoid (?:execution|running))\b"
+)
 RULES = {
     "intent":"Run only a directly requested offline Python, Node, Go or Rust example or a minimal inline review probe. Otherwise explain or inspect it.",
     "budget":"The turn has used its two attempts. Report the last result.",
@@ -49,7 +53,6 @@ def review_probe(prompt):
             r"(?i)^(?:(?:please|could you|can you|independently|locally) )*"
             r"(?:audit|review|debug|simplify|refactor|verify|check|suggest|find)\b",header)
             or re.search(r"(?i)\b(?:search|web|research|external|install)\b",header)
-            or re.search(r"(?i)\b(?:static only|no (?:other |more )?tools?|no vm|no containers?|without tools?|explain only|no (?:compiling|compilation|probes?|code runs?)|skip (?:tools|compilation)|avoid execution|static (?:analysis|review) only|without (?:compiling|tools))\b",prompt)
             or not re.search(r"(?im)^\s*(?:\x60{3}|(?:pub(?:\(\w+\))? |async )*(?:fn|def|func|function)\s+\w+\s*\()",body)):
         return set()
     langs={k for k,v in LANGUAGES.items() if re.search(r"(?i)\b(?:"+v+r")\b",header)}

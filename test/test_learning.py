@@ -26,6 +26,14 @@ class Learning(unittest.TestCase):
         self.storage=self.notes.save(self.scope,"correction","The disk budget is bounded","fixture")
         self.memory=self.notes.save(self.scope,"correction","Check RAM capacity","fixture")
 
+    def test_redirected_lessons(self):
+        base=self.notes.base
+        other=base.with_name("redirected")
+        base.rename(other)
+        base.symlink_to(other)
+        with self.assertRaises(ValueError):
+            self.notes.recall(self.scope,"release")
+
     def test_shared_label(self):
         key=self.notes.save(self.scope,"preference","Check other callers first.","shared-compatibility")
         self.assertEqual(self.notes.recall(self.scope,"compatibility")[0]["id"],key)

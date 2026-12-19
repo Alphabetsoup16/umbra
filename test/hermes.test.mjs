@@ -28,7 +28,8 @@ with tempfile.TemporaryDirectory() as tmp:
     cli.parent.mkdir(parents=True)
     cli.symlink_to(sys.argv[2])
     os.environ.update(HOME=str(home),HERMES_HOME=str(home))
-    os.environ.pop("UMBRA_COORD",None)
+    for name in ("UMBRA_COORD","UMBRA_HOME","AGENT_MEMORY_HOME"):
+        os.environ.pop(name,None)
     repo=home/"fixture"
     repo.mkdir()
     def git(*args):
@@ -65,13 +66,21 @@ with tempfile.TemporaryDirectory() as tmp:
         for q in ["demo and second","Not a repo","demo no tools"]:
             assert not start("s","t",1,q)
         for args in [dict(repo="other"),dict(query="--all"),dict(mode="history",query="x"),
-                     dict(mode="evidence",query="x"),dict(mode="trust"),dict(limit=True),dict(command="check")]:
+                     dict(mode="evidence",query="x"),dict(mode="trust"),dict(limit=True),dict(command="check"),dict(query="compute_total",UMBRA_HOME=str(home))]:
             assert "error" in call(**args)
         assert "error" in call("repo_map",path="../")
         assert "error" in call("repo_symbol",symbol="--all")
         with patch.dict(os.environ,{"UMBRA_COORD":"off"}):
             assert not start("s","t",1,"find compute_total in demo")
             assert call("umbra_status")=={"mode":"off"}
+    for marker in ("UMBRA_HOME","AGENT_MEMORY_HOME"):
+        custom=home/marker
+        with patch.dict(os.environ,{marker:str(custom)}):
+            start("s","t",1,"find compute_total in demo")
+            stop("s","t",1)
+            assert (custom/"live/state.sqlite").is_file()
+            assert not (custom/"predict/state.sqlite").exists()
+            assert not (home/".local/share/umbra/live/state.sqlite").exists()
     assert call(query="compute_total")["matches"][0]["path"]=="compute.py"
     assert call(query="compute_total",mode="similar")["matches"]
     assert call(mode="evidence")["matches"]==[]

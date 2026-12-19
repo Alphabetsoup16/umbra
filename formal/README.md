@@ -17,7 +17,7 @@ Weak fairness is an assumption about scheduling. Recovery is still explicit. A s
 
 ## Run on demand
 
-The [driver](verify.py) uses a temporary directory. It makes no network requests. From a full trusted checkout, point it at a separately verified [Everystate 0.4.12 macOS arm64 binary](https://github.com/mattzcarey/everystate/releases/tag/v0.4.12). Its release archive SHA-256 is `9cc917ad19df23575dd419dd0464e829daccf402b7f0738b4268e8b853ea3044`. The driver checks the extracted executable separately. To cross-check with [TLC 1.8.0](https://github.com/tlaplus/tlaplus/releases/tag/v1.8.0), supply the pinned JAR and a trusted Java runtime.
+The [driver](verify.py) uses a temporary directory. It makes no network requests. From a full trusted checkout, point it at a separately verified [Everystate 0.4.12 macOS arm64 binary](https://github.com/mattzcarey/everystate/releases/tag/v0.4.12). Its release archive SHA-256 is `9cc917ad19df23575dd419dd0464e829daccf402b7f0738b4268e8b853ea3044`. The driver checks the extracted executable separately. To cross-check with [TLC 1.8.0](https://github.com/tlaplus/tlaplus/releases/tag/v1.8.0), supply the pinned JAR and a trusted Java runtime. The verified JAR was built from upstream revision `7c00e6c`. The driver checks its SHA-256 before execution.
 
 ```sh
 python3 -IB formal/verify.py --engine /path/to/everystate

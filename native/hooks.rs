@@ -216,28 +216,21 @@ pub fn coverage(user: &Path) -> Value {
             continue;
         };
         let expected: Value = serde_json::from_str(template).expect("embedded hooks");
-        for event in [
-            "UserPromptSubmit",
-            "SessionStart",
-            "PreInvocation",
-            "PostToolUse",
-            "Stop",
-        ] {
-            let group = &expected[key][event][0];
-            if group.is_null() {
-                continue;
-            }
-            let command = format!("{}/.local/bin/umbra hook {host} {event}", user.display());
-            let installed = config[key][event].as_array().and_then(|rows| {
-                rows.iter().find(|row| {
-                    let matches =
-                        |h: &Value| h["command"].as_str().is_some_and(|cmd| cmd == command);
-                    matches(row)
-                        || row["hooks"]
-                            .as_array()
-                            .is_some_and(|hooks| hooks.iter().any(matches))
-                })
-            });
+        let launcher = crate::setup::quote(&user.join(".local/bin/umbra").to_string_lossy());
+        for (event, groups) in expected[key].as_object().expect("embedded event map") {
+            let group = &groups[0];
+            let hook = if group["hooks"].is_array() {
+                &group["hooks"][0]
+            } else {
+                group
+            };
+            let command = hook["command"]
+                .as_str()
+                .expect("embedded hook")
+                .replace("{{UMBRA_BIN}}", &launcher);
+            let rows = config[key][event].as_array().map_or(&[][..], Vec::as_slice);
+            let mut matches = crate::setup::matching_hooks(rows, &command);
+            let installed = matches.next();
             if event == "PostToolUse"
                 && let Some(actual) = installed.and_then(|row| row["matcher"].as_str())
                 && actual
@@ -258,10 +251,37 @@ pub fn coverage(user: &Path) -> Value {
             }
             out[host][event] = json!(match installed {
                 None => "missing",
-                Some(row) if row["matcher"] == group["matcher"] => "configured",
+                Some(row) if matches.next().is_none() && row["matcher"] == group["matcher"] =>
+                    "configured",
                 Some(_) => "custom_or_stale",
             });
         }
     }
     out
+}
+
+#[test]
+fn coverage_reports_missing_edit_guards() -> Result<()> {
+    let user = std::env::temp_dir().join(format!("home {}", crate::recovery::uuid()?));
+    let dir = user.join(".codex");
+    std::fs::create_dir_all(&dir)?;
+    let file = dir.join("hooks.json");
+    let template = include_str!("../integrations/codex/hooks.json").replace(
+        "{{UMBRA_BIN}}",
+        &format!("'{}/.local/bin/umbra'", user.display()),
+    );
+    std::fs::write(&file, template)?;
+    let installed = coverage(&user);
+    let mut data: Value = serde_json::from_slice(&std::fs::read(&file)?)?;
+    let groups = data["hooks"]["PreToolUse"].as_array_mut().unwrap();
+    groups.push(groups[0].clone());
+    std::fs::write(&file, data.to_string())?;
+    let duplicate = coverage(&user);
+    assert_eq!(duplicate["codex"]["PreToolUse"], "custom_or_stale");
+    std::fs::write(&file, r#"{"hooks":{}}"#)?;
+    let absent = coverage(&user);
+    std::fs::remove_dir_all(&user)?;
+    assert_eq!(installed["codex"]["PreToolUse"], "configured");
+    assert_eq!(absent["codex"]["PreToolUse"], "missing");
+    Ok(())
 }

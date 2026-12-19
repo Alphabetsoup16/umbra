@@ -56,6 +56,10 @@ class Client:
         isolated = any(os.environ.get(name) for name in (
             "UMBRA_HOME", "AGENT_MEMORY_HOME", "UMBRA_LAB", "NODE_TEST_CONTEXT", "PYTEST_CURRENT_TEST"))
         env = dict(_ENV)
+        # Honor the host's coordination store with the CLI's normal precedence and validation.
+        for name in ("UMBRA_HOME", "AGENT_MEMORY_HOME"):
+            if os.environ.get(name):
+                env[name] = os.environ[name]
         if isolated or os.environ.get("UMBRA_PREDICT") in ("test", "off"):
             env["UMBRA_PREDICT"] = "off"
         raw = subprocess.check_output([str(self.executable),*args], cwd=self.root(repo),

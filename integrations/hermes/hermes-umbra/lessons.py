@@ -60,6 +60,9 @@ class Lessons:
     def read(self, scope):
         p = self.path(scope)
         try:
+            directory = self.base.stat()
+            if self.base.resolve()!=self.base or directory.st_uid!=os.getuid() or directory.st_mode & 0o022:
+                raise ValueError("Unexpected Umbra location")
             meta = p.lstat()
             if not stat.S_ISREG(meta.st_mode) or meta.st_size > 131072 or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
                 raise ValueError("Unsafe lesson file")

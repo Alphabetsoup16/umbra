@@ -200,7 +200,7 @@ impl Change {
         Ok(())
     }
 }
-fn quote(s: &str) -> String {
+pub(crate) fn quote(s: &str) -> String {
     if s.bytes()
         .all(|b| b.is_ascii_alphanumeric() || b"_./-".contains(&b))
     {
@@ -209,6 +209,15 @@ fn quote(s: &str) -> String {
         format!("'{}'", s.replace('\'', "'\\''"))
     }
 }
+pub(crate) fn matching_hooks<'a>(groups: &'a [V], command: &'a str) -> impl Iterator<Item = &'a V> {
+    groups.iter().filter(move |group| {
+        group["command"] == command
+            || group["hooks"]
+                .as_array()
+                .is_some_and(|hooks| hooks.iter().any(|h| h["command"] == command))
+    })
+}
+
 fn merge(text: &str, template: &str, key: &str, bin: &str) -> Result<String> {
     let mut config: V = serde_json::from_str(text)?;
     let obj = config.as_object_mut().ok_or("Expected settings object")?;
@@ -236,12 +245,7 @@ fn merge(text: &str, template: &str, key: &str, bin: &str) -> Result<String> {
                 .ok_or("Invalid command")?
                 .replace("{{UMBRA_BIN}}", bin);
             hook["command"] = json!(cmd);
-            let mut matches = existing.iter().filter(|g| {
-                g["command"] == cmd
-                    || g["hooks"]
-                        .as_array()
-                        .is_some_and(|hs| hs.iter().any(|h| h["command"] == cmd))
-            });
+            let mut matches = matching_hooks(existing, &cmd);
             if let Some(found) = matches.next() {
                 if matches.next().is_some() {
                     return Err(format!("Review duplicate Umbra hooks for {event}").into());
@@ -251,6 +255,7 @@ fn merge(text: &str, template: &str, key: &str, bin: &str) -> Result<String> {
                 }
                 continue;
             }
+            drop(matches);
             existing.push(item.clone());
             changed = true
         }

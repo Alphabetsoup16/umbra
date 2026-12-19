@@ -41,7 +41,7 @@ def locked():
         yield
 
 
-def prune(extra=0):
+def prune(extra=0, replacing=None):
     now = time.time()
     total = extra
     items = []
@@ -57,6 +57,8 @@ def prune(extra=0):
             continue
         if not 0 <= now - st.st_mtime < ttl or st.st_nlink != 1 or st.st_mode & 0o077:
             p.unlink()
+            continue
+        if p == replacing:
             continue
         total += st.st_size
         items.append((st.st_mtime, p, st.st_size))
@@ -75,7 +77,7 @@ def save(identity, data, image=False):
         raise ValueError("Cache limit")
     with locked():
         path = ROOT/(identity + (".png" if image else ".gz"))
-        prune(len(payload))
+        prune(len(payload), replacing=path)
         with tempfile.NamedTemporaryFile(dir=ROOT, prefix=".pending-", delete=False) as f:
             tmp = Path(f.name)
             try:

@@ -24,6 +24,15 @@ with tempfile.TemporaryDirectory() as tmp:
     save(a,os.urandom(60))
     save(b,os.urandom(60))
     assert load(a) is None and load(b)
+    # Replacing a snapshot should count only the new size against the cache.
+    settings["MAX_BYTES"]=175
+    save(a,os.urandom(60))
+    older=root/(b+".gz")
+    os.utime(older,(time.time()-5,)*2)
+    save(a,os.urandom(60))
+    assert load(b) and load(a)
+    settings["MAX_BYTES"]=100
+    save(b,os.urandom(60))
     token="a"*32
     preview=lib["preview_name"]("session",token)
     image=b"\x89PNG\r\n\x1a\nfixture"

@@ -202,11 +202,26 @@ fn delayed_links_and_batch_delivery_use_an_isolated_home() -> Result<()> {
         json!({"prompt":"implement secret-value"}),
     )?;
     let t = store::now()? as i64;
+    // A delayed batch must retain newer observations from other hosts.
+    for table in ["streams", "episodes"] {
+        db.execute(
+            &format!("UPDATE {table} SET seen=? WHERE host='hermes'"),
+            [t - 120],
+        )?;
+    }
     run(
         "hermes",
         "Stop",
-        json!({"signals":[[t,"search"],[t,"inspect"],[t+100,"attempt"]]}),
+        json!({"signals":[[t-60,"search"],[t,"inspect"],[t+100,"attempt"]]}),
     )?;
+    for table in ["streams", "episodes"] {
+        let count: i64 = db.query_row(
+            &format!("SELECT count(*) FROM {table} WHERE host='codex'"),
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(count, 1, "{table}");
+    }
     assert_eq!(
         db.query_row(
             "SELECT sum(accepted),sum(rejected) FROM delivery WHERE host='hermes'",
@@ -315,6 +330,7 @@ fn bounded_retention_and_late_delivery() -> Result<()> {
             .step("actor", &json!({"action":"inspect"}), false)?
             .is_some()
     );
+    later.trim()?;
     assert!(f.step("actor", &json!({"action":"edit"}), false)?.is_none());
     assert_eq!(
         db.query_row("SELECT count(*) FROM episodes", [], |r| r.get::<_, i64>(0))?,

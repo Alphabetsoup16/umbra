@@ -259,7 +259,10 @@ def stream(args, source, seconds):
                         output.extend(chunk)
                         if len(output)>LIMIT:
                             return "output_limit",None,bytes(output[:LIMIT])
-            code=child.wait(timeout=max(0,deadline-time.monotonic()))
+            try:
+                code=child.wait(timeout=max(0,deadline-time.monotonic()))
+            except sp.TimeoutExpired:
+                return "timeout",None,bytes(output)
             return ("completed" if code==0 else "failed"),code,bytes(output)
         finally:
             if child.poll() is None:

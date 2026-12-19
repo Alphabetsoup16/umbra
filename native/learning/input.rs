@@ -613,6 +613,11 @@ fn record(
         accepted += i64::from(recorded);
         rejected += i64::from(!recorded);
     }
+    // Apply global retention once at receipt time. Historical batch timestamps
+    // would otherwise classify unrelated, newer observations as future data.
+    if accepted > 0 {
+        frame.trim()?;
+    }
     if accepted + rejected > 0 {
         frame.delivery(accepted, rejected)?;
     }

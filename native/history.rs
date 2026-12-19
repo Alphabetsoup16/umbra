@@ -65,7 +65,7 @@ impl<'a> Table<'a> {
             verify: db.prepare(&format!("SELECT * FROM {name} WHERE id=?"))?,
         })
     }
-    fn put(&mut self, row: &Value, import: bool) -> Result<bool> {
+    fn values(&self, row: &Value, import: bool) -> Result<Vec<Sql>> {
         let object = row.as_object().ok_or("not a row")?;
         if import && object.len() != self.columns.len() {
             return Err("unrecognized legacy schema".into());
@@ -91,7 +91,10 @@ impl<'a> Table<'a> {
         if object["id"] == "" || object["created_at"] == "" {
             return Err("missing history key".into());
         }
-        let added = self.insert.execute(params_from_iter(&values))? == 1;
+        Ok(values)
+    }
+    fn put(&mut self, values: &[Sql], import: bool) -> Result<bool> {
+        let added = self.insert.execute(params_from_iter(values))? == 1;
         if import || !added {
             let matches = self.verify.query_row([&values[0]], |r| {
                 for (i, expected) in values.iter().enumerate() {
@@ -108,7 +111,7 @@ impl<'a> Table<'a> {
         Ok(added)
     }
 }
-fn lines(input: impl Read, mut visit: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+fn lines(input: impl Read, mut visit: impl FnMut(Option<&[u8]>) -> Result<()>) -> Result<()> {
     let mut reader = BufReader::new(input);
     let mut row = Vec::new();
     loop {
@@ -121,10 +124,15 @@ fn lines(input: impl Read, mut visit: impl FnMut(&[u8]) -> Result<()>) -> Result
             return Ok(());
         }
         if n as u64 > ROW_LIMIT {
-            return Err("oversized history record".into());
+            // Bound memory and consume only the remainder of this record.
+            visit(None)?;
+            if !row.ends_with(b"\n") {
+                reader.skip_until(b'\n')?;
+            }
+            continue;
         }
         if !row.trim_ascii().is_empty() {
-            visit(&row)?;
+            visit(Some(&row))?;
         }
     }
 }
@@ -166,7 +174,7 @@ pub fn drain(home: &Path) -> Result<(Connection, usize)> {
         let mut tables = [Table::new(&tx, TABLES[0])?, Table::new(&tx, TABLES[1])?];
         let mut damaged = false;
         lines(input, |line| {
-            let Ok(row) = serde_json::from_slice::<Value>(line) else {
+            let Some(row) = line.and_then(|b| serde_json::from_slice::<Value>(b).ok()) else {
                 damaged = true;
                 return Ok(());
             };
@@ -178,7 +186,13 @@ pub fn drain(home: &Path) -> Result<(Connection, usize)> {
                     return Ok(());
                 }
             };
-            tables[index].put(&row, false)?;
+            let table = &mut tables[index];
+            let Ok(values) = table.values(&row, false) else {
+                damaged = true;
+                return Ok(());
+            };
+            // Storage errors and conflicting IDs still roll back the batch.
+            table.put(&values, false)?;
             count += 1;
             Ok(())
         })?;
@@ -252,7 +266,7 @@ pub fn import(home: &Path) -> Result<Value> {
     let mut seen = [0u64; 2];
     let mut added = [0u64; 2];
     let result = lines(child.stdout.take().ok_or("export pipe")?, |bytes| {
-        let row: Value = serde_json::from_slice(bytes)?;
+        let row: Value = serde_json::from_slice(bytes.ok_or("oversized history record")?)?;
         let i = row["idx"].as_u64().filter(|i| *i < 2).ok_or("table")? as usize;
         if let Some(n) = row["expected"].as_u64() {
             if expected[i].replace(n).is_some() {
@@ -262,7 +276,8 @@ pub fn import(home: &Path) -> Result<Value> {
             if seen[i] >= expected[i].ok_or("missing count")? {
                 return Err("count mismatch".into());
             }
-            added[i] += u64::from(tables[i].put(&row["payload"], true)?);
+            let values = tables[i].values(&row["payload"], true)?;
+            added[i] += u64::from(tables[i].put(&values, true)?);
             seen[i] += 1;
         }
         Ok(())

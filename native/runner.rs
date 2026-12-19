@@ -217,7 +217,10 @@ pub fn run(home: &Path, user: &Path, cmd: &str, args: &[&str]) -> Result<Value> 
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut grants = permissions(&tx, &scope)?;
+    // A revoke followed by identical reapproval can occur between heartbeats.
+    // Fence workers and followers by approval instance as well as input identity.
     grants[profile] = plan.grant.clone();
+    grants[profile]["approval_id"] = json!(random(16)?);
     if tx.execute(
         "UPDATE config SET trusted=? WHERE project=? AND mode='managed'",
         params![grants.to_string(), scope.project],
@@ -335,6 +338,7 @@ impl Job<'_> {
             self.profile,
             scope.head,
             plan.grant["key"],
+            self.approval["approval_id"],
             self.req.resource
         ]));
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;

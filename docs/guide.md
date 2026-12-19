@@ -75,7 +75,7 @@ Redaction covers known patterns. It cannot make arbitrary source files or prompt
 
 ## History and recovery
 
-Concurrent hooks lock session updates and spool rotation locally. The consumer releases the history lock before importing a batch into SQLite. If an import is interrupted, run `umbra sync` to replay pending batches. Event IDs prevent duplicate history. Inspect `hook-errors.log` if events are missing. Umbra preserves a malformed session file for recovery. Batches with broken JSON are set aside as `*.damaged` after the valid records are imported. Treat them as private history.
+Concurrent hooks lock session updates and spool rotation locally. The consumer releases the history lock before importing a batch into SQLite. If an import is interrupted, run `umbra sync` to replay pending batches. Event IDs prevent duplicate history. Inspect `hook-errors.log` if events are missing. Umbra preserves a malformed session file for recovery. Batches with broken JSON, malformed records or rows over 8 MiB are set aside as `*.damaged` after the valid records are imported. Treat them as private history.
 
 New history goes to SQLite. Umbra never automatically opens or removes `memory.duckdb`. Existing Git checkpoint refs remain in their repositories. Queries and pruning see only indexed SQLite rows. Import legacy history before relying on complete results.
 

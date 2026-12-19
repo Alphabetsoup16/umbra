@@ -68,8 +68,9 @@ pub(crate) fn key(root: &Path, cwd: &Path, name: &str) -> Result<String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
         _ => return Err("file type".into()),
     }
-    let rel = path.strip_prefix(root)?.to_str().ok_or("path")?;
-    digest(&[&claim_name(rel)])
+    // Git emits one separator between components, even for a claim like a//b.
+    let rel: std::path::PathBuf = path.strip_prefix(root)?.components().collect();
+    digest(&[&claim_name(rel.to_str().ok_or("path")?)])
 }
 // Match the existing Python key order. Never rewrite a filesystem operand.
 pub(crate) fn claim_name(rel: &str) -> String {
