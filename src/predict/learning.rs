@@ -523,6 +523,11 @@ impl Frame<'_> {
                 "boundary": boundary,
                 "origin": origin_label
             });
+            if origin == "request"
+                && let Some(labels) = e.get("workflow_v1")
+            {
+                v["workflow_v1"] = labels.clone();
+            }
             if action == "inspect"
                 && let Some(target) = e["target"].as_str()
             {

@@ -319,3 +319,37 @@ fn tied_counts_cannot_clear_the_baseline_gate() {
     assert_eq!(score["missing"], json!(["baseline"]));
     assert_eq!(score["state"], "collecting");
 }
+
+#[test]
+fn workflow_never_crosses_hidden_or_unrelated_rows() {
+    let r = json!({"origin":"request","sid":"a","session":"one","at":10,"workflow_v1":[2,6]});
+    let mut op = json!({"origin":"tool","action":"attempt","sid":"a","session":"one","at":11,"outcome":"passed"});
+    let other = json!({"origin":"runner","action":"check","sid":"b","session":"one","at":11,"outcome":"passed"});
+    let first = workflow(&[&r, &other, &op]);
+    assert_eq!(first["first_operations"], 1);
+    assert_eq!(first["evidence"]["unknown"], 1);
+    op["origin"] = json!("runner");
+    op["action"] = json!("check");
+    assert_eq!(workflow(&[&r, &op])["evidence"]["passed"], 1);
+    for (key, val) in [
+        ("linked", json!(true)),
+        ("blind_break", json!(true)),
+        ("session", json!("two")),
+        ("omit", json!(["check"])),
+        ("reset", json!(true)),
+    ] {
+        let mut skip = op.clone();
+        skip[key] = val;
+        assert_eq!(workflow(&[&r, &skip, &op])["first_operations"], 0);
+    }
+}
+
+#[test]
+fn followups_can_span_normal_turn_closure_but_never_a_blind_gap() {
+    let request =
+        json!({"sid":"s","session":"thread","at":1,"origin":"request","workflow_v1":[4,4]});
+    let mut next = json!({"sid":"s","session":"thread","at":2,"origin":"request","workflow_v1":[4,4],"reset":true,"resumed":true,"boundary":"task"});
+    assert_eq!(workflow(&[&request, &next])["followups"]["pairs"], 1);
+    next["blind_break"] = json!(true);
+    assert_eq!(workflow(&[&request, &next])["followups"]["pairs"], 0);
+}

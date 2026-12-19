@@ -11,7 +11,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 # Commit the new digest only after reviewing the path diff (docs/release.md).
-MANIFEST = "0fdd68ddef40c8716d0000e19a5c374d36ee7e6443fd703f736b8c9b56113442"
+MANIFEST = "e08f6e2429cc279bf1d14f614493f4c66f180845005a57a58a385ae5add2ae14"
 
 
 def git(*args):

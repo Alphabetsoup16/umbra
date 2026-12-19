@@ -1,5 +1,6 @@
 //! Explicit shadow preview. Exposing a forecast must exclude it from blind evaluation.
 mod compact;
+mod followup;
 pub(crate) mod learning;
 pub(crate) mod preferences;
 pub(crate) mod reports;

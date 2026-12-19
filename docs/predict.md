@@ -66,6 +66,21 @@ For example, an edit 45 seconds after inspection can teach a transition. It cann
 
 These comparisons are retrospective. Repeating the report reuses the same evidence. No replay weights, extra transcripts or new preference labels are saved. Replay cannot change a hint, choose an action or grant approval.
 
+### Anticipating the next request
+
+Run `umbra predict --replay --json` and look under `by_host.<host>.workflow_shadow`. This experiment never displays a suggestion or changes automatic hints. It uses the existing blind replay window. Older records lack the new categories and cannot be backfilled.
+
+For a short direct request, Umbra can retain two six-bit category sets. One uses keywords and one adds common phrases. A request can include investigation, implementation, verification, review, explanation and delivery together. These are rough English-language labels. They carry no authority. The experiment stores no prompt text and reads no chat files.
+
+| Question | How to read the result |
+| --- | --- |
+| What happens after the request? | Compare `common_hits` over `common` in `methods` order. The controls use frequency, one category in fixed order, all keywords and expanded phrases. The first observed operation must arrive within five minutes. |
+| What might the user ask next? | A prediction matches any category in the next eligible request in that stream within an hour. Compare `followups.paired_matched` and `frequency_hits` over `paired`. |
+| Can Umbra anticipate the next turn’s first operation? | `ahead` freezes both the prediction from the expected request and the frequency control before the next request arrives. |
+| What evidence followed? | Only the first conclusive runner check within six operations and five minutes counts. Missing evidence stays unknown. Corrections are counted separately. Neither proves what caused the result. |
+
+Each host learns independently from earlier observations. Predictions wait for four observations of the relevant kind and abstain on ties. Unusable requests, linked events and withheld data break the chain. A zero denominator means there is no comparison yet. Replaying the same history does not add evidence.
+
 ### Preference ranking
 
 In `umbra predict --preferences --json`, inspect `request_comparisons` → a pair → `ranking`. Only explicit, assigned direct choices qualify. Each new session for that pair discounts older votes by 10%. Repeats add no weight. A contradiction removes that session’s vote and breaks the streak.

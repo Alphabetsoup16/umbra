@@ -460,6 +460,7 @@ pub fn report(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<V>
         let seq = Series::new(events);
         let mut summary = json!({"events":seq.events.len(),"decisions":decisions::report(&seq,replay),"shadow_value":timelines::shadow(&seq),"next_intent":timelines::intent(&seq.events)});
         if replay {
+            summary["workflow_shadow"] = workflow(&seq.events);
             summary["challengers"] = challenger::run(&seq);
             summary["recovery"] = recovery::summary(&seq)
         }
@@ -482,6 +483,97 @@ pub fn report(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<V>
         out["by_host"][host] = summary;
     }
     Ok(out)
+}
+
+// Separate from the live forecast and its hint qualification. Only direct
+// requests start trials. Withheld rows, restarts and linked context break them.
+fn workflow(events: &[&V]) -> V {
+    use super::followup::{Stream, Study};
+    let mut study = Study::default();
+    let mut streams = Map::<&str, (&str, Stream)>::new();
+    for e in events {
+        let sid = s(&e["sid"]);
+        let session = s(&e["session"]);
+        let at = n(&e["at"]);
+        let origin = s(&e["origin"]);
+        let action = s(&e["action"]);
+        if sid.is_empty() || session.is_empty() || at <= 0 {
+            streams.clear();
+            continue;
+        }
+        if e["blind_break"] == true
+            || (e["resumed"] == true && origin != "request")
+            || streams.get(sid).is_some_and(|(old, _)| *old != session)
+        {
+            streams.remove(sid);
+        }
+        if e["linked"] == true || !list(&e["omit"]).is_empty() || e["boundary"] == "constraints" {
+            streams.remove(sid);
+            continue;
+        }
+        if origin == "request" {
+            let correction = action == "correction";
+            let labels =
+                serde_json::from_value::<[u8; 2]>(e["workflow_v1"].clone()).unwrap_or_default();
+            let state = &mut streams
+                .entry(sid)
+                .or_insert_with(|| (session, Stream::default()))
+                .1;
+            study.request(state, at, labels, correction);
+            continue;
+        }
+        if e["reset"] == true || !matches!(origin, "tool" | "runner") {
+            streams.remove(sid);
+            continue;
+        }
+        if let Some((_, stream)) = streams.get_mut(sid) {
+            let op = match action {
+                "search" => 0,
+                "inspect" => 1,
+                "edit" => 2,
+                "attempt" | "check" => 3,
+                _ => 4,
+            };
+            let outcome = match (origin, action, s(&e["outcome"])) {
+                ("runner", "check", "passed") => Some(true),
+                ("runner", "check", "failed") => Some(false),
+                _ => None,
+            };
+            study.operation(stream, at, op, outcome);
+        }
+    }
+    json!({
+        "shadow_only": true,
+        "requests": study.requests,
+        "multi_intent": study.combined,
+        "phrase_expanded": study.expanded,
+        "ahead": {
+            "scored": study.ahead_scored,
+            "hits": study.ahead_hits,
+            "frequency_hits": study.ahead_base_hits
+        },
+        "first_operations": study.first,
+        "methods": ["frequency", "priority", "keywords", "phrases"],
+        "common": study.common,
+        "common_hits": study.common_hits,
+        "scored": study.scored,
+        "hits": study.hits,
+        "followups": {
+            "pairs": study.pairs,
+            "paired": study.paired,
+            "paired_matched": study.paired_matched,
+            "frequency_hits": study.base_matched,
+            "issued": study.issued,
+            "settled": study.settled,
+            "matched": study.matched
+        },
+        "evidence": {
+            "passed": study.passed,
+            "failed": study.failed,
+            "unknown": study.requests - study.passed - study.failed,
+            "corrections": study.corrections
+        }
+    })
 }
 
 // Score the illustration with the same blind next-action window as a real report.

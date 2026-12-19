@@ -385,6 +385,16 @@ fn record(
         && !linked
         && re!(r"^\s*(?:correction\b|actually[, :]|instead[, :]|no, )").is_match(&text);
     let mut e = parse(&text);
+    if (event == "UserPromptSubmit" || (host == "antigravity" && event == "PreInvocation"))
+        && !matches!(session, "" | "unknown-session")
+        && !linked
+        && !correction
+        && !task_start(&text)
+        && let Some(labels) = crate::predict::followup::classify(prompt)
+        && labels[1] != 0
+    {
+        e["workflow_v1"] = json!(labels);
+    }
     if linked && payload["boundary_only"] == true {
         e["boundary_only"] = json!(true);
     }
