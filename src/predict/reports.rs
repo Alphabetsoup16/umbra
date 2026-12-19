@@ -185,6 +185,8 @@ fn coverage(c: &mut V) {
     } else if n(&c["request"]) == 0 {
         if n(&c["linked"]) > 0 {
             "linked_only"
+        } else if n(&c["boundary_only"]) > 0 {
+            "boundary_only"
         } else {
             "no_request"
         }
@@ -284,18 +286,40 @@ fn collect(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<(V, V
         // each affected stream once, in memory only, before any consumer
         // can score across the gap or train cold replay on a false pair.
         let gap = gaps.get(&host).copied().unwrap_or_default();
-        if previous
-            .insert((host.clone(), s(&e["sid"]).to_owned()), (gap, seen))
-            .is_some_and(|(old, at)| old != gap || seen < at)
-        {
+        // Derive coverage during the existing scan. Storing a flag on
+        // every tool observation can tip SQLite rows onto extra pages.
+        let prior = previous
+            .entry((host.clone(), s(&e["sid"]).to_owned()))
+            .or_insert((gap, seen, false));
+        if prior.0 != gap || seen < prior.1 {
             e["blind_break"] = json!(true);
             e["reset"] = json!(true);
         }
+        let started = e["origin"] == "request"
+            || e["linked"] == true
+            || (prior.2
+                && e["reset"] != true
+                && e["resumed"] != true
+                && seen.saturating_sub(prior.1) <= 3600);
+        *prior = (gap, seen, started);
         for (key, yes) in [
             ("paired", e["decision"]["key"][0] == "interaction"),
             ("turn_starts", e["turn_start"] == true),
             ("task_resets", e["boundary"] == "task"),
-            ("linked", e["linked"] == true),
+            ("linked", e["linked"] == true && e["boundary_only"] != true),
+            (
+                "boundary_only",
+                e["linked"] == true && e["boundary_only"] == true,
+            ),
+            (
+                "hint_channel",
+                e["origin"] == "request" && e["channel"] == true,
+            ),
+            (
+                "observation_only",
+                e["origin"] == "request" && e["channel"] == false,
+            ),
+            ("unpaired_operations", e["origin"] == "tool" && !started),
             ("edit_echoes", e["route"] == "edit_echo"),
             (
                 "named_requests",

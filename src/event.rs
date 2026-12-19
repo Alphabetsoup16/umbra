@@ -201,7 +201,11 @@ impl Event<'_> {
         }
         let managed = setting == "managed";
         if !managed {
-            data.as_object_mut().unwrap().remove("linked");
+            // Advisory scopes may learn the turn boundary, never its
+            // contents. The original timestamp still gates pause/forget.
+            if data.as_object_mut().unwrap().remove("linked").is_some() {
+                data["boundary_only"] = json!(true);
+            }
         }
         data["assist"] = json!(
             managed

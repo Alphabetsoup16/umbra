@@ -33,6 +33,32 @@ pub(crate) fn excluded(home: &Path, user: &Path, policy: &str, root: &Path) -> b
                     == personal.canonicalize().unwrap_or(personal)))
 }
 
+// Only unbound hook diagnostics. Seven UTC buckets, fixed vocabulary,
+// no project, session, request digest or user-supplied strings.
+pub(crate) fn intake(home: &Path, host: &str, reason: &'static str) -> Result<()> {
+    let mut db = open(home, "predict", uid())?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if tx.query_row("SELECT paused FROM meta", [], |r| r.get::<_, bool>(0))? {
+        return Ok(());
+    }
+    let day = now()? as i64 / 86400;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS intake(day INTEGER,host TEXT,reason TEXT,n INTEGER,
+        PRIMARY KEY(day,host,reason)) WITHOUT ROWID",
+    )?;
+    tx.execute(
+        "DELETE FROM intake WHERE day NOT BETWEEN ? AND ?",
+        [day - 6, day],
+    )?;
+    tx.execute(
+        "INSERT INTO intake VALUES(?,?,?,1) ON CONFLICT(day,host,reason)
+        DO UPDATE SET n=n+1",
+        params![day, host, reason],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn inspect(user: &Path, home: &Path, category: &str, view: &str) -> Result<Value> {
     let why = view == "--why";
     let s = Scope::at(Path::new("."))?;
@@ -80,6 +106,9 @@ pub fn inspect(user: &Path, home: &Path, category: &str, view: &str) -> Result<V
             .duration_since(std::time::UNIX_EPOCH)?
             .as_millis() as i64;
         tx.execute("INSERT OR REPLACE INTO link_boundary VALUES(1,?)", [at])?;
+        if matches!(view, "--forget" | "--off") && tx.table_exists(None, "intake")? {
+            tx.execute("DELETE FROM intake", [])?;
+        }
         if view == "--forget" {
             for table in [
                 "streams",
@@ -114,6 +143,15 @@ pub fn inspect(user: &Path, home: &Path, category: &str, view: &str) -> Result<V
         "--stats" | "--readiness" | "--progress" | "--auto" | "--off" | "--shadow"
     ) {
         let active = enabled && !paused;
+        if view == "--stats" && active && tx.table_exists(None, "intake")? {
+            let day = now()? as i64 / 86400;
+            let mut q = tx.prepare("SELECT host,reason,sum(n) FROM intake WHERE day BETWEEN ? AND ? GROUP BY host,reason")?;
+            let mut rows = q.query([day - 6, day])?;
+            while let Some(row) = rows.next()? {
+                result["unbound_intake_global"][row.get::<_, String>(0)?]
+                    [row.get::<_, String>(1)?] = json!(row.get::<_, i64>(2)?);
+            }
+        }
         let auto = crate::predict::learning::assist::enabled(&tx)?;
         let managed = coordination == "managed";
         let mut hosts = json!({});

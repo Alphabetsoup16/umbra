@@ -370,7 +370,7 @@ fn record(
     };
     let linked = matches!(event, "signal" | "PostToolUse")
         && matches!(host, "codex" | "antigravity")
-        && !s(&payload["linked"]).is_empty();
+        && (!s(&payload["linked"]).is_empty() || payload["boundary_only"] == true);
     let source = if linked {
         s(&payload["linked"])
     } else {
@@ -385,6 +385,9 @@ fn record(
         && !linked
         && re!(r"^\s*(?:correction\b|actually[, :]|instead[, :]|no, )").is_match(&text);
     let mut e = parse(&text);
+    if linked && payload["boundary_only"] == true {
+        e["boundary_only"] = json!(true);
+    }
     e["restart"] = json!(!linked && task_start(&text));
     e["origin"] = json!(if linked {
         "linked"

@@ -18,14 +18,44 @@ pub(crate) fn thread() -> Option<String> {
 }
 mod targets;
 use targets::*;
+const WORKDIR: &[&str] = &[
+    "workdir",
+    "cwd",
+    "Cwd",
+    "working_directory",
+    "workingDirectory",
+];
+const COMMAND: &[&str] = &[
+    "command",
+    "cmd",
+    "CommandLine",
+    "command_line",
+    "commandLine",
+];
 struct Target {
     repo: Option<crate::store::Scope>,
     signal: &'static str,
     file: Option<String>,
 }
 impl Turn<'_> {
+    fn collectable(&self) -> bool {
+        !self.disabled
+            && matches!(self.host, "codex" | "antigravity")
+            && self.policy != "off"
+            && self.cwd.is_absolute()
+            && self
+                .cwd
+                .canonicalize()
+                .is_ok_and(|cwd| !crate::predict::excluded(self.home, self.user, self.policy, &cwd))
+    }
+    pub(super) fn diagnostic(&self, reason: &'static str) {
+        if self.collectable() {
+            let _ = crate::predict::intake(self.home, self.host, reason);
+        }
+    }
     pub(super) fn outside_request(&self, actor: &str, raw: &str, clean: &str) -> bool {
         if self.disabled
+            || self.projectless()
             || self.payload["agent_id"].is_string()
             || self.payload["cwd"]
                 .as_str()
@@ -113,30 +143,34 @@ impl Turn<'_> {
     }
 
     fn target(&self, args: &Value, kind: &'static str) -> Option<Target> {
-        let mut base = (!self.multi()).then_some(self.cwd.clone());
-        if let Some(p) = choice(
-            args,
-            &[
-                "workdir",
-                "cwd",
-                "Cwd",
-                "working_directory",
-                "workingDirectory",
-            ],
-        )? {
+        let mut base = (!self.multi() && !self.projectless()).then_some(self.cwd.clone());
+        let workdir = choice(args, WORKDIR)?;
+        if let Some(p) = workdir {
             base = absolute(base.as_deref(), p)
         }
         let (signal, dir, file) = if kind == "shell" {
-            let cmd = choice(
-                args,
-                &[
-                    "command",
-                    "cmd",
-                    "CommandLine",
-                    "command_line",
-                    "commandLine",
-                ],
-            )??;
+            let cmd = choice(args, COMMAND)??;
+            if workdir.is_none()
+                && !self.multi()
+                && matches!(
+                    cmd,
+                    "pwd"
+                        | "uname"
+                        | "uname -a"
+                        | "git --version"
+                        | "node --version"
+                        | "python3 --version"
+                        | "rustc --version"
+                )
+            {
+                // A successful, standalone environment probe supplies no
+                // checkout evidence. Preserve the original deadline.
+                return Some(Target {
+                    repo: None,
+                    signal: "inspect",
+                    file: None,
+                });
+            }
             shell(cmd, base)?
         } else if let Some(p) = choice(
             args,
@@ -215,6 +249,15 @@ impl Turn<'_> {
                         })
                 })
     }
+    // Outside-of-project windows sometimes declare an empty workspace.
+    // The hook process directory is not a project binding.
+    pub(super) fn projectless(&self) -> bool {
+        self.host == "antigravity"
+            && self.payload["cwd"].is_null()
+            && self.payload["workspacePaths"]
+                .as_array()
+                .is_some_and(Vec::is_empty)
+    }
     fn ag_workspace(&self) -> Option<&Path> {
         let paths = &self.payload["workspacePaths"];
         let value = if paths.is_null() || paths.as_array().is_some_and(Vec::is_empty) {
@@ -237,8 +280,19 @@ impl Turn<'_> {
             return None;
         }
         if self.host == "codex" {
-            p["cwd"].as_str()?;
+            let cwd = p["cwd"].as_str()?;
+            if !p["workspacePaths"].is_null()
+                && !p["workspacePaths"]
+                    .as_array()
+                    .is_some_and(|roots| roots.is_empty() || roots[0] == cwd)
+            {
+                return None;
+            }
         } else {
+            if self.projectless() {
+                return (p["rootConversationId"] == actor)
+                    .then(|| key(&[self.host, actor, "<projectless>"]));
+            }
             let workspace = self.ag_workspace()?;
             if p["rootConversationId"].as_str().is_some_and(|s| s != actor) || workspace != self.cwd
             {
@@ -248,7 +302,10 @@ impl Turn<'_> {
         Some(key(&[self.host, actor, self.cwd.to_str()?]))
     }
     pub(super) fn marker(&self, actor: &str, raw: &str, clean: &str) -> Result<Value> {
-        let Some(origin) = self.origin(actor).filter(|_| !raw.is_empty()) else {
+        let Some(origin) = self
+            .origin(actor)
+            .filter(|_| !raw.trim().is_empty() && !clean.is_empty() && self.collectable())
+        else {
             return Ok(Value::Null);
         };
         let id = uuid()?;
@@ -276,6 +333,7 @@ impl Turn<'_> {
         let Some(id) = state["sessions"][&k]["pendingRead"]["id"].as_str() else {
             return Ok(());
         };
+        let mut rejection = None;
         edit(self.home, |current| {
             let session = &mut current["sessions"][&k];
             if session["pendingRead"]["id"] != id {
@@ -289,6 +347,13 @@ impl Turn<'_> {
             if valid && matches!(target, Some(None)) {
                 return Ok(false);
             }
+            rejection = Some(if !valid {
+                "expired_or_mismatched"
+            } else if target.is_none() {
+                "ambiguous_operation"
+            } else {
+                "unconfirmed_input"
+            });
             let ag = self.host == "antigravity";
             if ag {
                 // Keep the existing one-turn keyed echo briefly so a duplicate
@@ -299,7 +364,11 @@ impl Turn<'_> {
                 .as_object_mut()
                 .ok_or("session")?
                 .remove("pendingRead");
-            if valid && target.flatten().is_some_and(|p| p != self.cwd) {
+            if valid
+                && target
+                    .flatten()
+                    .is_some_and(|p| self.projectless() || p != self.cwd)
+            {
                 let input = if ag {
                     &self.payload["lastUserInput"]
                 } else {
@@ -310,12 +379,21 @@ impl Turn<'_> {
                 {
                     let linked = Scrubber::new()?.clean(text, 240);
                     data["linkedComplete"] = json!(marker["input"] == key(&[id, &linked]));
-                    data["linked"] = json!(linked);
+                    if self.projectless() {
+                        data["boundary_only"] = json!(true);
+                    } else {
+                        data["linked"] = json!(linked);
+                    }
                     data["linkedAt"] = marker["at"].clone();
+                    rejection = None;
                 }
             }
             Ok(true)
-        })
+        })?;
+        if let Some(code) = rejection {
+            self.diagnostic(code);
+        }
+        Ok(())
     }
 
     pub(super) fn intercept(&self, output: &mut Value) -> Result<bool> {
@@ -449,12 +527,21 @@ impl Turn<'_> {
             })?;
         }
         if ag
+            && self.event == "PreInvocation"
+            && self.projectless()
+            && p["lastUserInput"]
+                .as_str()
+                .is_none_or(|s| s.trim().is_empty())
+        {
+            self.diagnostic("empty_input");
+        }
+        if ag
             && matches!(self.event, "PreInvocation" | "SessionStart")
             && let Some(input) = p["lastUserInput"].as_str().filter(|s| !s.trim().is_empty())
         {
             let pre = self.event == "PreInvocation";
             let workspace = self.ag_workspace();
-            let dir = if pre {
+            let dir = if pre || self.projectless() {
                 workspace.and_then(root)
             } else {
                 root(&self.cwd)
@@ -481,49 +568,61 @@ impl Turn<'_> {
                 if pre && p["invocationNum"].as_u64().is_some_and(|n| n > 0) {
                     return Ok(true);
                 }
-                // A fresh, explicit task can supersede an abandoned turn. A
-                // repeated invocation or child conversation cannot rearm it.
-                if pre
-                    && p["invocationNum"] == 0
-                    && self.origin(self.session).is_some()
-                    && crate::predict::learning::task_start(&clean.to_lowercase())
-                {
-                    edit(self.home, |state| {
-                        let Some(session) = state["sessions"]
-                            [format!("antigravity:{}", self.session)]
-                        .as_object_mut() else {
-                            return Ok(false);
-                        };
-                        let consumed = session.get("readConsumed");
-                        if let Some(old) = consumed
-                            && old["id"]
-                                .as_str()
-                                .is_some_and(|id| old["echo"] == key(&[id, input]))
-                        {
-                            return Ok(false);
-                        }
-                        let pending = session.remove("pendingRead").is_some();
-                        Ok(session.remove("readConsumed").is_some() || pending)
-                    })?;
-                }
                 if self.outside_request(self.session, input, &clean) {
+                    edit(self.home, |state| {
+                        Ok(state["sessions"][format!("antigravity:{}", self.session)]
+                            .as_object_mut()
+                            .is_some_and(|row| row.remove("pendingRead").is_some()))
+                    })?;
                     return Ok(pre);
                 }
                 let marker = self.marker(self.session, input, &clean)?;
                 if !marker.is_null() {
+                    let mut armed = false;
                     edit(self.home, |state| {
                         let session =
                             &mut state["sessions"][format!("antigravity:{}", self.session)];
-                        if !session["pendingRead"].is_null() || !session["readConsumed"].is_null() {
+                        // A changed first invocation after work can repeat the
+                        // same objective. Replace an abandoned prompt only on
+                        // an explicit restart. Compare and rearm under one lock.
+                        let first = pre && p["invocationNum"] == 0;
+                        let prior = if session["readConsumed"].is_object() {
+                            &session["readConsumed"]
+                        } else {
+                            &session["pendingRead"]
+                        };
+                        if prior.is_object()
+                            && (!first
+                                || prior["id"]
+                                    .as_str()
+                                    .is_none_or(|id| prior["echo"] == key(&[id, input]))
+                                || (session["pendingRead"].is_object()
+                                    && !crate::predict::learning::task_start(
+                                        &clean.to_lowercase(),
+                                    )))
+                        {
                             return Ok(false);
                         }
+                        if let Some(map) = session.as_object_mut() {
+                            map.remove("readConsumed");
+                        }
                         session["pendingRead"] = marker;
+                        armed = true;
                         Ok(true)
                     })?;
+                    self.diagnostic(if !armed {
+                        "already_seen"
+                    } else if pre {
+                        "pre_invocation"
+                    } else {
+                        "session_start"
+                    });
+                } else {
+                    self.diagnostic("unverified_origin");
                 }
             }
         }
-        Ok(self.event == "PreInvocation")
+        Ok(self.event == "PreInvocation" || self.event == "SessionStart" && self.projectless())
     }
     pub(super) fn observe_thread(&self, dir: &Path, actor: &str, prompt: &str) {
         if self.disabled || self.policy == "off" || self.payload["agent_id"].is_string() {

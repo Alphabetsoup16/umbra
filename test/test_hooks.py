@@ -256,6 +256,105 @@ class Hooks(unittest.TestCase):
             counts=self.cli("predict","--stats")["collection"][host]
             self.assertEqual((counts["request"],counts["named_requests"]),(1,1))
 
+    def test_unbound_intake_is_bounded_private_and_respects_controls(self):
+        base=dict(cwd=str(self.cwd.parent),session_id="SENSITIVE_SESSION",prompt="Find PRIVATE_MARKER")
+        def submit():
+            self.cli("hook","codex","UserPromptSubmit",payload=base)
+        submit()
+        report=self.cli("predict","--stats")
+        self.assertEqual(report["unbound_intake_global"],{"codex":{"deferred":1}})
+        self.assertEqual(report["retained_events"],0)
+        with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
+            db.execute("UPDATE intake SET day=day-7")
+            db.commit()
+            submit()
+            self.assertEqual(db.execute("SELECT count(*),sum(n) FROM intake").fetchone(),(1,1))
+        raw=(self.home/"predict/state.sqlite").read_bytes()
+        for value in ("SENSITIVE_SESSION","PRIVATE_MARKER",base["cwd"]):
+            self.assertNotIn(value.encode(),raw)
+        self.cli("predict","--forget")
+        self.assertNotIn("unbound_intake_global",self.cli("predict","--stats"))
+        submit()
+        self.cli("predict","--off")
+        submit()
+        self.cli("predict","--shadow")
+        self.assertNotIn("unbound_intake_global",self.cli("predict","--stats"))
+
+    def test_probe_preserves_link_but_compound_and_conflicting_roots_do_not(self):
+        self.cli("mode","managed")
+        for i,command in enumerate(("pwd","git --version","pwd && cd /","cd / && cd /tmp","pwd")):
+            base=dict(cwd=str(self.cwd.parent),session_id=f"probe{i}")
+            if i==4:
+                base.update(workspacePaths=[str(self.cwd)])
+            def hook(event,**kw):
+                self.cli("hook","codex",event,payload=dict(base,**kw))
+            hook("UserPromptSubmit",prompt="Locate double")
+            hook("PostToolUse",tool_name="Bash",tool_input={"command":command})
+            hook("PostToolUse",tool_name="Read",tool_input={"file_path":str(self.cwd/"calc.py")})
+        stats=self.cli("predict","--stats")
+        self.assertEqual(stats["collection"]["codex"]["linked"],2)
+        self.assertEqual(stats["unbound_intake_global"]["codex"],dict(deferred=4,ambiguous_operation=2,unverified_origin=1))
+
+    def test_advisory_boundary_does_not_supply_content_preferences_or_credit(self):
+        base=dict(workspacePaths=[str(self.cwd.parent)],conversationId="ag",invocationNum=0)
+        for i in (1,1,2):
+            base["lastUserInput"]=f"Review PRIVATE_MARKER {i}, read only."
+            self.cli("hook","antigravity","PreInvocation",payload=base)
+            self.cli("hook","antigravity","PostToolUse",payload=dict(base,
+                toolCall=dict(name="view_file",args={"AbsolutePath":str(self.cwd/"calc.py")})))
+        stats=self.cli("predict","--stats")
+        counts=stats["collection"]["antigravity"]
+        self.assertEqual(counts["boundary_only"],2)
+        self.assertEqual(counts["coverage"],"boundary_only")
+        self.assertEqual(stats["unbound_intake_global"]["antigravity"],dict(pre_invocation=2,already_seen=1))
+        for key in ("request","paired","hint_channel","linked"):
+            self.assertNotIn(key,counts)
+        with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
+            for (scores,) in db.execute("SELECT scores FROM episodes"):
+                e=json.loads(scores)["v3"]
+                self.assertFalse(e["preferences"])
+                self.assertNotEqual(e["intent"],"review")
+                self.assertNotIn("PRIVATE_MARKER",scores)
+
+    def test_named_vs_channel_observations(self):
+        self.cwd=self.cwd.rename(self.cwd.with_name("sample"))
+        self.cli("mode","managed")
+        for i,(path,text) in enumerate(((self.cwd.parent,"Release Sample v1.2, update the formula and README"),
+                                        (self.cwd,"Locate double"),(self.cwd,"Review only"))):
+            self.cli("hook","codex","UserPromptSubmit",payload=dict(cwd=str(path),session_id=str(i),prompt=text))
+        counts=self.cli("predict","--stats")["collection"]["codex"]
+        self.assertEqual((counts["request"],counts["named_requests"],counts["hint_channel"],counts["observation_only"]),(3,1,1,2))
+
+    def test_explicit_empty_workspace_never_binds_to_process_cwd(self):
+        self.cli("mode","managed")
+        def hook(event,**kw):
+            self.cli("hook","antigravity",event,payload={**dict(conversationId="ag",rootConversationId="ag",
+                workspacePaths=[],lastUserInput="Review PRIVATE. Read only.",invocationNum=0),**kw})
+        hook("PreInvocation",lastUserInput="")
+        hook("PreInvocation",rootConversationId="parent")
+        hook("SessionStart")
+        hook("PreInvocation")
+        hook("PostToolUse",toolCall=dict(name="view_file",args={"AbsolutePath":str(self.cwd/"calc.py")}))
+        hook("Stop")
+        report=self.cli("predict","--stats")
+        self.assertEqual(report["retained_events"],1)
+        self.assertEqual(report["collection"]["antigravity"]["boundary_only"],1)
+        self.assertEqual(report["unbound_intake_global"]["antigravity"],
+                         dict(already_seen=1,empty_input=1,session_start=1,unverified_origin=1))
+        self.assertNotIn(b"PRIVATE",(self.home/"predict/state.sqlite").read_bytes())
+
+    def test_desktop_suggestion_is_not_a_human_request(self):
+        self.cli("mode","managed")
+        base=dict(cwd=str(self.cwd),session_id="desktop")
+        self.cli("hook","codex","SessionStart",payload=base)
+        self.cli("hook","codex","UserPromptSubmit",payload=dict(base,
+            prompt="This is an app-generated request for a suggested next user message. Review tests."))
+        self.cli("hook","codex","PostToolUse",payload=dict(base,tool_name="Read",
+            tool_input=dict(file_path=str(self.cwd/"calc.py"))))
+        counts=self.cli("predict","--stats")["collection"]["codex"]
+        self.assertNotIn("request",counts)
+        self.assertEqual(counts["unpaired_operations"],1)
+
     def setUp(self):
         base=Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.home=base/"local"

@@ -545,6 +545,11 @@ impl Frame<'_> {
             }
             if linked {
                 v["linked"] = json!(true);
+                if e["boundary_only"] == true {
+                    v["boundary_only"] = json!(true);
+                }
+            } else if origin == "request" {
+                v["channel"] = json!(e["channel"] == true);
             }
             if !decision.is_null() {
                 v["decision"] = decision;

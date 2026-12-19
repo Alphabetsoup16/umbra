@@ -133,7 +133,23 @@ pub(super) fn named_project(text: &str) -> Option<&str> {
     let follow = Regex::new(r"(?i)^(?:then )?(?:(?:review|update|run|check|verify|add|fix|write) (?:the )?(?:tests|regression tests|checks|readme|docs|documentation|changelog|homebrew formula|formula|release notes|build)|(?:commit|push|install|test|validate|verify)(?: it| locally| thoroughly)?)[.!?]?$").ok()?;
     let mut text = text;
     while let Some((head, tail)) = text.rsplit_once(", ") {
-        if tail.split(" and ").all(|clause| follow.is_match(clause)) {
+        let mut parts = tail.split(" and ");
+        if parts.next().is_some_and(|first| follow.is_match(first))
+            && parts.all(|part| {
+                follow.is_match(part)
+                    || matches!(
+                        part.trim_end_matches(['.', '!', '?'])
+                            .to_ascii_lowercase()
+                            .as_str(),
+                        "readme"
+                            | "the readme"
+                            | "changelog"
+                            | "the changelog"
+                            | "release notes"
+                            | "the release notes"
+                    )
+            })
+        {
             text = head;
         } else {
             break;
@@ -176,7 +192,7 @@ pub(super) fn named_project(text: &str) -> Option<&str> {
     .ok()?;
     // A release number disambiguates the project from a bare noun. Require
     // one target and a complete request rather than scanning arbitrary prose.
-    let release = Regex::new(r"(?i)^(?:please )?(?:(?:(?:commit|push|review|build|test) and )?(?:release|ship|test|review|prepare|build|publish|install|upgrade|implement|verify|validate)|(?:implement|test|review) (?:all|these|those)(?: [0-9]+)? for) ([a-z0-9_][a-z0-9_-]{0,63}) v[0-9]+[.][0-9]+[.][0-9]+[.!?]?$").ok()?;
+    let release = Regex::new(r"(?i)^(?:please )?(?:(?:(?:commit|push|review|build|test) and )?(?:release|ship|test|review|prepare|build|publish|install|upgrade|implement|verify|validate)|(?:implement|test|review) (?:all|these|those)(?: [0-9]+)? for) ([a-z0-9_][a-z0-9_-]{0,63}) v[0-9]+[.][0-9]+(?:[.][0-9]+)?[.!?]?$").ok()?;
     let label = prefix
         .captures(text)
         .or_else(|| release.captures(text))

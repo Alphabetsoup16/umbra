@@ -328,6 +328,9 @@ impl Turn<'_> {
         }
         let mut groups: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
         for raw in paths {
+            if self.projectless() && !Path::new(&raw).is_absolute() {
+                continue;
+            }
             let abs = self.cwd.join(raw);
             let dir = abs
                 .parent()
@@ -496,6 +499,17 @@ impl Turn<'_> {
                 })
         }
         .unwrap_or_default();
+        // Codex Desktop may request a follow-up suggestion in a separate
+        // session. It explicitly disclaims human authorship. Never arm a
+        // marker, remember its task, or displace a pending human turn.
+        if self.host == "codex"
+            && self.event == "UserPromptSubmit"
+            && raw
+                .trim_start()
+                .starts_with("This is an app-generated request for a suggested next user message.")
+        {
+            return Ok(output);
+        }
         let cleaner = Scrubber::new()?;
         let prompt = cleaner.clean(raw, 240);
         if self.event == "UserPromptSubmit" && prompt.trim().is_empty() {
@@ -535,7 +549,12 @@ impl Turn<'_> {
                     if (p["prompt"].is_string() || p["user_prompt"].is_string())
                         && !self.outside_request(&actor, raw, &prompt)
                     {
-                        pending = self.marker(&actor, raw, &prompt)?
+                        pending = self.marker(&actor, raw, &prompt)?;
+                        self.diagnostic(if pending.is_null() {
+                            "unverified_origin"
+                        } else {
+                            "deferred"
+                        });
                     }
                     json!({})
                 };
@@ -560,7 +579,9 @@ impl Turn<'_> {
                     .flatten()
                     .filter_map(|s| s.as_str().map(PathBuf::from))
                     .collect();
-                if let Some(dir) = root(&self.cwd) {
+                if !self.projectless()
+                    && let Some(dir) = root(&self.cwd)
+                {
                     roots.insert(dir);
                 } else if roots.is_empty() {
                     // Close a prediction-only route without checkpointing a named checkout.

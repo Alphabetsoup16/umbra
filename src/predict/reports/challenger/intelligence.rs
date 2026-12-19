@@ -357,7 +357,7 @@ impl<'a> Audit<'a> {
             self.assistance.record(e, i < self.cut);
         }
         if e["linked"] == true {
-            self.linked += 1;
+            self.linked += usize::from(e["boundary_only"] != true);
         } else if e["origin"] == "request" {
             self.requests += 1;
             if e["intent"] == "review"
