@@ -236,16 +236,20 @@ fn merge(text: &str, template: &str, key: &str, bin: &str) -> Result<String> {
                 .ok_or("Invalid command")?
                 .replace("{{UMBRA_BIN}}", bin);
             hook["command"] = json!(cmd);
-            if existing.contains(item) {
-                continue;
-            }
-            if existing.iter().any(|g| {
+            let mut matches = existing.iter().filter(|g| {
                 g["command"] == cmd
                     || g["hooks"]
                         .as_array()
                         .is_some_and(|hs| hs.iter().any(|h| h["command"] == cmd))
-            }) {
-                return Err(format!("Review conflicting Umbra hook for {event}").into());
+            });
+            if let Some(found) = matches.next() {
+                if matches.next().is_some() {
+                    return Err(format!("Review duplicate Umbra hooks for {event}").into());
+                }
+                if found != item {
+                    return Err(format!("Review conflicting Umbra hook for {event}").into());
+                }
+                continue;
             }
             existing.push(item.clone());
             changed = true
@@ -262,7 +266,12 @@ enum Template {
     Hooks(&'static str, &'static str),
     Text(String),
 }
-fn targets(home: &Path, remove: bool) -> Result<Vec<(PathBuf, Template)>> {
+struct Targets {
+    active: Vec<(PathBuf, Template)>,
+    absent: std::collections::BTreeSet<PathBuf>,
+}
+fn targets(home: &Path, remove: bool) -> Result<Targets> {
+    let mut absent = std::collections::BTreeSet::new();
     let mut out = Vec::new();
     let exe = std::env::current_exe()?.canonicalize()?;
     let local = home.join(".local/lib/umbra/umbra-native");
@@ -306,10 +315,9 @@ fn targets(home: &Path, remove: bool) -> Result<Vec<(PathBuf, Template)>> {
             include_str!("../integrations/claude/hooks.json"),
         ),
     ] {
-        if !remove && !directory(home, &home.join(base), false)? {
-            continue;
-        }
-        if !remove {
+        let present = directory(home, &home.join(base), false)?;
+        let start = out.len();
+        if present && !remove {
             println!("Detected {host}")
         }
         let ag = host == "antigravity";
@@ -334,8 +342,14 @@ fn targets(home: &Path, remove: bool) -> Result<Vec<(PathBuf, Template)>> {
                 Template::Text(include_str!("../integrations/antigravity/plugin.json").into()),
             ));
         }
+        if !present {
+            absent.extend(out.drain(start..).map(|(path, _)| path));
+        }
     }
-    Ok(out)
+    Ok(Targets {
+        active: out,
+        absent,
+    })
 }
 
 pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
@@ -365,7 +379,7 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
         None
     };
     let previous = read(home, &ledger)?;
-    let mut records: Vec<V> = if let Some(s) = &previous {
+    let prior_records: Vec<V> = if let Some(s) = &previous {
         if s.mode != 0o600 {
             return Err("Installation record must be private".into());
         }
@@ -373,13 +387,20 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
     } else {
         Vec::new()
     };
-    let targets = targets(home, remove)?;
+    let Targets {
+        active: targets,
+        absent,
+    } = targets(home, remove)?;
+    let mut records = Vec::with_capacity(prior_records.len());
+    let mut missing = Vec::new();
     let mut legacy = None;
     let mut retired = false;
     let mut seen = std::collections::BTreeSet::new();
-    for r in &records {
+    for r in prior_records {
         let path = Path::new(r["file"].as_str().ok_or("Invalid installation record")?);
-        if !targets.iter().any(|(p, _)| p == path) || !seen.insert(path) {
+        if !seen.insert(path.to_owned())
+            || !(absent.contains(path) || targets.iter().any(|(p, _)| p == path))
+        {
             return Err("Unexpected installation entry. Review settings before continuing.".into());
         }
         if let Some(link) = r["before"].get("link") {
@@ -398,13 +419,42 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
         } else {
             image(&r["before"])?;
         }
+        if absent.contains(path) {
+            missing.push(r);
+            continue;
+        }
         if r["hash"] != hash(&read(home, path)?) {
             return Err(format!("Changed since installation {}", path.display()).into());
         }
+        records.push(r);
     }
+    let stale = !missing.is_empty();
     let bin = home.join(BIN);
     let quoted = quote(bin.to_str().ok_or("Unknown launcher")?);
     let mut changes = vec![];
+    if stale {
+        println!("Retire {} entries for missing clients", missing.len());
+        // Keep only displaced settings. Never recreate the deleted client.
+        missing.retain(|r| !r["before"].is_null());
+        if !missing.is_empty() {
+            let backup = Some(State {
+                text: serde_json::to_string(&missing)?,
+                mode: 0o600,
+            });
+            let path = dir.join(format!("removed-{}.json", hash(&backup)));
+            println!("Preserve original settings at {}", path.display());
+            match read(home, &path)? {
+                None => changes.push(Change {
+                    path,
+                    before: None,
+                    after: backup,
+                    restore_link: None,
+                }),
+                prior if prior == backup => (),
+                _ => return Err("Review conflicting settings backup".into()),
+            }
+        }
+    }
     if !remove && targets.len() > 1 {
         println!(
             "Account-wide hooks can retain prompt excerpts, paths and untracked files in Git snapshots. New Predict stores can add brief pattern hints in managed projects. Use umbra predict --shadow for silent collection."
@@ -481,7 +531,7 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
             after,
         });
     }
-    if changes.is_empty() {
+    if changes.is_empty() && !stale {
         println!(
             "{}",
             if remove {

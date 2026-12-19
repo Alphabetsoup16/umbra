@@ -288,10 +288,10 @@ fn restore(cp: &Point, current: &str) -> Result<()> {
         let target = git(repo, &["ls-tree", "-rz", "--name-only", &cp.tree])?;
         let paths: std::collections::BTreeSet<_> = target
             .split_terminator('\0')
-            .map(str::to_lowercase)
+            .map(crate::writer::claim_name)
             .collect();
         for path in ignored.split_terminator('\0') {
-            let key = path.to_lowercase();
+            let key = crate::writer::claim_name(path);
             let prefix = format!("{key}/");
             if Path::new(&key)
                 .ancestors()

@@ -118,6 +118,45 @@ def check(binary, root):
         assert config.read_text() == prior and not cli.exists()
         assert not (home / ".local/share/umbra/predict").exists()
 
+        # Duplicate and overlapping callbacks must fail before any writes.
+        for extra in (None, {"matcher": "Edit"}):
+            data = json.loads(installed)
+            group = data["hooks"]["UserPromptSubmit"]
+            group.append({**group[0], **(extra or {})})
+            config.write_text(json.dumps(data))
+            original = config.read_bytes()
+            run(native, "doctor", "--setup", code=1)
+            setup("--apply", code=1)
+            assert config.read_bytes() == original and not ledger.exists() and not cli.exists()
+        config.write_text(prior)
+
+        # A missing file in a live client is drift. An absent client is retired
+        # without restoring its directory or discarding its original settings.
+        for remove in (False, True):
+            setup("--apply")
+            old = ledger.read_bytes()
+            config.unlink()
+            setup("--apply", code=1)
+            assert ledger.read_bytes() == old and not config.exists()
+            shutil.rmtree(config.parent)
+            args = ("--remove",) if remove else ()
+            assert "Retire" in setup(*args)
+            assert ledger.read_bytes() == old
+            run(native, "doctor", "--setup", code=1)
+            setup(*args, "--apply")
+            assert not config.parent.exists()
+            backups = list(ledger.parent.glob("removed-*.json"))
+            assert len(backups) == 1 and backups[0].stat().st_mode & 0o777 == 0o600
+            saved = json.loads(backups[0].read_bytes())
+            assert len(saved) == 1 and saved[0]["before"]["text"] == prior
+            if not remove:
+                run(cli, "doctor", "--setup")
+                assert claude.exists() and (plugin / "plugin.json").exists()
+                setup("--remove", "--apply")
+            assert not ledger.exists() and not cli.exists() and not config.parent.exists()
+            config.parent.mkdir()
+            config.write_text(prior)
+
         # Exercise a single supported host and the original Node installer's
         # symlink backup, including rollback after a later write fails.
         with tempfile.TemporaryDirectory(dir=root) as single:

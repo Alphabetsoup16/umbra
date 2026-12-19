@@ -72,7 +72,7 @@ pub(crate) fn key(root: &Path, cwd: &Path, name: &str) -> Result<String> {
     digest(&[&claim_name(rel)])
 }
 // Match the existing Python key order. Never rewrite a filesystem operand.
-fn claim_name(rel: &str) -> String {
+pub(crate) fn claim_name(rel: &str) -> String {
     use caseless::Caseless;
     use unicode_normalization::UnicodeNormalization;
     if rel.is_ascii() {

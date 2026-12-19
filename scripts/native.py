@@ -274,6 +274,30 @@ def parity(binary, home):
     run(binary,"rewind","HEAD","--apply")
     equal(protected.exists(),False)
     equal(run("git","write-tree").stdout,index)
+    # Model a checkpoint created on a different filesystem. Git's tree
+    # stores decomposed bytes while the checkout reports composed names.
+    run("git", "config", "core.precomposeunicode", "true")
+    blob = run("git", "rev-parse", "HEAD:sample.py").stdout.decode().strip()
+    for name in ("Cafe\u0301.txt", "Cafe\u0301.txt/nested"):
+        run("git", "-c", "core.precomposeunicode=false", "update-index", "--add",
+            "--cacheinfo", "100644", blob, name)
+        tree = run("git", "write-tree").stdout.decode().strip()
+        assert name.encode() in run("git", "ls-tree", "-rz", "--name-only", tree).stdout
+        cross = run("git","-c","user.name=Fixture","-c","user.email=test@example.invalid",
+                    "commit-tree",tree,"-m","cross-platform fixture").stdout.decode().strip()
+        run("git", "read-tree", index.decode().strip())
+        (repo / ".gitignore").write_text("*.txt\n")
+        ignored = repo / "Café.txt"
+        ignored.write_text("preserve")
+        refs = run("git", "for-each-ref", "refs/umbra/safety").stdout
+        run(binary, "rewind", cross)
+        blocked = run(binary, "rewind", cross, "--apply", check=False)
+        equal(blocked.returncode, 1)
+        equal(ignored.read_text(), "preserve")
+        equal(run("git", "write-tree").stdout, index)
+        equal(run("git", "for-each-ref", "refs/umbra/safety").stdout, refs)
+        ignored.unlink()
+        (repo / ".gitignore").unlink()
     print("Native recovery preserved ignored files and the index")
     # Exercise both history writers against the same disposable SQLite store.
     for key in ["compatibility", "regression"]:
