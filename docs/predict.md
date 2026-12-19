@@ -2,7 +2,15 @@
 
 [Overview](../README.md) · [Operator guide](guide.md) · [Evaluation protocol](predict-roadmap.md)
 
-Predict estimates the next observable workflow steps and files. Codex, Antigravity and Hermes use existing coordination events. There is no daemon, new model, screen capture, key logging or network call. A narrow first-step hint can reach a managed agent. Forecasts never acquire leases, approve work, launch services, run tests or alter a check result.
+Umbra Predict uses local events from connected clients to forecast the next action or file. It runs on demand without a background service, screen capture, keystroke logging or a network request. A forecast cannot run a command, grant permission or change a test result.
+
+| Question | Where to look |
+| --- | --- |
+| What did Umbra anticipate? | [Read a forecast](#reading-the-short-term-forecasts) |
+| When will my agent see a suggestion? | [Automatic hints and shadow mode](#automatic-hints) |
+| Is it learning from this client? | [Collection coverage](#collection-coverage) |
+| Is the forecast better than a simple guess? | [Read a report](#read-a-report) and [compare alternatives](#replay-challengers) |
+| What stays on my machine? | [Storage](#storage) and [privacy](privacy.md) |
 
 | Command | Scope |
 |---|---|

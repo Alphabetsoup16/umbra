@@ -11,7 +11,7 @@ Agent event ──▶ hook envelope ──▶ turn ──▶ scoped observation
                                 history       local learning
                                     │              │
                                     ▼              ▼
-                               recovery      replay or advice
+                               recovery      replay or hints
 
 CLI request ──▶ dispatch ──▶ approval check ──▶ isolated tests
                                                        │
@@ -23,7 +23,7 @@ CLI request ──▶ dispatch ──▶ approval check ──▶ isolated tests
 
 1. [Dispatch](../src/dispatch.rs) resolves the home and isolation policy. The [hook adapter](../src/dispatch/hook.rs) handles malformed envelopes before turn processing.
 2. [Lifecycle](../src/lifecycle.rs) identifies the session. [Target parsing](../src/lifecycle/observation/targets.rs) recognizes literal tool inputs without evaluating them.
-3. [Learning](../src/predict/learning.rs) updates scoped predictions. [Reports](../src/predict/reports.rs) evaluate behavior. [Advice](../src/predict/learning/assist.rs) can withhold even a qualified prediction. No score grants a permission.
+3. [Learning](../src/predict/learning.rs) updates scoped predictions. [Reports](../src/predict/reports.rs) evaluate behavior. The [hint policy](../src/predict/learning/assist.rs) can withhold a suggestion even when the forecast qualifies. No score grants a permission.
 4. [Storage](../src/store.rs) owns migrations. [Prediction storage](../src/store/prediction.rs) owns the disk budget and activation state. Both use lower-level helpers and stay independent of scoring.
 
 ## Replacing a prediction model

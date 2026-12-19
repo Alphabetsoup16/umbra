@@ -1,6 +1,16 @@
 # Designing Umbra
 
-**Give your agent intuition.** Show how a prediction is tested. Distinguish the ambition from the current silent behavior.
+**Give your agent intuition.** Show what the agent could anticipate, how Umbra checks the forecast and when the agent can receive a hint.
+
+## Name the behavior first
+
+Use **Umbra** for the product and **Predict** for the feature. Use the command spelling `umbra predict` in examples. Name the decision in headings. Reserve paper titles, algorithm names and experiment identifiers for the technical reference or an attribution.
+
+- A **request** is what someone asked for. An **action** is what a client did. A verified **outcome** describes a specific result. A **preference** needs evidence of a choice.
+- A **forecast** is a guess recorded before the next observation. A **hint** is a suggestion delivered to a client. Shadow mode keeps forecasts local. Automatic mode allows qualified hints in managed projects.
+- **Replay** compares approaches on existing observations. A **trial** tests a fixed approach on later work. Always identify the baseline, coverage and unit of comparison.
+
+Give a new approach an existing comparison to beat and a reason to remove it. Reuse the event, storage and reporting paths. Add a user-facing control only when the user has a distinct decision to make.
 
 ![Umbra. Give your agent intuition.](docs/umbra.svg)
 

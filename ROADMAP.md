@@ -6,7 +6,7 @@ A check fails. You usually read the caller before editing. Should the agent find
 
 ## Now · Learn before suggesting
 
-Umbra observes selected events from connected clients, records a forecast and scores it against what happens next. [Automatic hints](docs/predict.md#automatic-hints) can describe a reliable first step in managed projects. It cannot change a file, start a test or grant permission.
+Umbra observes selected events from connected clients, records a forecast and scores it against what happens next. In managed projects, Predict can share a qualified [hint](docs/predict.md#automatic-hints) about the first step. A hint cannot change a file, start a test or grant permission.
 
 The immediate priorities are reliable setup, correct attribution across turns and honest handling of missing data. We want to know where a first session breaks and which features bring you back.
 
