@@ -248,8 +248,11 @@ impl Frame<'_> {
             return Ok(None);
         }
         // Only compare keyed call identities within the same live stream.
-        // Two distinct edits to the same file can arrive in the same second.
-        let identified = !replay && assigned && action == "edit" && e["call"].is_string();
+        // Separate tool calls on the same file can arrive in the same second.
+        let identified = !replay
+            && assigned
+            && matches!(action, "edit" | "inspect" | "search")
+            && e["call"].is_string();
         if identified && st["closed"] != true && has(&st["calls"], s(&e["call"])) {
             return Ok(None);
         }
@@ -293,7 +296,9 @@ impl Frame<'_> {
                 ]),
             )?
         };
-        let fp = if !replay && action == "inspect" && e["target"].is_string() {
+        let fp = if !replay && action == "inspect" && e["requested"].is_string() {
+            fingerprint(project, json!([fp, "requested", e["requested"]]))?
+        } else if !replay && action == "inspect" && e["target"].is_string() {
             fingerprint(project, json!([fp, e["target"]]))?
         } else {
             fp
@@ -532,6 +537,8 @@ impl Frame<'_> {
                 && let Some(target) = e["target"].as_str()
             {
                 v["observed"] = json!([target]);
+            } else if let Some(requested) = e.get("requested") {
+                v["requested"] = requested.clone();
             }
             if action == "search"
                 && let Some(focus) = e["focus"].as_str()

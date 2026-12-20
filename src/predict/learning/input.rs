@@ -532,8 +532,10 @@ fn record(
     let project = token(&salt, &[&scope.project])?;
     // Only the active stream gets a keyed equality check. Neither raw
     // prompt text nor this digest is exported to episodes or reports.
-    if host == "antigravity"
-        && event == "PostToolUse"
+    if ((host == "antigravity" && event == "PostToolUse")
+        || (host == "codex"
+            && event == "signal"
+            && matches!(s(&e["action"]), "inspect" | "search")))
         && let Some(call) = payload["call_id"].as_str()
         && !call.is_empty()
         && call.len() <= 128
@@ -558,6 +560,14 @@ fn record(
             "target"
         };
         e[field] = json!(id(&project, &[&path])?);
+    } else if host == "codex"
+        && event == "signal"
+        && e["action"] == "inspect"
+        && payload["shell_read"] == true
+        && let Some(path) = payload["requested"].as_str().filter(|p| eligible(p))
+    {
+        // Diagnostics only. Never use an unconfirmed operand as a training label.
+        e["requested"] = json!(id(&project, &[path])?);
     }
     prepare(&scope.root, &project, payload, hints, &mut e)?;
     if event == "PostToolUse" && arr(&e["edits"]).is_empty() {

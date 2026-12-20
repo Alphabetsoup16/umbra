@@ -1,4 +1,4 @@
-//! Literal tool and project targets. No evaluation or filesystem access.
+//! Literal tool and project targets. No command execution or shell expansion.
 use super::*;
 pub(super) fn choice<'a>(args: &'a Value, keys: &[&str]) -> Option<Option<&'a str>> {
     let mut found = None;
@@ -44,10 +44,48 @@ fn literal_read(line: &str, base: &Path) -> Option<(&'static str, PathBuf)> {
     };
     (file.canonicalize().ok()? == file && file.is_file()).then_some((kind, file))
 }
-pub(super) fn shell(
-    line: &str,
-    mut base: Option<PathBuf>,
-) -> Option<(&'static str, PathBuf, Option<PathBuf>)> {
+// A successful list need not have read every operand. Keep at most one
+// literal leading request, separately from a confirmed observation.
+pub(super) struct Leading {
+    pub file: PathBuf,
+    pub confirmed_on_success: Option<PathBuf>,
+}
+
+fn leading(line: &str, base: &Path, guarded_cd: bool) -> Option<Leading> {
+    let end = line.find([';', '|', '&', '\n'])?;
+    let first = line[..end].trim_end();
+    let rest = &line[end..];
+    let ("inspect", file) = literal_read(first, base)? else {
+        return None;
+    };
+    if !file.starts_with(base) || (rest.starts_with('&') && !rest.starts_with("&&")) {
+        return None;
+    }
+    // A plain sequence proves only the final status. A short-circuit
+    // pair proves both. Reject redirects, pipelines and longer tails.
+    let confirmed_on_success = if guarded_cd {
+        rest.strip_prefix("&&")
+            .or_else(|| rest.strip_prefix(';'))
+            .and_then(|last| literal_read(last.trim(), base))
+            .filter(|(kind, last)| *kind == "inspect" && last.parent() == file.parent())
+            .map(|(_, last)| {
+                if rest.starts_with(';') {
+                    last
+                } else {
+                    file.clone()
+                }
+            })
+    } else {
+        None
+    };
+    Some(Leading {
+        file,
+        confirmed_on_success,
+    })
+}
+
+type ShellTarget = (&'static str, PathBuf, Option<PathBuf>, Option<Leading>);
+pub(super) fn shell(line: &str, mut base: Option<PathBuf>) -> Option<ShellTarget> {
     if line.len() > 4096 {
         return None;
     }
@@ -56,11 +94,13 @@ pub(super) fn shell(
         .replace(line.trim_start(), "")
         .into_owned();
     let prefix=Regex::new(r#"^(cd|git -C)\s+(?:'([^']+)'|"([^"$\x60\\]+)"|([^\s;&|<>"'$\\\x60*?()]+))\s*(?:(&&|;)\s*|\s+)"#).ok()?;
+    let mut guarded_cd = true;
     if let Some(m) = prefix.captures(&command) {
         let cd = &m[1] == "cd";
         if cd != m.get(5).is_some() {
             return None;
         }
+        guarded_cd = !cd || m.get(5)?.as_str() == "&&";
         let arg = (2..=4).find_map(|i| m.get(i))?.as_str();
         base = if m.get(4).is_some() && arg.starts_with("~/") {
             Some(PathBuf::from(std::env::var_os("HOME")?).join(&arg[2..]))
@@ -82,7 +122,7 @@ pub(super) fn shell(
         return None;
     }
     if let Some((kind, file)) = literal_read(line, &base) {
-        return Some((kind, file.parent()?.to_owned(), Some(file)));
+        return Some((kind, file.parent()?.to_owned(), Some(file), None));
     }
     let mut inspected = None;
     if Regex::new(r#"(?:^|\s)["']?(?:/|~/|\.\./)"#)
@@ -103,6 +143,7 @@ pub(super) fn shell(
                     "search"
                 },
                 file,
+                None,
                 None,
             ));
         }
@@ -133,7 +174,12 @@ pub(super) fn shell(
         ),
     ] {
         if Regex::new(pattern).ok()?.is_match(line) {
-            return Some((signal, base, inspected));
+            let request = if signal == "inspect" && inspected.is_none() {
+                leading(line, &base, guarded_cd)
+            } else {
+                None
+            };
+            return Some((signal, base, inspected, request));
         }
     }
     None

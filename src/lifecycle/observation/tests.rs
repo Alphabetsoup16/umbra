@@ -129,7 +129,7 @@ fn named_turns_are_scored_before_tools_and_closed_outside_git() -> Result<()> {
     init(&repo)?;
     let probe = repo.join("a.txt");
     fs::write(&probe, "fixture")?;
-    let (_, dir, observed) = shell("cat sample/a.txt", Some(workspace.to_owned())).unwrap();
+    let (_, dir, observed, _) = shell("cat sample/a.txt", Some(workspace.to_owned())).unwrap();
     assert_eq!(dir, repo);
     assert_eq!(observed, Some(probe));
     let source = repo.join("sample.rs");
@@ -147,7 +147,7 @@ fn named_turns_are_scored_before_tools_and_closed_outside_git() -> Result<()> {
             "{command}"
         );
     }
-    let (kind, _, focused) = shell("rg -n 'hello|world' sample.rs", Some(repo.clone())).unwrap();
+    let (kind, _, focused, _) = shell("rg -n 'hello|world' sample.rs", Some(repo.clone())).unwrap();
     assert_eq!(kind, "search");
     assert_eq!(focused.as_deref(), Some(source.as_path()));
     std::os::unix::fs::symlink(&source, repo.join("alias.rs"))?;
@@ -370,7 +370,7 @@ fn literal_commands() {
         ("rg --files /tmp", "search"),
         ("rg symbol /tmp", "search"),
     ] {
-        let (action, path, _) = shell(line, Some("/".into())).unwrap();
+        let (action, path, _, _) = shell(line, Some("/".into())).unwrap();
         assert_eq!(action, kind);
         assert_eq!(path, Path::new("/tmp").canonicalize().unwrap());
     }

@@ -18,6 +18,57 @@ import release
 TAG = "py3-none-macosx_13_0_arm64"
 
 
+PROJECT = "https://github.com/Alphabetsoup16/umbra"
+DESCRIPTION = f"""# Umbra
+
+**Give your coding agent intuition about what comes next.**
+
+A test fails. Do you usually inspect the caller, change the implementation or check
+another test first? Umbra learns from the steps your coding agents take in Git
+projects. It compares each forecast with what actually happens, including whether
+a simple guess would have done better.
+
+In a managed project, Umbra can offer a short hint when a pattern consistently
+beats those simpler guesses. You can also keep it in shadow mode to measure
+predictions silently. Predictions never run commands or grant permissions.
+
+## Try it in a minute
+
+This wheel includes the native Rust CLI for **Apple Silicon Macs running macOS 13
+or later**. Use an arm64 Python. No Rust toolchain, model download or API key
+is required. Choose one installation method if you already use Homebrew.
+
+```sh
+python3 -m venv "$HOME/.local/share/umbra-cli"
+source "$HOME/.local/share/umbra-cli/bin/activate"
+python -m pip install --only-binary=:all: umbra-cli
+umbra demo
+```
+
+The demo uses sample data. Installation leaves your agent settings alone.
+
+## Connect an agent
+
+Run `umbra setup` to preview the changes for detected clients. Review the scope
+before running `umbra setup --apply`. Check the connection with
+`umbra doctor --setup`, then start a fresh agent session.
+
+- **Predict locally.** In a Git project, use `umbra predict --shadow` to keep
+  learning silent across managed projects in this data home.
+- **Understand a change.** Use `umbra why path/to/file` to trace recorded edits.
+- **Coordinate work.** Managed agents can reserve files and share approved checks
+  when they work on the same checkout.
+
+Prediction runs locally on demand. Connected hooks can retain local prompt
+excerpts, paths and checkpoints. Review the [trust guide]({PROJECT}/blob/main/TRUST.md)
+before connecting sensitive projects.
+
+[Setup, upgrades and removal]({PROJECT}/blob/main/docs/release.md#python-installation)
+· [How predictions work]({PROJECT}/blob/main/docs/predict.md)
+· [Report an issue]({PROJECT}/issues)
+"""
+
+
 def pack(binary, version, stage):
     data = binary.read_bytes()
     if subprocess.check_output(["lipo", "-archs", binary]).strip() != b"arm64":
@@ -33,14 +84,14 @@ def pack(binary, version, stage):
     info.mkdir(parents=True)
     (info / "METADATA").write_text(
         f"Metadata-Version: 2.4\nName: umbra-cli\nVersion: {version}\n"
-        "Summary: Local context and predictive assistance for coding agents\n"
+        "Summary: Learn how your coding agents work and predict their next steps locally.\n"
         "License-Expression: Apache-2.0\nLicense-File: LICENSE\n"
         "License-File: THIRD_PARTY_NOTICES.md\n"
-        "Project-URL: Source, https://github.com/Alphabetsoup16/umbra\n"
+        f"Project-URL: Source, {PROJECT}\n"
+        f"Project-URL: Documentation, {PROJECT}/blob/main/docs/guide.md\n"
+        f"Project-URL: Issues, {PROJECT}/issues\n"
         "Description-Content-Type: text/markdown\n\n"
-        "Native Umbra for Apple Silicon Macs running macOS 13 or later. "
-        "Installing this wheel enables no hooks. "
-        "[Installation and setup](https://github.com/Alphabetsoup16/umbra/blob/main/docs/release.md#python-installation)\n")
+        + DESCRIPTION)
     (info / "WHEEL").write_text(
         f"Wheel-Version: 1.0\nGenerator: umbra\nRoot-Is-Purelib: false\nTag: {TAG}\n")
     (info / "licenses").mkdir()

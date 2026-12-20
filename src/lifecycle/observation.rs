@@ -36,6 +36,7 @@ struct Target {
     repo: Option<crate::store::Scope>,
     signal: &'static str,
     file: Option<String>,
+    requested: Option<String>,
 }
 impl Turn<'_> {
     fn collectable(&self) -> bool {
@@ -148,6 +149,7 @@ impl Turn<'_> {
         if let Some(p) = workdir {
             base = absolute(base.as_deref(), p)
         }
+        let mut leading_read = None;
         let (signal, dir, file) = if kind == "shell" {
             let cmd = choice(args, COMMAND)??;
             if workdir.is_none()
@@ -169,9 +171,14 @@ impl Turn<'_> {
                     repo: None,
                     signal: "inspect",
                     file: None,
+                    requested: None,
                 });
             }
-            shell(cmd, base)?
+            let (signal, dir, file, leading) = shell(cmd, base)?;
+            if self.host == "codex" {
+                leading_read = leading;
+            }
+            (signal, dir, file)
         } else if let Some(p) = choice(
             args,
             &[
@@ -219,12 +226,34 @@ impl Turn<'_> {
             return None;
         }
         let repo = crate::store::Scope::at(&dir).ok();
-        let file = repo
-            .as_ref()
-            .zip(file.as_ref())
-            .and_then(|(r, p)| relative(&r.root, p))
-            .filter(|s| s.len() <= 160);
-        Some(Target { repo, signal, file })
+        let scoped = |p: &PathBuf| {
+            let root = &repo.as_ref()?.root;
+            relative(root, p).filter(|s| s.len() <= 160)
+        };
+        let mut file = file.as_ref().and_then(scoped);
+        let mut requested = None;
+        if let Some(first) = leading_read {
+            // Do not bind a path in a nested checkout to the enclosing one.
+            let parent = first.file.parent()?;
+            let same = parent
+                .ancestors()
+                .take_while(|p| *p != dir)
+                .all(|p| matches!(p.join(".git").try_exists(), Ok(false)));
+            if same {
+                if self.payload["tool_response"]["exit_code"].as_i64() == Some(0) {
+                    file = first.confirmed_on_success.as_ref().and_then(scoped);
+                }
+                if file.is_none() {
+                    requested = scoped(&first.file);
+                }
+            }
+        }
+        Some(Target {
+            repo,
+            signal,
+            file,
+            requested,
+        })
     }
     fn multi(&self) -> bool {
         self.payload["workspacePaths"]
@@ -481,10 +510,21 @@ impl Turn<'_> {
                 repo: Some(repo),
                 signal,
                 file,
+                requested,
             }) = target
             {
                 data["signal"] = json!(signal);
                 data["shell_read"] = json!(kind == "shell");
+                if self.host == "codex"
+                    && matches!(signal, "inspect" | "search")
+                    && let Some(Some(id)) = choice(p, &["tool_use_id", "tool_call_id", "call_id"])
+                    && id.len() <= 128
+                {
+                    data["call_id"] = json!(id);
+                }
+                if let Some(path) = requested {
+                    data["requested"] = json!(path);
+                }
                 if let Some(path) = file {
                     data["read"] = json!(path)
                 }

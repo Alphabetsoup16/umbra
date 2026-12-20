@@ -684,6 +684,44 @@ class Hooks(unittest.TestCase):
             storage.forget(db,b"p")
             self.assertEqual(storage.deliveries(db,b"other",now)["codex"]["received"],2)
 
+    def test_codex_compound_reads_keep_uncertain_operands_out_of_labels(self):
+        ids=iter(range(100))
+        def emit(cmd, result, identity=None):
+            self.cli("hook","codex","PostToolUse",payload=dict(
+                tool_use_id=identity or f"private-call-{next(ids)}",
+                cwd=str(self.cwd.parent),session_id="fixture",tool_name="exec_command",
+                tool_input=dict(cmd=cmd,workdir=str(self.cwd)),tool_response=result))
+        ok=dict(exit_code=0)
+        emit("cat calc.py",ok,"private-call-first")
+        emit("cat calc.py",ok,"private-call-first")
+        emit("sed -n '1,4p' calc.py && head -1 test_calc.py",ok)
+        emit("head -1 calc.py && cat test_calc.py",{})
+        emit("cat calc.py; head test_calc.py | tail -2",ok)
+        emit("cat calc.py | head",ok)
+        emit("cat calc.py && cat test_calc.py",dict(exit_code=1))
+        emit("cat calc.py test_calc.py; head calc.py",ok)
+        emit("cat calc.py && false; head test_calc.py",ok)
+        emit("cat test_calc.py; sed -n '1,3p' calc.py",ok)
+        emit("cd .; cat test_calc.py; cat calc.py",ok)
+        (self.cwd/"inner/.git").mkdir(parents=True)
+        (self.cwd/"inner/data.py").write_text("pass")
+        emit("cat inner/data.py; cat calc.py",ok)
+        with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
+            rows=[json.loads(r[0])["v3"] for r in db.execute(
+                "SELECT scores FROM episodes WHERE host='codex' ORDER BY rowid")]
+        self.assertEqual(len(rows),10)
+        self.assertNotIn("private-call",str(rows))
+        token=rows[0]["observed"]
+        self.assertEqual(rows[1]["observed"],token)
+        for i in (2,3,4,6):
+            self.assertEqual(rows[i]["requested"],token[0])
+        self.assertNotIn("requested",rows[5])
+        self.assertEqual(rows[7]["observed"],token)
+        self.assertIn("requested",rows[8])
+        self.assertNotIn("requested",rows[9])
+        self.assertFalse(any("observed" in r for r in rows[2:7]+rows[8:]))
+        self.assertNotIn("calc.py",str(rows))
+
     def test_codex_file_identity_is_distinct_from_search_focus(self):
         def shell(command,code=0):
             self.cli("hook","codex","PostToolUse",payload=dict(
