@@ -1,0 +1,51 @@
+name: Publish umbra-cli
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the checked wheel to PyPI
+        type: boolean
+        default: false
+permissions: {}
+concurrency: pypi-${{ github.ref }}
+jobs:
+  build:
+    if: github.repository == 'Alphabetsoup16/umbra' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build and test the native wheel
+        run: |
+          set -eu
+          test "$(uname -m)" = arm64
+          python3 -m venv "$RUNNER_TEMP/build"
+          source "$RUNNER_TEMP/build/bin/activate"
+          cat > "$RUNNER_TEMP/wheel.txt" <<'EOF'
+          wheel==0.46.3 --hash=sha256:4b399d56c9d9338230118d705d9737a2a468ccca63d5e813e2a4fc7815d8bc4d
+          packaging==26.0 --hash=sha256:b36f1fef9334a5588b4166f8bcd26a14e521f2b55e6b9de3aaa80d3ff7a37529
+          EOF
+          python -Im pip install --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/wheel.txt"
+          python -IB scripts/pypi.py "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: umbra-cli
+          path: ${{ runner.temp }}/dist/*.whl
+          if-no-files-found: error
+          retention-days: 3
+  publish:
+    needs: build
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: umbra-cli
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086

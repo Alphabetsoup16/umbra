@@ -281,12 +281,15 @@ fn targets(home: &Path, remove: bool) -> Result<Targets> {
     let mut out = Vec::new();
     let exe = std::env::current_exe()?.canonicalize()?;
     let local = home.join(".local/lib/umbra/umbra-native");
+    let wheel = home.join(".local/share/umbra-cli/bin/umbra");
     let brew = Path::new("/opt/homebrew/opt/umbra/bin/umbra");
     let stable = if brew.canonicalize().ok().as_ref() == Some(&exe) {
         brew
+    } else if exe == wheel && directory(home, wheel.parent().unwrap(), false)? {
+        &wheel
     } else {
         if !remove && (exe != local || !directory(home, local.parent().unwrap(), false)?) {
-            return Err("Install the executable in ~/.local/lib/umbra/umbra-native or use the reviewed Homebrew formula first.".into());
+            return Err("Install the executable in ~/.local/lib/umbra/umbra-native or use the reviewed Homebrew formula or dedicated PyPI environment first.".into());
         }
         &local
     };

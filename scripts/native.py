@@ -522,7 +522,8 @@ def build(lab, offline=False):
     if offline:
         env["CARGO_HOME"] = os.environ.get("CARGO_HOME", str(Path.home() / ".cargo"))
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join((
-        f"--remap-path-prefix={lab}=/build", f"--remap-path-prefix={ROOT}=/umbra"))
+        f"--remap-path-prefix={lab}=/build", f"--remap-path-prefix={ROOT}=/umbra",
+        f"--remap-path-prefix={env['CARGO_HOME']}=/cargo"))
     host = subprocess.check_output(["rustc", "--print", "host-tuple"], env=env, text=True).strip()
     if not offline:
         subprocess.run(["cargo", "fetch", "--locked", "--target", host], cwd=ROOT,

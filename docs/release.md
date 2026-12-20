@@ -89,3 +89,23 @@ GitHub settings stay with the original repository. Apply these controls again on
 | Automation | Keep Actions disabled unless a workflow has been reviewed. Before enabling, pin external actions to reviewed commits and use read-only permissions by default. |
 
 A contribution policy describes how to participate. GitHub enforces [pull request access](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/disabling-pull-requests). Issue forms guide reports and cannot prevent someone from submitting sensitive material.
+
+## Apple Silicon wheel
+
+The **Publish umbra-cli** workflow runs manually against a reviewed version tag in the public repository. Keep the publish checkbox clear for a rehearsal. The job checks the release manifest, version and Rust suite, then installs the wheel offline in a disposable home. It exercises permission rejection, preview, connection, reinstall, disconnection and uninstall. Only the Linux publishing job can request an identity token. Restrict the GitHub environment `pypi` to reviewed release tags and require a reviewer before enabling publication. Match that environment, the repository and `publish-pypi.yml` in the PyPI trusted publisher.
+
+To reproduce locally, use Python 3.11+ with the two pinned build dependencies in the workflow. Run `python -IB scripts/pypi.py ../wheel-candidate --offline` from a clean public checkout with the locked crates cached. The wheel ships the native executable, package metadata and licenses. No agent settings change on installation.
+
+### Python installation
+
+After the matching wheel is published, use a dedicated environment on Apple Silicon macOS 13+ with an arm64 Python. Do not mix this with another installation.
+
+```sh
+python3 -m venv "$HOME/.local/share/umbra-cli"
+source "$HOME/.local/share/umbra-cli/bin/activate"
+python -m pip install --only-binary=:all: umbra-cli
+umbra --version
+umbra setup
+```
+
+Review the preview before choosing `umbra setup --apply`. The stable environment path keeps hooks working after deactivation. Other environments can run local commands but cannot connect hooks. Upgrade in the activated environment with `python -m pip install --upgrade --only-binary=:all: umbra-cli`. Check `umbra doctor --setup` afterward. Before uninstalling, preview `umbra setup --remove`, disconnect with `umbra setup --remove --apply`, then run `python -m pip uninstall umbra-cli`.
