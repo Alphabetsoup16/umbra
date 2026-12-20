@@ -684,6 +684,26 @@ class Hooks(unittest.TestCase):
             storage.forget(db,b"p")
             self.assertEqual(storage.deliveries(db,b"other",now)["codex"]["received"],2)
 
+    def test_codex_file_identity_is_distinct_from_search_focus(self):
+        def shell(command,code=0):
+            self.cli("hook","codex","PostToolUse",payload=dict(
+                cwd=str(self.cwd.parent),session_id="fixture",tool_name="exec_command",
+                tool_input=dict(cmd=command,workdir=str(self.cwd)),tool_response=dict(exit_code=code)))
+        shell("sed -n '1,12p' calc.py")
+        shell("rg -n 'double' calc.py")
+        shell("cat calc.py other.py")
+        shell("tail -20 calc.py",1)
+        with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
+            records=[json.loads(row[0])['v3'] for row in db.execute(
+                "SELECT scores FROM episodes WHERE host='codex' ORDER BY rowid")]
+        self.assertEqual(len(records),3)
+        self.assertEqual(len(records[0]["observed"][0]),32)
+        self.assertEqual(records[1]["focus"],records[0]["observed"][0])
+        self.assertNotIn("observed",records[1])
+        self.assertNotIn("observed",records[2])
+        self.assertNotIn("calc.py",str(records))
+        self.assertNotIn("double",str(records))
+
     def test_outside_repo_tool_routes_only_observed_categories(self):
         outside=str(self.cwd.parent)
         def shell(command,**args):

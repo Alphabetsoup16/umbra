@@ -4,8 +4,8 @@ Use the existing Umbra CLI from Hermes. No background worker or model is require
 
 ## Standalone
 
-1. Copy the `hermes-umbra` directory to the selected Hermes profile's `plugins` directory.
-2. Create a private `umbra.json` in the profile root (`$HERMES_HOME`, default `~/.hermes`). Use mode 0600, absolute real Git checkout roots and short aliases.
+1. Create a private `umbra.json` in the profile root (`$HERMES_HOME`, default `~/.hermes`). Use mode 0600, absolute real Git checkout roots and short aliases.
+2. Run `umbra setup` to review the detected locations. Use `umbra setup --apply` to install the adapter in configured profiles. Setup skips profiles with an embedded `workspace-evidence` integration and never creates repository aliases.
 3. Enable the plugin and toolset `hermes-umbra` in that profile. Start a new session. Ask where a symbol is defined in the named alias.
 
 ```json
@@ -26,6 +26,7 @@ The optional [Umbra panel](umbra/) works without the agent tools. It has no mode
 
 1. Check that `umbra predict --dashboard --json` returns schema 1. Use the native binary from the same reviewed source revision. An older release may not support this command.
 2. Copy the entire `integrations/hermes/umbra` directory into the local profile's `plugins` directory. Enable the `umbra` plugin in that profile and restart its gateway and Desktop.
+2. Run `umbra setup` to review the detected locations. Use `umbra setup --apply` to install the adapter in configured profiles. Setup skips profiles with an embedded `workspace-evidence` integration and never creates repository aliases.
 3. Enable Umbra under Capabilities → Plugins. Select **Open Umbra** in the command palette. Use **Refresh** for a new snapshot. A cold start with no history needs no setup beyond connecting an agent.
 
 The backend supports a standalone native installation and the standard Homebrew prefixes. It deliberately ignores workspace executables and custom data homes. It uses only the local Hermes runtime and CLI. To remove the panel, disable both halves and remove the profile's `plugins/umbra` directory. The separately installed `hermes-umbra` tool adapter and Umbra data remain in place.
@@ -39,3 +40,7 @@ The backend supports a standalone native installation and the standard Homebrew 
 - **Performance** reports how many additional actions the selector anticipated compared with repeating the last action, and how many actual changes it caught. Compare the model rows on the same graded trials. Offline replay has separate denominators.
 
 Check outcomes cover all projects for a client. A passing check cannot establish that a particular checkpoint was covered. See the [report contract](../../docs/predict.md#desktop-report).
+
+## File observations
+
+The adapter batches up to 16 operations at turn end. A verified source excerpt or diff with an explicit matching path can count as a read. A file-scoped symbol lookup records search focus separately. The collector checks tracked source paths and stores only project-keyed references in Predict. A directory listing or an ambiguous match provides no file attribution.

@@ -1029,3 +1029,38 @@ test("conflicting history identities still roll back the entire batch", t => {
     assert.equal(db.prepare("SELECT count(*) AS n FROM edit_provenance").get().n,0);
   } finally { db.close(); }
 });
+
+test("setup discovers custom clients and configured Hermes profiles without granting repositories", t => {
+  const HOME = realpathSync(mkdtempSync(path.join(os.tmpdir(), "umbra-profiles-")));
+  t.after(() => rmSync(HOME, { recursive:true, force:true }));
+  installFixture(HOME);
+  const env = {HOME, UMBRA_LAB:HOME, CODEX_HOME:path.join(HOME,"clients/codex"),
+    CLAUDE_CONFIG_DIR:path.join(HOME,"clients/claude"), HERMES_HOME:path.join(HOME,"clients/hermes")};
+  const run = (...args) => spawnSync(path.join(HOME,".local/lib/umbra/umbra-native"),args,{env,encoding:"utf8"});
+  const profile=path.join(env.HERMES_HOME,"profiles/research");
+  const embedded=path.join(env.HERMES_HOME,"profiles/mac/plugins/workspace-evidence");
+  for (const dir of [profile,embedded,env.CODEX_HOME,env.CLAUDE_CONFIG_DIR]) mkdirSync(dir,{recursive:true});
+  const config=path.join(profile,"umbra.json");
+  const plugin=path.join(profile,"plugins/hermes-umbra/__init__.py");
+  const settings=JSON.stringify({repositories:{sample:path.join(HOME,"sample")}});
+  writeFileSync(config,settings,{mode:0o600});
+  const custom=env.CODEX_HOME;
+  env.CODEX_HOME=path.join(HOME,"../unsafe");
+  assert.notEqual(run("setup","--apply").status,0);
+  env.CODEX_HOME=custom;
+  const preview=run("setup");
+  assert.equal(preview.status,0,preview.stderr);
+  assert.match(preview.stdout,/existing host integration/);
+  assert.ok(!existsSync(plugin));
+  const apply=run("setup","--apply");
+  assert.equal(apply.status,0,apply.stderr);
+  assert.ok(existsSync(plugin) && existsSync(path.join(custom,"hooks.json")));
+  assert.ok(existsSync(path.join(env.CLAUDE_CONFIG_DIR,"settings.json")));
+  assert.ok(!existsSync(path.join(HOME,".codex")));
+  assert.ok(!existsSync(path.join(env.HERMES_HOME,"plugins/hermes-umbra")));
+  assert.ok(!existsSync(path.join(embedded,"../hermes-umbra")));
+  assert.match(run("doctor","--setup").stdout,/Already current/);
+  assert.equal(run("setup","--remove","--apply").status,0);
+  assert.equal(readFileSync(config,"utf8"),settings);
+  assert.ok(!existsSync(plugin));
+});

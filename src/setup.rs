@@ -276,6 +276,116 @@ struct Targets {
     active: Vec<(PathBuf, Template)>,
     absent: std::collections::BTreeSet<PathBuf>,
 }
+fn client_home(home: &Path, var: &str, default: &str) -> Result<PathBuf> {
+    let Some(value) = std::env::var_os(var).filter(|v| !v.is_empty()) else {
+        return Ok(home.join(default));
+    };
+    let path = PathBuf::from(value);
+    if !path.starts_with(home)
+        || path == home
+        || path
+            .components()
+            .any(|p| p == std::path::Component::ParentDir)
+        || path
+            .to_str()
+            .is_none_or(|p| p.chars().any(char::is_control))
+    {
+        return Err(
+            format!("Review {var}. Use an absolute client directory under your home.").into(),
+        );
+    }
+    Ok(path)
+}
+
+fn hermes(home: &Path, remove: bool, out: &mut Vec<(PathBuf, Template)>) -> Result<()> {
+    let root = client_home(home, "HERMES_HOME", ".hermes")?;
+    if !directory(home, &root, false)? {
+        return Ok(());
+    }
+    let mut profiles = vec![root.clone()];
+    let dir = root.join("profiles");
+    if directory(home, &dir, false)? {
+        for item in fs::read_dir(dir)?.take(64) {
+            let item = item?;
+            if item.file_type()?.is_dir()
+                && item.file_name().to_str().is_some_and(|name| {
+                    !name.starts_with('.') && !name.chars().any(char::is_control)
+                })
+            {
+                profiles.push(item.path());
+            }
+        }
+    }
+    profiles.sort();
+    for profile in profiles {
+        if !directory(home, &profile, false)? {
+            continue;
+        }
+        if directory(home, &profile.join("plugins/workspace-evidence"), false)? {
+            println!(
+                "Hermes {} · existing host integration, skipping standalone hooks",
+                profile.display()
+            );
+            continue;
+        }
+        let dest = profile.join("plugins/hermes-umbra");
+        let config = profile.join("umbra.json");
+        if !remove {
+            let Some(settings) = read(home, &config)? else {
+                println!(
+                    "Hermes {} · add a private umbra.json with approved repositories to connect",
+                    profile.display()
+                );
+                continue;
+            };
+            if settings.mode != 0o600
+                || settings.text.len() > 16384
+                || serde_json::from_str::<V>(&settings.text)?["repositories"]
+                    .as_object()
+                    .is_none_or(|r| {
+                        r.is_empty()
+                            || r.iter().any(|(alias, v)| {
+                                alias.is_empty()
+                                    || alias.len() > 64
+                                    || !alias
+                                        .bytes()
+                                        .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+                                    || alias.starts_with(['.', '-'])
+                                    || !v.as_str().is_some_and(|s| Path::new(s).is_absolute())
+                            })
+                    })
+            {
+                return Err(format!(
+                    "Review private Hermes repository aliases in {}",
+                    config.display()
+                )
+                .into());
+            }
+            println!(
+                "Detected Hermes {} · enable hermes-umbra in this profile after setup",
+                profile.display()
+            );
+        }
+        for (name, text) in [
+            (
+                "__init__.py",
+                include_str!("../integrations/hermes/hermes-umbra/__init__.py"),
+            ),
+            (
+                "lessons.py",
+                include_str!("../integrations/hermes/hermes-umbra/lessons.py"),
+            ),
+            (
+                "plugin.yaml",
+                include_str!("../integrations/hermes/hermes-umbra/plugin.yaml"),
+            ),
+        ] {
+            out.push((dest.join(name), Template::Text(text.into())));
+        }
+    }
+    Ok(())
+}
+
 fn targets(home: &Path, remove: bool) -> Result<Targets> {
     let mut absent = std::collections::BTreeSet::new();
     let mut out = Vec::new();
@@ -324,13 +434,18 @@ fn targets(home: &Path, remove: bool) -> Result<Targets> {
             include_str!("../integrations/claude/hooks.json"),
         ),
     ] {
-        let present = directory(home, &home.join(base), false)?;
+        let config = match host {
+            "codex" => client_home(home, "CODEX_HOME", base)?,
+            "claude" => client_home(home, "CLAUDE_CONFIG_DIR", base)?,
+            _ => home.join(base),
+        };
+        let present = directory(home, &config, false)?;
         let start = out.len();
         if present && !remove {
-            println!("Detected {host}")
+            println!("Detected {host} {}", config.display())
         }
         let ag = host == "antigravity";
-        let dir = home.join(if ag { AG } else { base });
+        let dir = if ag { home.join(AG) } else { config };
         out.push((
             dir.join(settings),
             Template::Hooks(template, if ag { "umbra" } else { "hooks" }),
@@ -354,6 +469,11 @@ fn targets(home: &Path, remove: bool) -> Result<Targets> {
         if !present {
             absent.extend(out.drain(start..).map(|(path, _)| path));
         }
+    }
+    hermes(home, remove, &mut out)?;
+    let mut unique = std::collections::BTreeSet::new();
+    if out.iter().any(|(p, _)| !unique.insert(p)) {
+        return Err("Overlapping client configuration paths".into());
     }
     Ok(Targets {
         active: out,

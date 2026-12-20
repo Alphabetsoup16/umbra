@@ -20,6 +20,30 @@ pub(super) fn absolute(base: Option<&Path>, p: &str) -> Option<PathBuf> {
         Some(base?.join(p))
     }
 }
+// Parse only a complete literal single-file read. Never run or expand shell text.
+fn literal_read(line: &str, base: &Path) -> Option<(&'static str, PathBuf)> {
+    use std::sync::LazyLock;
+    static READ: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r#"^(?:cat(?: -n)?|less|(?:head|tail)(?: -(?:n *[+]?)?[0-9]+)?"#,
+            r#"|sed -n (?:'[0-9]+(?:,[0-9$]+)?p'|"[0-9]+(?:,[0-9$]+)?p"|[0-9]+(?:,[0-9]+)?p)"#,
+            r#"|(?:rg|grep)(?: -[inFw]+)* +(?:'[a-zA-Z0-9_. |:-]+'|"[a-zA-Z0-9_. |:-]+"|[a-zA-Z0-9_.]+))"#,
+            r#" +(?:-- +)?(?:'([a-zA-Z0-9_./ -]+)'|"([a-zA-Z0-9_./ -]+)"|([a-zA-Z0-9_./-]+))$"#,
+        )).expect("literal read")
+    });
+    let m = READ.captures(line)?;
+    let path = (1..=3).find_map(|i| m.get(i))?.as_str();
+    if path.starts_with('-') || path.split('/').any(|part| part == "..") {
+        return None;
+    }
+    let file = base.join(path);
+    let kind = if line.starts_with("rg ") || line.starts_with("grep ") {
+        "search"
+    } else {
+        "inspect"
+    };
+    (file.canonicalize().ok()? == file && file.is_file()).then_some((kind, file))
+}
 pub(super) fn shell(
     line: &str,
     mut base: Option<PathBuf>,
@@ -57,6 +81,9 @@ pub(super) fn shell(
     {
         return None;
     }
+    if let Some((kind, file)) = literal_read(line, &base) {
+        return Some((kind, file.parent()?.to_owned(), Some(file)));
+    }
     let mut inspected = None;
     if Regex::new(r#"(?:^|\s)["']?(?:/|~/|\.\./)"#)
         .ok()?
@@ -83,17 +110,13 @@ pub(super) fn shell(
             return None;
         }
         base = file.parent()?.to_owned();
-        inspected = Some(file);
-    } else if let Some(m) =
-        Regex::new(r"^(?:cat|head|tail|less) +([a-zA-Z0-9_][a-zA-Z0-9_./-]{0,159})$")
-            .ok()?
-            .captures(line)
-    {
-        let file = base.join(&m[1]);
-        if file.is_file() && file.canonicalize().ok()? == file {
-            base = file.parent()?.to_owned();
-            inspected = Some(file)
+        if matches!(
+            line.split_whitespace().next(),
+            Some("cat" | "less" | "head" | "tail")
+        ) {
+            return None;
         }
+        inspected = Some(file);
     }
     for (pattern, signal) in [
         (

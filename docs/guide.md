@@ -29,7 +29,7 @@ In a new session ask “Check my Umbra setup without changing it.” Review the 
 
 ### Host integration
 
-Read [privacy and removal](privacy.md) first. The installer detects clients by their directories at `~/.codex`, `~/.gemini/config` and `~/.claude`. If none exist, setup offers only the launcher. Initialize a missing client and rerun the preview to add it later.
+Read [privacy and removal](privacy.md) first. The installer checks `~/.codex`, `~/.gemini/config`, `~/.claude`, and `~/.hermes` including named profiles. The preview shows detected locations. Set `CODEX_HOME`, `CLAUDE_CONFIG_DIR` or `HERMES_HOME` to select a custom absolute configuration directory under your home. Use the same environment for setup, checks and removal. If no client is configured, setup offers only the launcher. Initialize a missing client and rerun the preview to add it later.
 
 **Preview** from the stable installation path. The examples below use a manual installation. With Homebrew, substitute `/opt/homebrew/opt/umbra/bin/umbra` for `~/.local/lib/umbra/umbra-native`. This lists intended changes without writing files.
 

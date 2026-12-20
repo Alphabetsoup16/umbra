@@ -115,6 +115,28 @@ with tempfile.TemporaryDirectory() as tmp:
         assert report["collection"]["hermes"]["coverage"]=="observed",report
         assert report["collection"]["hermes"]["tool"]==2
         assert b"SENTINEL" not in store.read_bytes()
+        import sqlite3
+        start("s","t",5,"Review compute in demo")
+        args={"repo":"demo","path":"compute.py"}
+        observe("repo_evidence","s","t",5,args=args,result={**args,"excerpt":"PRIVATE_TEXT"})
+        observe("repo_symbol","s","t",5,args=args,result={"repo":"demo","matches":[{"path":"compute.py"}]})
+        stop("s","t",5)
+        with sqlite3.connect(store) as db:
+            receipts=[json.loads(s)["v3"] for s, in db.execute("select scores from episodes where host='hermes'")]
+        token=next(r["observed"][0] for r in receipts if r.get("observed"))
+        assert len(token)==32 and any(r.get("focus")==token and not r.get("observed") for r in receipts)
+        assert "compute.py" not in str(receipts) and "PRIVATE_TEXT" not in str(receipts)
+        for path in ("../compute.py","/compute.py","compute.py"):
+            events=[]
+            mod.observe_tool(events,"repo_evidence",dict(args,path=path),dict(args,path="other.py",excerpt="text"))
+            assert len(events[0])==2
+        start("s","t",6,"Review compute in demo")
+        for path in ("untracked.py","credentials.py","sensitive.env","../file.py"):
+            entry={"repo":"demo","path":path}
+            observe("repo_evidence","s","t",6,args=entry,result={**entry,"excerpt":"PRIVATE_TEXT"})
+        stop("s","t",6)
+        with sqlite3.connect(store) as db:
+            assert db.execute("select count(*) from episodes where host='hermes' and json_array_length(scores,'$.v3.observed')=1").fetchone()[0]==1
     result=call("umbra_status")
     assert result["checkpoint"]["host"]=="hermes" and result["activity"][0]["state"]=="idle",result
     assert "SENTINEL" not in json.dumps(result)

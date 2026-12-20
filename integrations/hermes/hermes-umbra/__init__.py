@@ -18,12 +18,25 @@ _ENV = {"HOME": str(_HOME), "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/
         "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
 
 
-def observe_tool(events, name):
+def observe_tool(events, name, args=None, result=None):
     # Coalesce bursts and piggyback on Stop instead of starting a CLI per read.
     label = {"umbra_search":"search", "repo_map":"search", "repo_symbol":"search",
              "repo_evidence":"inspect", "umbra_why":"inspect", "verify_patch":"attempt"}.get(name)
     if label and len(events)<16:
         item=[int(time.time()),label]
+        # Only a successful read with a matching explicit path is evidence.
+        if isinstance(args,dict) and isinstance(result,dict) and args.get("repo")==result.get("repo"):
+            path=args.get("path")
+            direct=(name=="repo_evidence" and result.get("path")==path
+                    and any(isinstance(result.get(k),str) and result[k] for k in ("excerpt","diff")))
+            hits=result.get("matches")
+            focused=(name=="repo_symbol" and isinstance(hits,list) and bool(hits)
+                     and all(isinstance(hit,dict) and hit.get("path")==path for hit in hits))
+            if ((direct or focused) and args.get("repo") and not result.get("error")
+                    and result.get("success") is not False and isinstance(path,str)
+                    and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,159}",path)
+                    and all(part and not part.startswith(".") for part in path.split("/"))):
+                item.append(path)
         if not events or item!=events[-1]:
             events.append(item)
 
@@ -249,7 +262,7 @@ def register(ctx):
         with lock:
             item=active.get((session_id,task_id,turn_id))
             if item and aliases and all(alias==item[0] for alias in aliases):
-                observe_tool(item[1],tool_name)
+                observe_tool(item[1],tool_name,args,result)
 
     def finish(session_id,task_id,turn_id,**kwargs):
         with lock:

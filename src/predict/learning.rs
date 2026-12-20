@@ -533,6 +533,11 @@ impl Frame<'_> {
             {
                 v["observed"] = json!([target]);
             }
+            if action == "search"
+                && let Some(focus) = e["focus"].as_str()
+            {
+                v["focus"] = json!(focus);
+            }
             if let Some(profiles) = e.get("passed_profiles") {
                 v["passed_profiles"] = profiles.clone();
             }

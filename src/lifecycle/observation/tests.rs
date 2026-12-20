@@ -132,6 +132,41 @@ fn named_turns_are_scored_before_tools_and_closed_outside_git() -> Result<()> {
     let (_, dir, observed) = shell("cat sample/a.txt", Some(workspace.to_owned())).unwrap();
     assert_eq!(dir, repo);
     assert_eq!(observed, Some(probe));
+    let source = repo.join("sample.rs");
+    fs::write(&source, "fn main() {}")?;
+    for command in [
+        "head -n 12 sample.rs",
+        "tail -30 ./sample.rs",
+        "sed -n '2,8p' sample.rs",
+        "cat -- sample.rs",
+        "sed -n '1,$p' sample.rs",
+    ] {
+        assert_eq!(
+            shell(command, Some(repo.clone())).unwrap().2.as_ref(),
+            Some(&source),
+            "{command}"
+        );
+    }
+    let (kind, _, focused) = shell("rg -n 'hello|world' sample.rs", Some(repo.clone())).unwrap();
+    assert_eq!(kind, "search");
+    assert_eq!(focused.as_deref(), Some(source.as_path()));
+    std::os::unix::fs::symlink(&source, repo.join("alias.rs"))?;
+    for command in [
+        "cat sample.rs a.txt",
+        "sed -n '2w out' sample.rs",
+        "cat alias.rs",
+        "cat sample.rs; cat a.txt",
+        "cat sample.rs | head",
+        "cat $FILE",
+        "head -n 2 ../sample/sample.rs",
+    ] {
+        assert!(
+            shell(command, Some(repo.clone()))
+                .and_then(|v| v.2)
+                .is_none(),
+            "{command}"
+        );
+    }
     let scope = crate::store::Scope::at(&repo)?;
     let db = crate::store::open(&home, "live", uid())?;
     db.execute(

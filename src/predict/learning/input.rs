@@ -155,6 +155,32 @@ fn eligible(p: &str) -> bool {
         && crate::navigation::source(p)
         && !p.split('/').any(|x| matches!(x, "" | "." | ".."))
 }
+// Stop supplies at most 16 references. Check the index once before the write lock.
+fn batch_targets(root: &Path, project: &[u8], signals: &V) -> Result<BTreeMap<String, String>> {
+    let mut args = vec!["--literal-pathspecs", "ls-files", "--stage", "-z", "--"];
+    let offset = args.len();
+    for item in arr(signals).iter().take(16) {
+        let path = s(&item[2]);
+        if arr(item).len() == 3 && matches!(s(&item[1]), "inspect" | "search") && eligible(path) {
+            args.push(path);
+        }
+    }
+    let mut found = BTreeMap::new();
+    if args.len() > offset
+        && let Ok(index) = store::git(root, &args)
+    {
+        for entry in index.split_terminator('\0') {
+            if let Some((meta, path)) = entry.split_once('\t')
+                && (meta.starts_with("100644 ") || meta.starts_with("100755 "))
+                && meta.ends_with(" 0")
+                && args[offset..].contains(&path)
+            {
+                found.insert(path.to_owned(), id(project, &[path])?);
+            }
+        }
+    }
+    Ok(found)
+}
 fn lang(path: &str) -> &'static str {
     match path.rsplit('.').next() {
         Some("py") => "python",
@@ -459,7 +485,7 @@ fn record(
             if !matches!(action, "search" | "inspect" | "attempt") {
                 return Ok(None);
             }
-            if action == "inspect" {
+            if matches!(action, "inspect" | "search") {
                 operand = payload["read"].as_str().map(str::to_owned);
             }
             json!(action)
@@ -526,12 +552,23 @@ fn record(
     // This key joins only the exposure marker, never revision-specific evidence.
     e["worktree"] = json!(worktree(&project, scope)?);
     if let Some(path) = operand.filter(|p| eligible(p)) {
-        e["target"] = json!(id(&project, &[&path])?);
+        let field = if e["action"] == "search" {
+            "focus"
+        } else {
+            "target"
+        };
+        e[field] = json!(id(&project, &[&path])?);
     }
     prepare(&scope.root, &project, payload, hints, &mut e)?;
     if event == "PostToolUse" && arr(&e["edits"]).is_empty() {
         return Ok(None);
     }
+    let batch = event == "Stop" && host == "hermes" && payload["signals"].is_array();
+    let targets = if batch {
+        batch_targets(&scope.root, &project, &payload["signals"])?
+    } else {
+        BTreeMap::new()
+    };
     // Never hold a writer lock across Git. Recheck pause and invalidation at the write boundary.
     // Only observation writers may wait for a short concurrent report.
     conn.busy_timeout(std::time::Duration::from_millis(80))?;
@@ -564,7 +601,8 @@ fn record(
     };
     let mut accepted = 0;
     let mut rejected = 0;
-    let batch = event == "Stop" && host == "hermes" && payload["signals"].is_array();
+
+    let mut opened = t;
     if batch || event == "PreInvocation" {
         let active = db
             .query_row(
@@ -586,6 +624,7 @@ fn record(
             let Some((seen, _, _, _)) = active else {
                 return Ok(None);
             };
+            opened = seen;
             let signals = arr(&payload["signals"]);
             // An entirely stale batch belongs to an older client. It cannot
             // close a newer open turn, even on the same session and task.
@@ -622,7 +661,13 @@ fn record(
     }
     if batch {
         for item in arr(&payload["signals"]).iter().take(16) {
-            if arr(item).len() == 2
+            if (arr(item).len() == 2
+                || (arr(item).len() == 3
+                    && item[2].is_string()
+                    && matches!(s(&item[1]), "inspect" | "search")))
+                && item[0]
+                    .as_i64()
+                    .is_some_and(|at| (opened..=t).contains(&at))
                 && age(t, &item[0], 3600)
                 && matches!(s(&item[1]), "search" | "inspect" | "attempt")
             {
@@ -630,8 +675,16 @@ fn record(
                     t: n(&item[0]),
                     ..frame
                 };
-                let signal = json!({"worktree":e["worktree"],"action":item[1],"route":"batch","needs":[],"edits":[],"refs":[],"preferences":[]});
+                let mut signal = json!({"worktree":e["worktree"],"action":item[1],"route":"batch","needs":[],"edits":[],"refs":[],"preferences":[]});
+                if let Some(token) = targets.get(s(&item[2])) {
+                    signal[if item[1] == "inspect" {
+                        "target"
+                    } else {
+                        "focus"
+                    }] = json!(token);
+                }
                 if sub.step(&actor, &signal, false)?.is_some() {
+                    opened = n(&item[0]);
                     accepted += 1;
                     continue;
                 }
