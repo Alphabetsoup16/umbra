@@ -46,9 +46,9 @@ umbra --version
 
 If Homebrew reports an **untrusted tap**, review the [formula](https://github.com/Alphabetsoup16/homebrew-tap/blob/main/Formula/umbra.rb). If you trust it, run `brew trust --formula alphabetsoup16/tap/umbra` and repeat the install. This limits trust to Umbra.
 
-The published package reports `umbra 0.26.0`. Building this branch gives you `umbra 0.37.0` with [shadow comparisons for action changes, preferences, check outcomes and timing](docs/predict.md#frozen-public-gru). The [Compact model card](MODEL_CARD.md) covers the embedded weights, limits and evaluation. Try `umbra demo` before connecting any clients. Prefer a manual build? The [v0.26.0 release](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.26.0) includes the source ZIP, SHA-256 checksum and build instructions.
+The Homebrew formula reports `umbra 0.26.0`. Building this branch gives you `umbra 0.37.1` with [shadow comparisons for action changes, preferences, check outcomes and timing](docs/predict.md#frozen-public-gru). The [Compact model card](MODEL_CARD.md) covers the embedded weights, limits and evaluation. Try `umbra demo` before connecting any clients. Prefer a manual build? The [v0.26.0 release](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.26.0) includes the source ZIP, SHA-256 checksum and build instructions.
 
-The [Apple Silicon Python wheel](docs/release.md#python-installation) is staged for release. Use Homebrew until the matching wheel is published.
+For Python environments on Apple Silicon, see [installing umbra-cli from PyPI](docs/release.md#python-installation). Choose one installation method.
 
 ### Upgrade an existing installation
 

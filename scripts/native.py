@@ -515,7 +515,7 @@ def integration(binary, lab):
 
 
 
-def build(lab, offline=False):
+def build(lab, offline=False, *, portable=False):
     target = lab / "target"
     env = dict(os.environ, CARGO_HOME=str(lab / "cargo"), CARGO_TARGET_DIR=str(target),
                CARGO_INCREMENTAL="0", CARGO_NET_OFFLINE="true", CARGO_BUILD_JOBS="2")
@@ -528,8 +528,9 @@ def build(lab, offline=False):
     if not offline:
         subprocess.run(["cargo", "fetch", "--locked", "--target", host], cwd=ROOT,
                        env=dict(env, CARGO_NET_OFFLINE="false"), check=True)
-    for command in ("fmt --check", "clippy --frozen --all-targets -- -D warnings",
-                    "test --frozen", "build --frozen --release"):
+    features = " --features portable-sqlite" if portable else ""
+    for command in ("fmt --check", f"clippy --frozen --all-targets{features} -- -D warnings",
+                    f"test --frozen{features}", f"build --frozen --release{features}"):
         subprocess.run(["cargo", *command.split()], cwd=ROOT, env=env, check=True)
     return target / "release/umbra-native"
 

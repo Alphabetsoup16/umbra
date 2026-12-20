@@ -24,6 +24,8 @@ def pack(binary, version, stage):
         raise ValueError("Expected Apple Silicon")
     if b"minos 13.0\n" not in subprocess.check_output(["otool", "-l", binary]):
         raise ValueError("Expected macOS deployment target 13.0")
+    if b"libsqlite3" in subprocess.check_output(["otool", "-L", binary]):
+        raise ValueError("Wheel must not depend on the host SQLite version")
     release.inspect("umbra", data)
     dist = "umbra_cli-" + version
     tree = stage / "wheel"
@@ -114,7 +116,7 @@ def main():
     os.environ.update(MACOSX_DEPLOYMENT_TARGET="13.0",UMBRA_LAB="1")
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp).resolve()
-        binary = native.build(stage,args.offline)
+        binary = native.build(stage,args.offline,portable=True)
         wheel = pack(binary,version,stage)
         smoke(wheel,version,stage/"test home")
         args.output.mkdir()

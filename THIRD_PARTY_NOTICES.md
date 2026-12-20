@@ -56,6 +56,8 @@ SOFTWARE.
 
 ### libsqlite3-sys, rusqlite
 
+The Apple Silicon wheel includes the public domain SQLite library from the locked libsqlite3-sys crate.
+
 ```text
 Copyright (c) 2014 The rusqlite developers
 
