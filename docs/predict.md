@@ -457,3 +457,7 @@ The trial handles simple Python, Go, JavaScript and Rust functions. It caps the 
 Measure savings by running the same task twice from a clean state. Count the first lookup, source inspection, ambiguity checks, follow-up batches, and the full request and reply size. Compare final locations with an independent answer key. Report protected files separately and never reopen them to fill a gap. These measurements do not establish that a human or an agent will use a proposed file.
 
 The version 1 evidence packet has a receipt and a list of single-line declaration locations. The receipt binds the query, path filter, checkout, branch, commit, scanned working file contents and locations. An unborn branch, an unavailable repository identity or a revision change during discovery suppresses the packet. Recompute before reuse and discard on mismatch. This is a freshness check for a bounded scan, not an atomic filesystem snapshot or permission to read, write or run anything.
+
+### Comparing later sessions
+
+In a sufficiently populated recovery replay, `personalized_rank` compares the last check receipt with a prepared location when they disagree. Each development session gets one majority vote. At least 12 timely outcomes across three sessions and 75% agreement are required. The choice freezes before scoring later sessions. Unknown outcomes count toward offers but never as hits. Gains and losses use receipt-only lookup as the reference. This measures agent behavior and never writes a user preference or sends a hint.

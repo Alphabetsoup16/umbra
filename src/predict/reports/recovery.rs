@@ -29,16 +29,85 @@ fn score(rows: &[&Case], order: &[i64]) -> V {
     counts["net"] = json!(n(&counts["matched"]) - 2 * n(&counts["wrong"]));
     counts
 }
+// One equal vote per development session. A long run cannot outweigh
+// the rest of the project. No observations leave this project/host/profile.
+fn pair_hit(row: &Case) -> Option<i64> {
+    if row.mask != 3 || row.same {
+        return None;
+    }
+    match row.label {
+        Some((hit @ 0..=2, 5..=60)) => Some(hit),
+        _ => None,
+    }
+}
+
+fn personalized(dev: &[&Case], test: &[&Case]) -> V {
+    let mut votes = Map::new();
+    let mut support = 0;
+    for row in dev {
+        if let Some(hit) = pair_hit(row) {
+            support += 1;
+            let tally = votes.entry(row.sid).or_insert([0_usize; 3]);
+            tally[hit as usize] += 1;
+        }
+    }
+    let mut wins = [0_usize; 3];
+    for counts in votes.values() {
+        let total = counts.iter().sum::<usize>();
+        let winner = (1..=2).find(|&i| counts[i] * 2 > total).unwrap_or(0);
+        wins[winner] += 1;
+    }
+    let selected = if support >= CASES && votes.len() >= SESSIONS {
+        (1..=2).find(|&i| wins[i] * 4 >= 3 * votes.len())
+    } else {
+        None
+    };
+    let mut results = json!({"eligible":0,"unknown":0,"graded":0,"offered":0,"hits":0,
+        "receipt_hits":0,"prepared_hits":0,"gained":0,"lost":0});
+    for row in test {
+        if row.mask != 3 || row.same {
+            continue;
+        }
+        inc(&mut results, "eligible");
+        if selected.is_some() {
+            inc(&mut results, "offered");
+        }
+        let Some(hit) = pair_hit(row) else {
+            inc(&mut results, "unknown");
+            continue;
+        };
+        inc(&mut results, "graded");
+        if hit == 1 {
+            inc(&mut results, "receipt_hits");
+        }
+        if hit == 2 {
+            inc(&mut results, "prepared_hits");
+        }
+        if let Some(choice) = selected {
+            if hit == choice as i64 {
+                inc(&mut results, "hits");
+            }
+            if choice == 2 && hit == 2 {
+                inc(&mut results, "gained");
+            }
+            if choice == 2 && hit == 1 {
+                inc(&mut results, "lost");
+            }
+        }
+    }
+    json!({"development":{"sessions":votes.len(),"graded":support,"receipt":wins[1],
+        "prepared":wins[2],"undecided":wins[0]},"choice":match selected {
+            Some(1)=>"receipt",Some(2)=>"prepared",_=>"abstain"
+        },"holdout":results,"sent":0,"automatic_promotion":false})
+}
+
 // Estimate whether one location preserves the evidence available from two.
 // Only distinct, timely, resolved pairs inform the frozen choice.
 fn width(dev: &[&Case], test: &[&Case]) -> V {
     let mut sessions = Set::new();
     let (mut support, mut common) = (0, 3);
     for row in dev {
-        if row.mask == 3
-            && !row.same
-            && let Some((hit @ 0..=2, 5..=60)) = row.label
-        {
+        if let Some(hit) = pair_hit(row) {
             sessions.insert(row.sid);
             support += 1;
             common &= hit;
@@ -101,6 +170,7 @@ fn compare(rows: &[Case], starts: &Map<&str, i64>) -> V {
         return out;
     }
     out["evidence_width"] = width(&dev, &test);
+    out["personalized_rank"] = personalized(&dev, &test);
     let mut known = Map::new();
     let mut best = (i64::MAX, usize::MAX, i64::MAX);
     let mut winner = ("silent", &[] as &[i64]);
@@ -356,6 +426,33 @@ mod width_tests {
         let neither = failure("d", 0);
         dev.push(&neither);
         assert_eq!(width(&dev, &[])["on_disagreement"], "pair");
+    }
+
+    #[test]
+    fn ranking_weights_sessions_and_freezes_before_evaluation() {
+        let rows = [
+            failure("long", 1),
+            failure("x", 2),
+            failure("y", 2),
+            failure("z", 2),
+        ];
+        let mut dev = vec![&rows[0]; 40];
+        dev.extend(rows[1..].iter());
+        let mut unknown = failure("new", 1);
+        unknown.label = None;
+        let test = [failure("p", 1), failure("q", 2), failure("r", 0), unknown];
+        let result = personalized(&dev, &test.iter().collect::<Vec<_>>());
+        assert_eq!(result["choice"], "prepared");
+        assert_eq!(
+            result["holdout"],
+            json!({"eligible":4,"unknown":1,"graded":3,
+            "offered":4,"hits":1,"receipt_hits":1,"prepared_hits":1,"gained":1,"lost":1})
+        );
+        assert_eq!(personalized(&dev[..42], &[])["choice"], "abstain");
+        assert_eq!(personalized(&dev[..40], &[])["choice"], "abstain");
+        let missing = failure("unresolved", 0);
+        dev.push(&missing);
+        assert_eq!(personalized(&dev, &[])["choice"], "abstain");
     }
 
     #[test]
