@@ -149,7 +149,7 @@ fn parse(text: &str) -> V {
     json!({"intent":goal,"request":request,"needs":needs,"omit":if text.is_empty(){V::Null}else{json!(omit)}})
 }
 
-fn eligible(p: &str) -> bool {
+pub(super) fn eligible(p: &str) -> bool {
     re!(r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,159}$").is_match(p)
         && !crate::cli::excluded(p)
         && crate::navigation::source(p)
@@ -528,6 +528,19 @@ fn record(
         })?;
     if paused {
         return Ok(None);
+    }
+    if payload["shadow_managed"] == true
+        && e["origin"] == "request"
+        && !correction
+        && !matches!(session, "" | "unknown-session")
+        && matches!(
+            (host, event),
+            ("codex", "UserPromptSubmit")
+                | ("hermes", "SessionStart")
+                | ("antigravity", "SessionStart" | "PreInvocation")
+        )
+    {
+        e["context_v1"] = json!(super::context::route(&scope.root, prompt));
     }
     let project = token(&salt, &[&scope.project])?;
     // Only the active stream gets a keyed equality check. Neither raw

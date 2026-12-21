@@ -24,6 +24,10 @@ pub fn source(name: &str) -> bool {
         .any(|s| Some(s) == name.rsplit('.').next())
 }
 pub fn read(root: &File, path: &str) -> Result<String> {
+    read_bounded(root, path, 512 * 1024)
+}
+
+pub(crate) fn read_bounded(root: &File, path: &str, cap: u64) -> Result<String> {
     let mut dir = root.try_clone()?;
     let mut parts = path.split('/').peekable();
     let base = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
@@ -39,7 +43,6 @@ pub fn read(root: &File, path: &str) -> Result<String> {
         dir = openat(&dir, part, base | extra, Mode::empty())?.into();
     }
     let meta = dir.metadata()?;
-    let cap = 512 * 1024;
     if !meta.is_file() || meta.len() > cap {
         return Err("file".into());
     }

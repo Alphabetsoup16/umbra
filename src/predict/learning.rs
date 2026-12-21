@@ -12,6 +12,7 @@ use std::{
     path::Path,
 };
 pub(crate) mod assist;
+mod context;
 mod decision;
 pub(crate) mod engine;
 mod forecast;
@@ -532,6 +533,11 @@ impl Frame<'_> {
                 && let Some(labels) = e.get("workflow_v1")
             {
                 v["workflow_v1"] = labels.clone();
+            }
+            if origin == "request"
+                && let Some(route) = e.get("context_v1")
+            {
+                v["context_v1"] = route.clone();
             }
             if action == "inspect"
                 && let Some(target) = e["target"].as_str()

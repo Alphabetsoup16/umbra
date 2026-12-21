@@ -216,6 +216,7 @@ impl Event<'_> {
                     ("codex" | "claude", "UserPromptSubmit") | ("antigravity", "SessionStart")
                 ) || host == "antigravity" && name == "PreInvocation" && data["first"] == true)
         );
+        data["shadow_managed"] = json!(managed);
         let prompt = data["prompt"].as_str().unwrap_or("");
         let signal = name == "PostToolUse" && data.get("signal").is_some();
         if signal || name == "PreInvocation" {

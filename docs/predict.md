@@ -461,3 +461,18 @@ The version 1 evidence packet has a receipt and a list of single-line declaratio
 ### Comparing later sessions
 
 In a sufficiently populated recovery replay, `personalized_rank` compares the last check receipt with a prepared location when they disagree. Each development session gets one majority vote. At least 12 timely outcomes across three sessions and 75% agreement are required. The choice freezes before scoring later sessions. Unknown outcomes count toward offers but never as hits. Gains and losses use receipt-only lookup as the reference. This measures agent behavior and never writes a user preference or sends a hint.
+
+### Automatic context evaluation
+
+In managed checkouts, direct requests from Codex, Antigravity and Hermes can exercise three paths silently. Use ordinary language, for example “Where is client.send defined?” or “Change client.send to retry once.” Hermes still needs an approved checkout. No extra command or model is required.
+
+Read each host’s `challengers.intelligence.collection.context_v1` in `umbra predict --replay --json`.
+
+| Counter | Meaning |
+| --- | --- |
+| `source_fact` | A simple top-level Python declaration gives a line number, positional-only or keyword-only count, or a literal integer default. |
+| `prepared` | A focused excerpt of up to 1,536 bytes could help. The agent still needs to verify behavior. |
+| `ordinary` | No usable evidence was selected. This includes unclear requests and unavailable files. |
+| `delivered` | Always zero in this shadow evaluation. Prepared evidence does not establish tool or token savings. |
+
+Only new, assigned direct requests count. Paused, excluded and linked observations do not contribute. A short request must identify one Python symbol with a dotted name or a function and relative file. The reader checks a single tracked working-tree file up to 16 KiB, refuses links and never executes project code. This evaluation adds only a route code to the existing episode. The fact and excerpt stay in memory for that evaluation and never enter agent output.

@@ -213,6 +213,7 @@ impl<'a> Windows<'a> {
 // Count at most one first operation per direct request in its original stream.
 #[derive(Default)]
 struct Collection<'a> {
+    context: [usize; 3],
     windows: Windows<'a>,
     pending: super::Map<&'a str, (&'a str, i64, bool)>,
     sessions: super::Map<&'a str, (usize, u16)>,
@@ -239,6 +240,11 @@ impl<'a> Collection<'a> {
         self.windows.record(e, starts);
         if session.is_empty() || sid.is_empty() || e["assigned"] != true {
             return;
+        }
+        if e["origin"] == "request"
+            && let Some(code @ 1..=3) = e["context_v1"].as_u64()
+        {
+            self.context[code as usize - 1] += 1;
         }
         let route = s(&e["route"]);
         if matches!(
@@ -305,6 +311,7 @@ impl<'a> Collection<'a> {
             missing += usize::from(count == 0);
         }
         json!({"operation_sessions":{"single_kind":single,"mixed":mixed,"edit_only":edits_only,"without_direct_request":missing},
+            "context_v1":{"source_fact":self.context[0],"prepared":self.context[1],"ordinary":self.context[2],"delivered":0},
             "task_windows":self.windows.report(),"routes":self.routes,"requests_without_route":self.incomplete,
             "request_sessions":self.sessions.values().filter(|(count,_)|*count>0).count(),"multi_request_sessions":self.sessions.values().filter(|(count,_)|*count>1).count(),
             "first_operations":self.first_ops,"task_starts":self.starts,"task_first_operations":self.worked,

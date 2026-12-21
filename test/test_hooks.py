@@ -391,6 +391,62 @@ class Hooks(unittest.TestCase):
         self.assertNotIn("request",counts)
         self.assertEqual(counts["unpaired_operations"],1)
 
+    def test_context_requires_managed_source(self):
+        self.cli("event","SessionStart","--host","hermes","--session","plain","--context",
+                 payload=dict(prompt="Where is calc.double defined?",shadow_managed=True))
+        with storage.store(self.home) as db:
+            for scores, in db.execute("SELECT scores FROM episodes"):
+                self.assertNotIn("context_v1",scores)
+        self.cli("mode","managed")
+        (self.cwd/"calc.py").write_text("def double(x): return x+x\n#"+"x"*16384)
+        self.cli("event","SessionStart","--host","hermes","--session","large","--context",
+                 payload=dict(prompt="Where is calc.double defined?"))
+        with storage.store(self.home) as db:
+            scores,=db.execute("SELECT scores FROM episodes ORDER BY rowid DESC LIMIT 1").fetchone()
+        self.assertEqual(json.loads(scores)["v3"]["context_v1"],3)
+
+    def test_automatic_context(self):
+        self.cli("mode","managed")
+        def requests(host, prompt, session):
+            if host=="codex":
+                return self.cli("hook",host,"UserPromptSubmit",
+                                payload=dict(session_id=session,cwd=str(self.cwd),prompt=prompt))
+            if host=="antigravity":
+                return self.cli("hook",host,"PreInvocation",payload=dict(conversationId=session,
+                                workspacePaths=[str(self.cwd)],lastUserInput=prompt,invocationNum=0))
+            return self.cli("event","SessionStart","--host",host,"--session",session,
+                            "--context",payload={"prompt":"In demo, "+prompt})
+        for host in ("codex","antigravity","hermes"):
+            for expected,prompt in enumerate(("Where is calc.double defined?",
+                                              "Fix calc.double for floats.",
+                                              "Where is unknown.double defined?"),1):
+                reply=requests(host,prompt,str(expected)+host)
+                with storage.store(self.home) as db:
+                    scores,=db.execute("SELECT scores FROM episodes WHERE host=? ORDER BY rowid DESC LIMIT 1",(host,)).fetchone()
+                self.assertEqual(json.loads(scores)["v3"].get("context_v1"),expected,(host,scores[:360]))
+                for private in ("return x+x","calc.double"):
+                    self.assertNotIn(private,scores)
+                    self.assertNotIn(private,json.dumps(reply))
+                self.assertNotIn("context_v1",json.dumps(reply))
+        report=self.cli("predict","--replay")
+        for host in ("codex","antigravity","hermes"):
+            counts=report["by_host"][host]["challengers"]["intelligence"]["collection"]["context_v1"]
+            self.assertEqual(counts,dict(source_fact=1,prepared=1,ordinary=1,delivered=0))
+        (self.cwd/"other.py").write_text("def double(): return 41\n")
+        (self.cwd/"calc.py").unlink()
+        (self.cwd/"calc.py").symlink_to("other.py")
+        for name in ("other","calc"):
+            requests("codex",f"Where is {name}.double defined?",name)
+            with storage.store(self.home) as db:
+                scores,=db.execute("SELECT scores FROM episodes ORDER BY rowid DESC LIMIT 1").fetchone()
+            self.assertEqual(json.loads(scores)["v3"]["context_v1"],3)
+        self.cli("predict","--off")
+        with storage.store(self.home) as db:
+            before=db.execute("SELECT COUNT(*) FROM episodes").fetchone()
+        requests("codex","Where is test_calc.double defined?","paused")
+        with storage.store(self.home) as db:
+            self.assertEqual(before,db.execute("SELECT COUNT(*) FROM episodes").fetchone())
+
     def setUp(self):
         base=Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.home=base/"local"
