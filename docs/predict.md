@@ -489,9 +489,15 @@ continue to describe the available evidence.
 | `direct` | Resolve a supported declaration fact locally when the question explicitly requests a JSON integer. |
 | `complete` | Prepare the caller and all statically recognized helpers for a simple Python calculation. |
 | `partial` | For Codex only, consider the small caller with its import intact when a helper cannot be included. |
+| `listed` | Consider two or three explicitly named, tracked Go, Rust or TypeScript files in one language. This does not imply dependency coverage. |
 | `ordinary` | Leave the task with the client. This includes unsupported requests and incomplete graphs on Hermes and Antigravity. |
 
-This comparison covers a narrow Python subset. Each module has one unary
+Listed files share a 1,536-byte budget including path labels. Paths must be
+separate words in a single-line ASCII request shorter than 240 bytes. One
+index check covers the set. Missing files, links and oversized packets
+fall back to ordinary handling.
+
+Dependency tracing covers a narrow Python subset. Each module has one unary
 function with a single arithmetic return and at most one explicit local
 import. The reader follows at most two import edges, rejects cycles and
 limits the combined source packet to 1,536 bytes. Complete means that the

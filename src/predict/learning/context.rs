@@ -109,27 +109,35 @@ fn parse(raw: &str) -> Option<Task> {
     })
 }
 
-fn source(root: &Path, path: &str) -> Option<String> {
+// Require one normal stage-zero index entry per requested path, in Git byte order.
+fn tracked(root: &Path, paths: &[&str]) -> Option<File> {
     let mut cmd = store::git_command(root);
-    cmd.args([
-        "--literal-pathspecs",
-        "ls-files",
-        "--stage",
-        "-z",
-        "--",
-        path,
-    ]);
+    cmd.args(["--literal-pathspecs", "ls-files", "--stage", "-z", "--"])
+        .args(paths);
     let out = crate::subprocess::execute_with_limit(cmd, Duration::from_millis(100), 1024).ok()?;
-    let row = std::str::from_utf8(&out.stdout).ok()?;
-    let (meta, file) = row.strip_suffix('\0')?.split_once('\t')?;
-    if out.code != 0
-        || file != path
-        || !meta.ends_with(" 0")
-        || !matches!(meta.split_once(' ')?.0, "100644" | "100755")
-    {
+    if out.code != 0 {
         return None;
     }
-    navigation::read_bounded(&File::open(root).ok()?, path, 16384).ok()
+    let mut rows = std::str::from_utf8(&out.stdout)
+        .ok()?
+        .split_terminator('\0');
+    for path in paths {
+        let (meta, file) = rows.next()?.split_once('\t')?;
+        if file != *path
+            || !meta.ends_with(" 0")
+            || !matches!(meta.split_once(' ')?.0, "100644" | "100755")
+        {
+            return None;
+        }
+    }
+    if rows.next().is_some() {
+        return None;
+    }
+    File::open(root).ok()
+}
+
+fn source(root: &Path, path: &str) -> Option<String> {
+    navigation::read_bounded(&tracked(root, &[path])?, path, 16384).ok()
 }
 
 // A deliberately small source grammar. Unsupported syntax stays with the agent.
@@ -260,6 +268,7 @@ enum Plan {
     Direct(i64),
     Complete(String),
     Partial(String),
+    Listed(String),
     Ordinary,
 }
 
@@ -270,6 +279,7 @@ impl Plan {
             Self::Complete(_) => 2,
             Self::Partial(_) => 3,
             Self::Ordinary => 4,
+            Self::Listed(_) => 5,
         }
     }
 }
@@ -358,10 +368,69 @@ fn bundle(task: &Task, src: &str, mut load: impl FnMut(&str) -> Option<String>) 
     }
 }
 
+// A named file set is an observation, never proof of dependency closure.
+// Select only explicit, same-language paths. One index lookup covers the set.
+fn listed(root: &Path, prompt: &str) -> Option<String> {
+    if prompt.len() >= 240 || !prompt.is_ascii() || prompt.contains(['\n', '\r']) {
+        return None;
+    }
+    let mut paths = Vec::new();
+    let mut language = None;
+    for word in prompt.split_ascii_whitespace() {
+        let path = word
+            .trim_end_matches(['`', ',', ':', '.', '?', ';'])
+            .trim_start_matches('`');
+        let Some((_, ext)) = path.rsplit_once('.') else {
+            continue;
+        };
+        if !matches!(ext, "rs" | "go" | "ts") {
+            if crate::navigation::source(path) {
+                return None;
+            }
+            continue;
+        }
+        if !super::input::eligible(path) || language.is_some_and(|prior| prior != ext) {
+            return None;
+        }
+        language = Some(ext);
+        if !paths.contains(&path) {
+            if paths.len() == MODULES {
+                return None;
+            }
+            paths.push(path);
+        }
+    }
+    if paths.len() < 2 {
+        return None;
+    }
+    paths.sort_unstable();
+    let dir = tracked(root, &paths)?;
+    let mut packet = String::new();
+    for path in paths {
+        let room = PACKET.checked_sub(packet.len() + path.len() + 2)?;
+        let src = navigation::read_bounded(&dir, path, room as u64).ok()?;
+        if src.trim().is_empty()
+            || src
+                .bytes()
+                .any(|c| c.is_ascii_control() && !matches!(c, b'\n' | b'\r' | b'\t'))
+        {
+            return None;
+        }
+        packet.push_str(path);
+        packet.push('\n');
+        packet.push_str(&src);
+        packet.push('\n');
+    }
+    Some(packet)
+}
+
 fn plan(root: &Path, host: &str, prompt: &str) -> (u8, Plan) {
     let ordinary = (3, Plan::Ordinary);
     if !matches!(host, "codex" | "antigravity" | "hermes") {
         return ordinary;
+    }
+    if let Some(packet) = listed(root, prompt) {
+        return (3, Plan::Listed(packet));
     }
     let Some(task) = parse(prompt) else {
         return ordinary;

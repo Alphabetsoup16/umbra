@@ -405,6 +405,30 @@ class Hooks(unittest.TestCase):
             scores,=db.execute("SELECT scores FROM episodes ORDER BY rowid DESC LIMIT 1").fetchone()
         self.assertEqual(json.loads(scores)["v3"]["context_v1"],3)
 
+    def test_explicit_multifile_plans_are_silent(self):
+        self.cli("mode","managed")
+        for ext in ("rs","go","ts"):
+            for stem in ("a","b","private_key"):
+                (self.cwd/f"{stem}.{ext}").write_text("unique_source_marker")
+        self.git("add",".")
+        def planned(prompt):
+            reply=self.cli("hook","codex","UserPromptSubmit",payload=dict(
+                session_id=prompt.replace(" ","_"),cwd=str(self.cwd),prompt=prompt))
+            with storage.store(self.home) as db:
+                scores,=db.execute("SELECT scores FROM episodes ORDER BY rowid DESC LIMIT 1").fetchone()
+            self.assertNotIn("unique_source_marker",scores+json.dumps(reply))
+            return json.loads(scores)["v3"]["context_v2"]
+        for ext in ("rs","go","ts"):
+            self.assertEqual(planned(f"Explain b.{ext} and a.{ext}."),5)
+        for files in ("a.ts b.rs","a.go private_key.go","a.ts ../b.ts","a.go a.go",
+                      "a.rs b.rs other.py", "a.ts `../b.ts`", "a.rs b.rs missing.rs","a.go b.go c.go d.go"):
+            self.assertEqual(planned("Check "+files),4,files)
+        (self.cwd/"b.ts").write_text("a"*1536)
+        self.assertEqual(planned("Read a.ts b.ts"),4)
+        (self.cwd/"b.ts").unlink()
+        (self.cwd/"b.ts").symlink_to("a.ts")
+        self.assertEqual(planned("Inspect b.ts a.ts"),4)
+
     def test_automatic_context(self):
         self.cli("mode","managed")
         def requests(host, prompt, session):
@@ -442,7 +466,7 @@ class Hooks(unittest.TestCase):
             self.assertEqual(counts,dict(source_fact=2,prepared=3,ordinary=1,delivered=0))
             current=report["by_host"][host]["challengers"]["intelligence"]["collection"]["context_v2"]
             partial=int(host=="codex")
-            self.assertEqual(current,dict(direct=1,complete=1,partial=partial,ordinary=4-partial,delivered=0))
+            self.assertEqual(current,dict(direct=1,complete=1,partial=partial,ordinary=4-partial,listed=0,delivered=0))
         (self.cwd/"other.py").write_text("def double(): return 41\n")
         (self.cwd/"calc.py").unlink()
         (self.cwd/"calc.py").symlink_to("other.py")
