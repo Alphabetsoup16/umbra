@@ -538,6 +538,9 @@ impl Frame<'_> {
                 && let Some(route) = e.get("context_v1")
             {
                 v["context_v1"] = route.clone();
+                if let Some(plan) = e.get("context_v2") {
+                    v["context_v2"] = plan.clone();
+                }
             }
             if action == "inspect"
                 && let Some(target) = e["target"].as_str()

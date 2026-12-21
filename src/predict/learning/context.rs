@@ -166,12 +166,7 @@ fn signature(args: &str, need: &Need) -> Option<i64> {
                         keyword += 1
                     }
                     if matches!(need,Need::Default(p) if p==name) {
-                        default = cap
-                            .get(3)?
-                            .as_str()
-                            .parse::<i64>()
-                            .ok()
-                            .filter(|n| *n < 1 << 53);
+                        default = integer(cap.get(3)?.as_str());
                     }
                 }
             }
@@ -259,21 +254,218 @@ fn evidence<'a>(task: &Task, src: &'a str) -> Option<Evidence<'a>> {
     has_body.then_some(Evidence::Excerpt(&src[start..end]))
 }
 
-pub(super) fn route(root: &Path, prompt: &str) -> u8 {
-    let Some(task) = parse(prompt) else { return 3 };
-    let Some(src) = source(root, &task.path) else {
-        return 3;
-    };
-    match evidence(&task, &src) {
-        Some(Evidence::Fact(_)) => 1,
-        Some(Evidence::Excerpt(_)) => 2,
-        None => 3,
+// The experimental plan is ephemeral. Only its category crosses the hook boundary.
+#[derive(Debug, PartialEq)]
+enum Plan {
+    Direct(i64),
+    Complete(String),
+    Partial(String),
+    Ordinary,
+}
+
+impl Plan {
+    fn code(&self) -> u8 {
+        match self {
+            Self::Direct(_) => 1,
+            Self::Complete(_) => 2,
+            Self::Partial(_) => 3,
+            Self::Ordinary => 4,
+        }
     }
+}
+
+// A typed reply must be a bare JSON integer in the exact interoperability range.
+// Never coerce an object, a float, a string, or an unsafe integer.
+fn integer(text: &str) -> Option<i64> {
+    if text.len() > 64 {
+        return None;
+    }
+    serde_json::from_str::<i64>(text)
+        .ok()
+        .filter(|n| n.unsigned_abs() < 1 << 53)
+}
+
+const PACKET: usize = 1536;
+const MODULES: usize = 3;
+
+// Admit only a single top-level unary function, an optional explicit import,
+// and a single arithmetic return. Unknown bindings never count as complete.
+fn dependency(src: &str, symbol: &str) -> Option<Option<(String, String)>> {
+    let cap = pattern!(
+        r"\A(?:from ([a-zA-Z_]\w*) import ([a-zA-Z_]\w*)(?: as ([a-zA-Z_]\w*))?\n)?",
+        r"def ([a-zA-Z_]\w*)\(([a-zA-Z_]\w*)\):(?:\n +| +)return ([a-zA-Z0-9_ +*/%()<>!=-]+)\n?\z",
+    )
+    .captures(src)?;
+    let arg = &cap[5];
+    let expr = &cap[6];
+    if &cap[4] != symbol || arg == symbol || expr.contains("__") || expr.trim().is_empty() {
+        return None;
+    }
+    let alias = cap.get(3).or(cap.get(2)).map(|m| m.as_str());
+    if alias.is_some_and(|a| a == arg || a == symbol) {
+        return None;
+    }
+    let mut used = false;
+    for m in pattern!(r"[a-zA-Z_]\w*").find_iter(expr) {
+        let call = expr[m.end()..].trim_start().starts_with('(');
+        match m.as_str() {
+            name if Some(name) == alias && call => used = true,
+            name if name == arg && !call => (),
+            "if" | "else" => (),
+            _ => return None,
+        }
+    }
+    if used {
+        let path = format!("{}.py", &cap[1]);
+        if !super::input::eligible(&path) {
+            return None;
+        }
+        Some(Some((path, cap[2].to_owned())))
+    } else if alias.is_none() {
+        Some(None)
+    } else {
+        None
+    }
+}
+
+fn bundle(task: &Task, src: &str, mut load: impl FnMut(&str) -> Option<String>) -> Option<String> {
+    let mut packet = String::new();
+    let mut path = task.path.clone();
+    let mut symbol = task.symbol.clone();
+    let mut seen = Vec::with_capacity(MODULES);
+    if path.contains('/') || src.len() > PACKET {
+        return None;
+    }
+    let mut body = src.to_owned();
+    loop {
+        if packet.len() + body.len() + path.len() + 2 > PACKET {
+            return None;
+        }
+        packet.push_str(&path);
+        packet.push('\n');
+        packet.push_str(&body);
+        packet.push('\n');
+        let Some((next, name)) = dependency(&body, &symbol)? else {
+            return Some(packet);
+        };
+        seen.push(path);
+        if seen.len() >= MODULES || seen.contains(&next) {
+            return None;
+        }
+        path = next;
+        symbol = name;
+        body = load(&path)?;
+    }
+}
+
+fn plan(root: &Path, host: &str, prompt: &str) -> (u8, Plan) {
+    let ordinary = (3, Plan::Ordinary);
+    if !matches!(host, "codex" | "antigravity" | "hermes") {
+        return ordinary;
+    }
+    let Some(task) = parse(prompt) else {
+        return ordinary;
+    };
+    let Some(src) = source(root, &task.path) else {
+        return ordinary;
+    };
+    let typed = prompt
+        .trim()
+        .to_ascii_lowercase()
+        .ends_with("? return only a json integer.");
+    match evidence(&task, &src) {
+        Some(Evidence::Fact(n)) if typed => (1, Plan::Direct(n)),
+        Some(Evidence::Fact(_)) => (1, Plan::Ordinary),
+        Some(Evidence::Excerpt(_)) => {
+            let calculation = pattern!(
+                r"(?i)^(?:in [\w-]+, )?what does [\w.]+\(-?[0-9]+\) return",
+                r"\? return only a json integer\.$",
+            );
+            if !typed || task.need != Need::Partial || !calculation.is_match(prompt) {
+                return (2, Plan::Ordinary);
+            }
+            if let Some(packet) = bundle(&task, &src, |path| source(root, path)) {
+                return (2, Plan::Complete(packet));
+            }
+            // Keep the binding with the caller. No dependency is implied by a partial plan.
+            if host == "codex"
+                && src.len() + task.path.len() < PACKET
+                && matches!(dependency(&src, &task.symbol), Some(Some(_)))
+            {
+                (2, Plan::Partial(format!("{}\n{}", task.path, src)))
+            } else {
+                (2, Plan::Ordinary)
+            }
+        }
+        None => ordinary,
+    }
+}
+
+pub(super) fn shadow(root: &Path, host: &str, prompt: &str) -> (u8, u8) {
+    let (prior, current) = plan(root, host, prompt);
+    (prior, current.code())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bounded_graph_is_all_or_nothing() {
+        let task = parse("What does alpha.score(9) return? Return only a JSON integer.").unwrap();
+        let src = "from beta import add as extra\ndef score(x):\n    return extra(x) + x\n";
+        let middle = "from gamma import value\ndef add(n): return value(n) * 2\n";
+        let leaf = "def value(n): return 3 if n > 4 else 1\n";
+        let packet = bundle(&task, src, |p| match p {
+            "beta.py" => Some(middle.to_owned()),
+            "gamma.py" => Some(leaf.to_owned()),
+            _ => None,
+        })
+        .unwrap();
+        assert!(packet.contains(leaf));
+        for bad in [
+            "from alpha import score\ndef add(x): return score(x)",
+            "def add(x): return unknown(x)",
+            "def add(x): return x.real",
+            "def add(x): return x\nadd = other",
+            "def add(x): return secret",
+            "from private_key import f\ndef add(x): return f(x)",
+        ] {
+            assert!(bundle(&task, src, |_| Some(bad.into())).is_none());
+        }
+        assert!(bundle(&task, src, |_| None).is_none());
+        assert!(bundle(&task, src, |_| Some("x".repeat(PACKET))).is_none());
+        let mut reads = 0;
+        assert!(
+            bundle(&task, src, |_| {
+                reads += 1;
+                Some(if reads == 1 {
+                    middle.into()
+                } else {
+                    "from fourth import go\ndef value(x): return go(x)".into()
+                })
+            })
+            .is_none()
+        );
+        assert_eq!(reads, 2);
+    }
+
+    #[test]
+    fn strict_integer_contract() {
+        for invalid in [
+            "true",
+            "12.0",
+            "1e1",
+            "{\"answer\":12}",
+            "[12]",
+            "\"12\"",
+            "12 trailing",
+            "9007199254740992",
+            "-9007199254740992",
+        ] {
+            assert_eq!(integer(invalid), None);
+        }
+        assert_eq!(integer("  -21\n"), Some(-21));
+    }
     const SRC: &str = "# test\ndef send(x,y, /, count=9, *, limit: int = 7, retries=3, **options):\n    return x+y\ndef other(): pass\n";
     #[test]
     fn facts_are_declarations_only() {

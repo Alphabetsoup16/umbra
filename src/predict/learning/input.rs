@@ -540,7 +540,9 @@ fn record(
                 | ("antigravity", "SessionStart" | "PreInvocation")
         )
     {
-        e["context_v1"] = json!(super::context::route(&scope.root, prompt));
+        let (prior, plan) = super::context::shadow(&scope.root, host, prompt);
+        e["context_v1"] = json!(prior);
+        e["context_v2"] = json!(plan);
     }
     let project = token(&salt, &[&scope.project])?;
     // Only the active stream gets a keyed equality check. Neither raw

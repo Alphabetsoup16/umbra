@@ -476,3 +476,29 @@ Read each host’s `challengers.intelligence.collection.context_v1` in `umbra pr
 | `delivered` | Always zero in this shadow evaluation. Prepared evidence does not establish tool or token savings. |
 
 Only new, assigned direct requests count. Paused, excluded and linked observations do not contribute. A short request must identify one Python symbol with a dotted name or a function and relative file. The reader checks a single tracked working-tree file up to 16 KiB, refuses links and never executes project code. This evaluation adds only a route code to the existing episode. The fact and excerpt stay in memory for that evaluation and never enter agent output.
+
+### Comparing delivery strategies
+
+The candidate records a second, silent decision in each host’s
+`challengers.intelligence.collection.context_v2` replay report. Each eligible
+request contributes to one category. The original `context_v1` counters
+continue to describe the available evidence.
+
+| Category | Proposed handling |
+| --- | --- |
+| `direct` | Resolve a supported declaration fact locally when the question explicitly requests a JSON integer. |
+| `complete` | Prepare the caller and all statically recognized helpers for a simple Python calculation. |
+| `partial` | For Codex only, consider the small caller with its import intact when a helper cannot be included. |
+| `ordinary` | Leave the task with the client. This includes unsupported requests and incomplete graphs on Hermes and Antigravity. |
+
+This comparison covers a narrow Python subset. Each module has one unary
+function with a single arithmetic return and at most one explicit local
+import. The reader follows at most two import edges, rejects cycles and
+limits the combined source packet to 1,536 bytes. Complete means that the
+recognized references were found. It does not establish runtime behavior.
+The client split is an experiment based on a small pilot.
+
+Only category codes persist. No answer, packet, or additional instruction
+goes to an installed client. `delivered` stays zero. Preview counts cannot
+measure token savings. The isolated paired study checks strict JSON output
+and known answers separately.

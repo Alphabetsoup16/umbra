@@ -428,10 +428,21 @@ class Hooks(unittest.TestCase):
                     self.assertNotIn(private,scores)
                     self.assertNotIn(private,json.dumps(reply))
                 self.assertNotIn("context_v1",json.dumps(reply))
+                self.assertNotIn("context_v2",json.dumps(reply))
+            for label,prompt in (("direct","Where is calc.double defined?"),
+                                 ("graph","What does calc.double(13) return?")):
+                requests(host,prompt+" Return only a JSON integer.",host+label)
+            (self.cwd/"calc.py").write_text("from unknown import helper\ndef double(x): return helper(x)\n")
+            reply=requests(host,"What does calc.double(13) return? Return only a JSON integer.",host+"partial")
+            self.assertNotIn("return helper",json.dumps(reply))
+            (self.cwd/"calc.py").write_text("def double(x): return x+x\n")
         report=self.cli("predict","--replay")
         for host in ("codex","antigravity","hermes"):
             counts=report["by_host"][host]["challengers"]["intelligence"]["collection"]["context_v1"]
-            self.assertEqual(counts,dict(source_fact=1,prepared=1,ordinary=1,delivered=0))
+            self.assertEqual(counts,dict(source_fact=2,prepared=3,ordinary=1,delivered=0))
+            current=report["by_host"][host]["challengers"]["intelligence"]["collection"]["context_v2"]
+            partial=int(host=="codex")
+            self.assertEqual(current,dict(direct=1,complete=1,partial=partial,ordinary=4-partial,delivered=0))
         (self.cwd/"other.py").write_text("def double(): return 41\n")
         (self.cwd/"calc.py").unlink()
         (self.cwd/"calc.py").symlink_to("other.py")
