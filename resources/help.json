@@ -524,8 +524,9 @@
     },
     "predict": {
       "summary": "Inspect forecasts and control automatic hints",
-      "usage": "umbra predict [--why | --stats | --dashboard | --summary | --readiness | --replay | --research | --preferences | --off | --shadow | --auto | --forget] [--json]",
+      "usage": "umbra predict [--why | --stats | --dashboard | --summary | --readiness | --replay | --research | --preferences | --off | --shadow | --auto | --context-on | --context-off | --forget] [--json]",
       "details": [
+        "--context-on allows Codex, Antigravity and Hermes to receive small committed source files named together in this managed project. Providers may see source. --context-off revokes this permission.",
         "Managed projects can receive brief hints. --auto enables them when qualified, --shadow keeps learning silently and --off pauses Predict across this home.",
         "--dashboard --json returns the local seven-day review across projects without revealing new forecasts.",
         "--summary prints seven days of local aggregate counts for review. Nothing is sent."

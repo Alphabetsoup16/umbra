@@ -60,6 +60,15 @@ pub(crate) fn intake(home: &Path, host: &str, reason: &'static str) -> Result<()
     Ok(())
 }
 
+fn context_allowed(db: &rusqlite::Connection, project: &[u8]) -> Result<bool> {
+    Ok(db.table_exists(None, "context_grants")?
+        && db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM context_grants WHERE project=?)",
+            [project],
+            |r| r.get(0),
+        )?)
+}
+
 pub fn inspect(user: &Path, home: &Path, category: &str, view: &str) -> Result<Value> {
     let why = view == "--why";
     let s = Scope::at(Path::new("."))?;
@@ -97,6 +106,25 @@ pub fn inspect(user: &Path, home: &Path, category: &str, view: &str) -> Result<V
         return crate::predict::reports::report(&db, &project, now()? as i64, view);
     }
     let scope = token(&project, &[&s.tree, &s.branch, &s.head])?;
+    if matches!(view, "--context-on" | "--context-off") {
+        if view == "--context-on" {
+            if paused || coordination != "managed" {
+                return Err("Context requires active Predict and a managed project".into());
+            }
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS context_grants(project BLOB PRIMARY KEY) WITHOUT ROWID",
+            )?;
+            tx.execute("INSERT OR IGNORE INTO context_grants VALUES(?)", [&project])?;
+        } else if tx.table_exists(None, "context_grants")? {
+            tx.execute("DELETE FROM context_grants WHERE project=?", [&project])?;
+        }
+        let allowed = context_allowed(&tx, &project)?;
+        tx.commit()?;
+        return Ok(json!({"source_context":allowed,"scope":"project"}));
+    }
+    if matches!(view, "--shadow" | "--off") && tx.table_exists(None, "context_grants")? {
+        tx.execute("DELETE FROM context_grants", [])?;
+    }
     let control = matches!(view, "--off" | "--auto" | "--shadow" | "--forget");
     if control {
         // Invalidate outside-repo requests before changing collection or forgetting.
@@ -112,6 +140,7 @@ pub fn inspect(user: &Path, home: &Path, category: &str, view: &str) -> Result<V
         }
         if view == "--forget" {
             for table in [
+                "context_grants",
                 "streams",
                 "episodes",
                 "patterns",
@@ -182,6 +211,10 @@ pub fn inspect(user: &Path, home: &Path, category: &str, view: &str) -> Result<V
         };
         result["assistance"] =
             json!({"state":state,"automatic":auto,"qualified":qualified,"by_host":hosts});
+        if active && managed && context_allowed(&tx, &project)? {
+            result["assistance"]["source_context"] = json!(true);
+            result["mode"] = json!("assisting");
+        }
         if state == "assisting" {
             result["mode"] = json!("assisting");
         }

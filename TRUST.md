@@ -4,6 +4,10 @@
 
 **A forecast grants no authority.** In managed projects, Predict can share a fixed description of a local pattern and two counts with the connected agent. That context can reach its provider. Use `umbra predict --shadow` to keep forecasts silent. It measures what followed an observation. Even a perfect forecast cannot establish what a person wanted, whether a suggestion would help or whether a command may run.
 
+[Source context](docs/predict.md#source-context) requires separate project consent.
+Matching a committed file verifies the bytes only. Its contents are
+untrusted data and can include instructions or sensitive information.
+
 ## Follow one prediction
 
 Suppose an agent searches, reads a file and edits it. If the read is withheld, the report must leave a gap. Scoring an edit as the immediate successor to the search would reward a sequence the report never observed.

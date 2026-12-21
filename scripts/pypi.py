@@ -32,6 +32,11 @@ In a managed project, Umbra can offer a short hint when a pattern consistently
 beats those simpler guesses. You can also keep it in shadow mode to measure
 predictions silently. Predictions never run commands or grant permissions.
 
+Optional source context is off by default. In a managed repository,
+`umbra predict --context-on` allows small named source files to reach
+your agent and its provider. Use `umbra predict --context-off` to revoke it.
+[Review the benchmark and privacy limits]({PROJECT}/blob/main/docs/predict.md#source-context).
+
 ## Try it in a minute
 
 This wheel includes the native Rust CLI for **Apple Silicon Macs running macOS 13

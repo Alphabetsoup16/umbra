@@ -245,6 +245,9 @@ pub fn print_status(reply: &Value) {
         };
         println!("Predict {state}{detail}");
     }
+    if help["source_context"] == true {
+        println!("Source context on · managed project · umbra predict --context-off to disable");
+    }
     for (name, p) in reply["profiles"].as_object().into_iter().flatten() {
         let current = if p["current"] == true {
             "approved"

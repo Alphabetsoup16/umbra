@@ -23,11 +23,13 @@ The goal is to save a useful step while preserving the user's decision. Experime
 | 1.5 · Pilot | Is the intervention useful enough to interrupt someone? | Run a reversible opt-in comparison against silence. Make the reason and the evidence easy to inspect. Test rollback, opt-out and deletion before widening access. |
 | 2.0 · Stabilize | Can the engine change without disrupting users? | Freeze the evidence and adapter contracts, migrate existing installations safely, and remove challengers that add cost without a measured benefit. |
 
-### Candidate status
+### 2.0 release
 
-The 2.0.0 candidate keeps the existing store and normal client behavior. Discovery receipts and recovery ranking are available for offline evaluation. The repair benchmark and pilot simulator live in the local study. They are separate from the shipped executable. No new persistent state needs migration.
-
-Pilot access remains closed. The single-client arithmetic study cannot establish cross-project usefulness. A second client, independently sampled projects, fewer end-to-end calls and tokens against automatic batching, and an actual opt-in rollback exercise are required before promotion.
+[Source context](docs/predict.md#source-context) is an opt-in project feature.
+The [paired benchmark](docs/predict.md#context-benchmark) supports testing
+small named files. Wider delivery remains off. The next checks are independent
+repository tasks, hidden dependencies and reducing duplicate reads on Hermes.
+Symbol discovery and recovery ranking remain observational.
 
 ### What earns a pilot
 

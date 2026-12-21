@@ -439,6 +439,54 @@ class Hooks(unittest.TestCase):
         (self.cwd/"b.ts").symlink_to("a.ts")
         self.assertEqual(planned("Inspect b.ts a.ts"),4)
 
+    def test_source_delivery_requires_project_consent_and_clean_snapshot(self):
+        self.cli("mode","managed")
+        def commit():
+            self.git("add",".")
+            self.git("-c","user.name=test","-c","user.email=test@example.invalid","commit","-qm","fixture")
+        a=self.cwd/"price.ts"
+        b=self.cwd/"tax.ts"
+        a.write_text("export const unitPrice = 711;\n")
+        b.write_text("export const taxRate = 19;\n")
+        commit()
+        prompt="Compare price.ts and tax.ts"
+        def submit(sid,ask=prompt):
+            return json.dumps(self.cli("hook","codex","UserPromptSubmit",
+                payload=dict(session_id=sid,cwd=str(self.cwd),prompt=ask)))
+        self.assertNotIn("unitPrice",submit("silent"))
+        self.assertTrue(self.cli("predict","--context-on")["source_context"])
+        for reply in (submit("active"),json.dumps(self.cli("hook","antigravity","PreInvocation",
+                payload=dict(conversationId="ag",workspacePaths=[str(self.cwd)],lastUserInput=prompt,invocationNum=0))),
+                json.dumps(self.cli("event","SessionStart","--host","hermes","--session","hm","--context",
+                    payload=dict(prompt="In demo, "+prompt)))):
+            self.assertIn("unitPrice",reply)
+            self.assertIn("taxRate",reply)
+        with storage.store(self.home) as db:
+            scores=db.execute("SELECT scores,exposed FROM episodes ORDER BY rowid DESC LIMIT 3").fetchall()
+            self.assertEqual(len(scores),3)
+            for raw,exposed in scores:
+                self.assertEqual(exposed,1)
+                self.assertTrue(json.loads(raw)["v3"]["context_sent"])
+                self.assertNotIn("unitPrice",raw)
+        for i,text in enumerate(("Do not read price.ts and tax.ts","Skip price.ts and compare tax.ts",
+                                  "Mention price.ts and tax.ts","Compare price.ts and tax.ts without source")):
+            self.assertNotIn("unitPrice",submit("denied"+str(i),text))
+        b.write_text("export const taxRate = 31;\n")
+        self.assertNotIn("unitPrice",submit("dirty"))
+        self.git("add","tax.ts")
+        self.assertNotIn("unitPrice",submit("staged"))
+        b.write_text("export const password = 'fixture';\n")
+        commit()
+        self.assertNotIn("unitPrice",submit("credential"))
+        b.write_text("export const taxRate = 42;\n")
+        commit()
+        self.assertIn("unitPrice",submit("fresh"))
+        for flag in ("--context-off","--shadow","--off","--forget"):
+            self.cli("predict","--context-on")
+            self.cli("predict",flag)
+            self.cli("predict","--auto")
+            self.assertNotIn("unitPrice",submit(flag))
+
     def test_automatic_context(self):
         self.cli("mode","managed")
         def requests(host, prompt, session):

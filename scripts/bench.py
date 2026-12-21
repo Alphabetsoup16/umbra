@@ -98,8 +98,28 @@ def bench(home,cli=CLI,full=False):
         raise RuntimeError("Incomplete synthetic observations")
     ordinary = sum(p.stat().st_size for p in data.rglob("*") if p.is_file())
     extra = stress(cli,repo,data,env) if full else {}
+    # Interleave the same requests with delivery enabled and disabled.
+    (repo/"fee.ts").write_text("export const serviceFee = 37;\n")
+    (repo/"total.ts").write_text("import {serviceFee} from './fee.ts'; export const total=serviceFee+1;\n")
+    run("git","add","fee.ts","total.ts")
+    run("git","-c","user.name=Fixture","-c","user.email=test@example.invalid","commit","-qm","context")
+    timings = {"enabled": [], "disabled": []}
+    for i in range(14):
+        for on in (i%2,1-i%2):
+            run(cli,"predict","--context-on" if on else "--context-off")
+            request = dict(cwd=str(repo),session_id=f"context-{i}-{on}",prompt="Compare fee.ts and total.ts")
+            start = perf_counter()
+            response = run(cli,"hook","codex","UserPromptSubmit",payload=request)
+            elapsed = (perf_counter()-start)*1000
+            if ("serviceFee = 37" in response) != bool(on):
+                raise RuntimeError("Incorrect context delivery")
+            if i>=2:
+                timings["enabled" if on else "disabled"].append(elapsed)
+    context = {key:dict(median_ms=round(median(times),2),
+                       p95_ms=round(quantiles(times,n=100,method="inclusive")[94],2))
+               for key,times in timings.items()}
     peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-    return dict(samples=len(samples), stress=extra, binary_bytes=cli.stat().st_size,
+    return dict(samples=len(samples), context=context, stress=extra, binary_bytes=cli.stat().st_size,
                 p95_ms=round(quantiles(samples, n=100, method="inclusive")[94], 2),
                 ordinary_bytes=ordinary, median_ms=round(median(samples), 2),
                 peak_child_kib=peak // 1024 if sys.platform == "darwin" else peak,

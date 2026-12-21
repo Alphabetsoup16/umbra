@@ -318,12 +318,14 @@ impl Frame<'_> {
         } else {
             assist::settle(&st, e, t)
         };
-        let (trial, hint) = if !replay && assigned && origin == "request" && st["exposed"] != true {
-            self.trial(e).unwrap_or((V::Null, None))
-        } else {
-            (V::Null, None)
-        };
-        let exposed = st["exposed"] == true || hint.is_some();
+        let delivered = !replay && e["context_sent"] == true;
+        let (trial, hint) =
+            if !delivered && !replay && assigned && origin == "request" && st["exposed"] != true {
+                self.trial(e).unwrap_or((V::Null, None))
+            } else {
+                (V::Null, None)
+            };
+        let exposed = delivered || st["exposed"] == true || hint.is_some();
         let blind = assigned && !exposed;
         // Grade a closed turn before dropping its state at the next task boundary.
         let mut follow = V::Null;
@@ -540,6 +542,9 @@ impl Frame<'_> {
                 v["context_v1"] = route.clone();
                 if let Some(plan) = e.get("context_v2") {
                     v["context_v2"] = plan.clone();
+                    if delivered {
+                        v["context_sent"] = json!(true);
+                    }
                 }
             }
             if action == "inspect"

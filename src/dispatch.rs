@@ -256,7 +256,7 @@ pub(super) fn launch() -> io::Result<i32> {
         | [
             "predict",
             "--why" | "--stats" | "--readiness" | "--replay" | "--research" | "--preferences"
-            | "--off" | "--auto" | "--shadow" | "--forget",
+            | "--off" | "--auto" | "--shadow" | "--forget" | "--context-on" | "--context-off",
         ] => Some(predict::inspect(
             &home,
             &store,

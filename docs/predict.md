@@ -477,9 +477,58 @@ Read each host’s `challengers.intelligence.collection.context_v1` in `umbra pr
 
 Only new, assigned direct requests count. Paused, excluded and linked observations do not contribute. A short request must identify one Python symbol with a dotted name or a function and relative file. The reader checks a single tracked working-tree file up to 16 KiB, refuses links and never executes project code. This evaluation adds only a route code to the existing episode. The fact and excerpt stay in memory for that evaluation and never enter agent output.
 
+## Source context
+
+Source context is off by default, including after upgrades. From a trusted
+managed project, run `umbra predict --context-on` once. Check `umbra status`.
+Ask your connected agent something like “Compare src/fees.ts and src/tax.ts”.
+Use paths relative to the repository root. No special chat command is needed.
+
+**Your agent and its provider can receive the complete files.** Only opt in
+where sharing source is allowed. The grant covers Codex, Antigravity and
+Hermes across worktrees of this project in this Umbra home. Hermes still
+requires its existing repository allowlist. A short direct request must
+name two or three tracked Go, Rust or TypeScript files of the same language.
+The combined source and path labels must fit 1,536 bytes. File contents must
+be ASCII and match the commit. Umbra skips links, uncommitted content and
+recognized sensitive data. Filters can miss secrets. The client may retain
+context or read more files if a dependency is missing.
+
+Run `umbra predict --context-off` in the project to revoke access.
+`--forget` removes that project's grant. `--off` and `--shadow` revoke all
+source grants in this data home. `--auto` alone never enables source sharing.
+Already delivered messages remain subject to the client's retention policy.
+
+## Context benchmark
+
+We compared the same request with and without a small source packet in
+24 synthetic tasks, eight each in Go, Rust and TypeScript. Each client
+ran both orders across the panel. The experimental hook carried a receipt
+to verify delivery. The release adds a committed-content check and omits
+the receipt. These are pilot results, not production cost estimates.
+
+| Client | Tool attempts | Total tokens | Tokens excluding cache reads | Exact responses |
+| --- | ---: | ---: | ---: | ---: |
+| Codex | 72 → 0 | 1,365,103 → 345,102 | 120,256 → 105,870 | 24 → 24 |
+| Antigravity | 48 → 4 | 808,078 → 462,166 | 472,694 → 432,170 | 24 → 24 |
+| Hermes | 48 → 21 | 173,828 → 138,979 | 29,892 → 36,259 | 16 → 23 |
+
+Codex controls included 34 failed commands. Hermes reread files on ten
+tasks and used 21% more uncached tokens. One previously exact answer
+added unwanted text. Every first array had the expected values.
+In six additional pairs per client, oversized inputs stayed silent in
+both arms. We give no credit for differences between those arms.
+Only three of 58 sampled upstream file pairs fit the budget. Those
+projects were checked offline for coverage, without model calls.
+
+Run `python3 -IB scripts/bench.py --cli /absolute/path/to/umbra-native`
+from the checkout to measure local hook latency. This independent
+microbenchmark runs two warmups and 12 measurements per condition in
+a disposable repository. It never contacts an agent or estimates tokens.
+
 ### Comparing delivery strategies
 
-The candidate records a second, silent decision in each host’s
+Umbra records a second decision in each host’s
 `challengers.intelligence.collection.context_v2` replay report. Each eligible
 request contributes to one category. The original `context_v1` counters
 continue to describe the available evidence.
@@ -505,7 +554,7 @@ limits the combined source packet to 1,536 bytes. Complete means that the
 recognized references were found. It does not establish runtime behavior.
 The client split is an experiment based on a small pilot.
 
-Only category codes persist. No answer, packet, or additional instruction
-goes to an installed client. `delivered` stays zero. Preview counts cannot
-measure token savings. The isolated paired study checks strict JSON output
-and known answers separately.
+The context report stores categories and a delivery flag. The v2
+`delivered` count records offers generated for a hook, not proof of
+consumption. Only `listed` is eligible for opt-in delivery. Offered
+turns are excluded from blind learning. Preview counts cannot establish savings.

@@ -529,6 +529,8 @@ fn record(
     if paused {
         return Ok(None);
     }
+    let project = token(&salt, &[&scope.project])?;
+    let mut packet = None;
     if payload["shadow_managed"] == true
         && e["origin"] == "request"
         && !correction
@@ -540,11 +542,14 @@ fn record(
                 | ("antigravity", "SessionStart" | "PreInvocation")
         )
     {
-        let (prior, plan) = super::context::shadow(&scope.root, host, prompt);
+        let direct = (payload["assist"] == true && (host == "codex" || event == "PreInvocation"))
+            || (host == "hermes" && event == "SessionStart");
+        let send = direct && crate::predict::context_allowed(&conn, &project)?;
+        let (prior, plan, candidate) = super::context::evaluate(scope, host, prompt, send);
+        packet = candidate;
         e["context_v1"] = json!(prior);
         e["context_v2"] = json!(plan);
     }
-    let project = token(&salt, &[&scope.project])?;
     // Only the active stream gets a keyed equality check. Neither raw
     // prompt text nor this digest is exported to episodes or reports.
     if ((host == "antigravity" && event == "PostToolUse")
@@ -725,6 +730,14 @@ fn record(
             && !re!(r"\b(do not|don['’]t|never|without|avoid|no|skip|only|instead|stop)\b")
                 .is_match(&text)
     );
+    if packet.is_some() {
+        // The grant can be revoked while the files are being verified.
+        if crate::predict::context_allowed(&db, &project)? {
+            e["context_sent"] = json!(true);
+        } else {
+            packet = None;
+        }
+    }
     let step = frame.step(&actor, &e, false)?;
     let recorded = step.is_some();
     if event != "Stop" {
@@ -740,7 +753,7 @@ fn record(
         frame.delivery(accepted, rejected)?;
     }
     db.commit()?;
-    Ok(step.and_then(|v| v["hint"].as_str().map(str::to_owned)))
+    Ok(step.and_then(|v| packet.or_else(|| v["hint"].as_str().map(str::to_owned))))
 }
 
 fn verified_outcome(result: &V) -> &'static str {

@@ -2,6 +2,13 @@
 
 [Overview](../README.md) · [Data locations](guide.md#storage-and-privacy) · [Pilot](alpha.md)
 
+## Optional source sharing
+
+`umbra predict --context-on` can send complete, explicitly named files to
+a connected agent and its model provider in this managed project, including
+linked worktrees. Review the [limits and revocation steps](predict.md#source-context)
+before enabling it. This feature is separate from automatic pattern hints.
+
 ## Choose the smallest scope
 
 | Choice | What changes |
