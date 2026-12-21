@@ -1,5 +1,7 @@
 //! Disposable lexical experiment. Store only definition offsets and a bounded call list.
 use super::*;
+use crate::store::Scope;
+use sha2::{Digest, Sha256};
 
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_DEFS: usize = 4096;
@@ -18,6 +20,7 @@ pub(super) struct Trial {
     definitions: BTreeMap<String, Option<(usize, usize)>>,
     calls: Option<Vec<String>>,
     exhausted: bool,
+    snapshot: Sha256,
 }
 
 fn language(path: &str) -> Option<&'static str> {
@@ -123,9 +126,44 @@ fn direct(code: &str, python: bool, root: &str) -> Option<Vec<String>> {
 }
 
 impl Trial {
-    pub(super) fn active(&mut self, size: usize, path: &str) -> bool {
+    // Commit to all scanned files, including ones with no current hit.
+    // Reusing a result requires a new matching scan. Never persist this state.
+    pub(super) fn active(&mut self, size: usize, path: &str, text: &str) -> bool {
         self.exhausted |= size > MAX_BYTES;
-        !self.exhausted && language(path).is_some()
+        if self.exhausted {
+            return false;
+        }
+        for field in [path, text] {
+            self.snapshot.update((field.len() as u64).to_be_bytes());
+            self.snapshot.update(field.as_bytes());
+        }
+        language(path).is_some()
+    }
+
+    pub(super) fn packet(
+        self,
+        paths: &[String],
+        name: &str,
+        filter: &str,
+        scope: &Scope,
+    ) -> Option<Value> {
+        let mut digest = self.snapshot.clone();
+        let offers = self.finish(paths, name, false);
+        if offers.as_array()?.is_empty() || Scope::at(&scope.root).ok().as_ref() != Some(scope) {
+            return None;
+        }
+        let binding = json!([
+            "umbra.symbol.v1",
+            scope.project,
+            scope.tree,
+            scope.branch,
+            scope.head,
+            filter,
+            name,
+            offers
+        ]);
+        digest.update(binding.to_string());
+        Some(json!({"version":1,"receipt":format!("{:x}",digest.finalize()),"locations":offers}))
     }
 
     pub(super) fn observe(&mut self, file: usize, path: &str, code: &str, root: &str) {
@@ -264,7 +302,7 @@ mod tests {
             let mut t = Trial::default();
             t.observe(0, "a.py", "def entry(): return a()\ndef a(): pass", "entry");
             if !partial {
-                assert!(!t.active(MAX_BYTES + 1, "a.py"));
+                assert!(!t.active(MAX_BYTES + 1, "a.py", ""));
             }
             assert_eq!(t.finish(&["a.py".to_owned()], "entry", partial), json!([]));
         }

@@ -306,6 +306,9 @@ fn scan_inner(
         }
     }
     let root = git(cwd, &["rev-parse", "--show-toplevel"])?;
+    let identity = (shadow && queries.len() == 1)
+        .then(|| crate::store::Scope::at(Path::new(&root)).ok())
+        .flatten();
     let (tracked, mut paths) = index(Path::new(&root), &scope, false)?;
     if rank {
         paths.sort_by_cached_key(|p| std::cmp::Reverse(terms.intersection(&words(p)).count()));
@@ -319,7 +322,7 @@ fn scan_inner(
     } else {
         Some(Regex::new(&format!(r"\b(?:{})\b", queries.join("|")))?)
     };
-    let mut trial = (shadow && queries.len() == 1).then(discovery::Trial::default);
+    let mut trial = identity.as_ref().map(|_| discovery::Trial::default());
     for (index, p) in paths.iter().enumerate() {
         if deadline.is_some_and(|d| std::time::Instant::now() >= d)
             || scanned + skipped >= 4000
@@ -337,7 +340,7 @@ fn scan_inner(
         scanned += 1;
         size += text.len();
         let needed = rank || queries.iter().any(|name| text.contains(name));
-        let observe = trial.as_mut().is_some_and(|t| t.active(size, p));
+        let observe = trial.as_mut().is_some_and(|t| t.active(size, p, &text));
         if !needed && !observe {
             continue;
         }
@@ -393,15 +396,13 @@ fn scan_inner(
             "Lexical candidates only. Verify hits with repo_evidence. Skipped files exceed 512 KiB or failed safe text checks. Do not reopen them. Report gaps. No overload or dynamic dispatch resolution."
         );
     }
-    if let Some(t) = trial {
-        let offers = t.finish(
-            &paths,
-            q,
-            scanned != paths.len() || skipped != 0 || result["counts"]["definition"] != 1,
-        );
-        if offers.as_array().is_some_and(|a| !a.is_empty()) {
-            result["shadow_callees"] = offers;
-        }
+    if let (Some(t), Some(id)) = (trial, identity)
+        && scanned == paths.len()
+        && skipped == 0
+        && result["counts"]["definition"] == 1
+        && let Some(packet) = t.packet(&paths, q, &scope, &id)
+    {
+        result["shadow_evidence"] = packet;
     }
     Ok(result)
 }
