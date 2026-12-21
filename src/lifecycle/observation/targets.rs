@@ -51,6 +51,19 @@ pub(super) struct Leading {
     pub confirmed_on_success: Option<PathBuf>,
 }
 
+// Every path in a compound read must stay in the same checkout. Bound
+// filesystem probes even for deep, agent-supplied relative paths.
+pub(super) fn local_operand(file: &Path, base: &Path) -> bool {
+    let Some(parent) = file.parent().filter(|p| p.starts_with(base)) else {
+        return false;
+    };
+    parent
+        .ancestors()
+        .take_while(|p| *p != base)
+        .enumerate()
+        .all(|(i, p)| i < 16 && matches!(p.join(".git").try_exists(), Ok(false)))
+}
+
 fn leading(line: &str, base: &Path, guarded_cd: bool) -> Option<Leading> {
     let end = line.find([';', '|', '&', '\n'])?;
     let first = line[..end].trim_end();
@@ -61,23 +74,28 @@ fn leading(line: &str, base: &Path, guarded_cd: bool) -> Option<Leading> {
     if !file.starts_with(base) || (rest.starts_with('&') && !rest.starts_with("&&")) {
         return None;
     }
-    // A plain sequence proves only the final status. A short-circuit
-    // pair proves both. Reject redirects, pipelines and longer tails.
-    let confirmed_on_success = if guarded_cd {
-        rest.strip_prefix("&&")
-            .or_else(|| rest.strip_prefix(';'))
-            .and_then(|last| literal_read(last.trim(), base))
-            .filter(|(kind, last)| *kind == "inspect" && last.parent() == file.parent())
-            .map(|(_, last)| {
-                if rest.starts_with(';') {
-                    last
-                } else {
-                    file.clone()
+    // With one separator throughout, success proves the first read of an
+    // AND-list or the final read of a plain sequence. Do not mix operators.
+    let confirmed_on_success = guarded_cd
+        .then(|| {
+            let and = rest.starts_with("&&");
+            let delimiter = if and { "&&" } else { ";" };
+            let mut last = None;
+            for (i, part) in rest.strip_prefix(delimiter)?.split(delimiter).enumerate() {
+                if i >= 7 {
+                    return None;
                 }
-            })
-    } else {
-        None
-    };
+                let ("inspect", path) = literal_read(part.trim(), base)? else {
+                    return None;
+                };
+                if !local_operand(&path, base) {
+                    return None;
+                }
+                last = Some(path);
+            }
+            if and { Some(file.clone()) } else { last }
+        })
+        .flatten();
     Some(Leading {
         file,
         confirmed_on_success,
@@ -122,6 +140,14 @@ pub(super) fn shell(line: &str, mut base: Option<PathBuf>) -> Option<ShellTarget
         return None;
     }
     if let Some((kind, file)) = literal_read(line, &base) {
+        // An unguarded cd can fail while the read still succeeds elsewhere.
+        if !guarded_cd {
+            let request = (kind == "inspect" && file.starts_with(&base)).then_some(Leading {
+                file,
+                confirmed_on_success: None,
+            });
+            return Some((kind, base, None, request));
+        }
         return Some((kind, file.parent()?.to_owned(), Some(file), None));
     }
     let mut inspected = None;

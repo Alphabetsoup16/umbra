@@ -722,6 +722,59 @@ class Hooks(unittest.TestCase):
         self.assertFalse(any("observed" in r for r in rows[2:7]+rows[8:]))
         self.assertNotIn("calc.py",str(rows))
 
+    def test_codex_scope_proof_for_cross_directory_reads(self):
+        for directory in ("src","tests","nested"):
+            (self.cwd/directory).mkdir()
+            (self.cwd/directory/"part.py").write_text("answer = 42\n")
+        (self.cwd/"nested/.git").mkdir()
+        for i,cmd in enumerate((
+            "cat src/part.py",
+            "cat tests/part.py",
+            "cat src/part.py && head tests/part.py",
+            "cat src/part.py; head tests/part.py",
+            "cat src/part.py && head nested/part.py",
+            "cat src/part.py; head nested/part.py",
+            "cd .; cat src/part.py",
+            "cd . && cat src/part.py",
+            "cat src/part.py && head tests/part.py",
+        )):
+            self.cli("hook","codex","PostToolUse",payload=dict(
+                tool_use_id=f"proof-{i}",cwd=str(self.cwd),session_id="scope",tool_name="exec_command",
+                tool_input=dict(cmd=cmd),tool_response={} if i==8 else dict(exit_code=0)))
+        with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
+            rows=[json.loads(r[0])["v3"] for r in db.execute(
+                "SELECT scores FROM episodes WHERE host='codex' ORDER BY rowid")]
+        self.assertEqual(len(rows),9)
+        self.assertNotEqual(rows[0]["observed"],rows[1]["observed"])
+        for i,source in ((2,0),(3,1),(7,0)):
+            self.assertEqual(rows[i]["observed"],rows[source]["observed"])
+        for i in (4,5,6,8):
+            self.assertNotIn("observed",rows[i])
+            self.assertEqual(rows[i]["requested"],rows[0]["observed"][0])
+        self.assertNotIn("part.py",str(rows))
+
+    def test_literal_chain_requires_unambiguous_status_and_scope(self):
+        for i,cmd in enumerate((
+            "cat calc.py",
+            "cat calc.py && head calc.py && tail test_calc.py",
+            "cat test_calc.py; head test_calc.py; tail calc.py",
+            "cd .; cat calc.py",
+            "cat calc.py && head calc.py; tail calc.py",
+            " && ".join(["cat calc.py"]*9),
+            "cat calc.py; head calc.py | tail; cat calc.py",
+        )):
+            self.cli("hook","codex","PostToolUse",payload=dict(
+                tool_use_id=f"chain-{i}",cwd=str(self.cwd),session_id="chain",tool_name="exec_command",
+                tool_input=dict(cmd=cmd),tool_response=dict(exit_code=0)))
+        with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
+            rows=[json.loads(r[0])["v3"] for r in db.execute(
+                "SELECT scores FROM episodes WHERE host='codex' ORDER BY rowid")]
+        self.assertEqual(len(rows),7)
+        for r in rows[1:3]:
+            self.assertEqual(r["observed"],rows[0]["observed"])
+        self.assertFalse(any("observed" in r for r in rows[3:]))
+        self.assertNotIn("calc.py",str(rows))
+
     def test_codex_file_identity_is_distinct_from_search_focus(self):
         def shell(command,code=0):
             self.cli("hook","codex","PostToolUse",payload=dict(

@@ -409,3 +409,28 @@ fn timing_commits_before_the_read_and_distinguishes_abstention_from_missing() {
         );
     }
 }
+
+#[test]
+fn recovery_freezes_width_before_later_sessions_reverse_the_preference() {
+    let mut events = Vec::new();
+    for i in 0..50 {
+        let sid = format!("s{i}");
+        events.push(
+            json!({"sid":sid,"session":sid,"origin":"runner","action":"check",
+            "profile":"python","outcome":"failed","at":100*i,
+            "experiment":{"options":3}}),
+        );
+        events.push(
+            json!({"sid":sid,"session":sid,"action":"inspect","at":100*i+6,
+            "experiment":{"read":[1,6,if i<34 {2} else {1}]}}),
+        );
+    }
+    let report = recovery::summary(&Series::new(events.iter().collect()));
+    let profile = &report["by_profile"]["python"];
+    assert_eq!(profile["excluded_overlap"], 1);
+    let width = &profile["evidence_width"];
+    assert_eq!(width["support"], 34);
+    assert_eq!(width["on_disagreement"], "prepared");
+    assert_eq!(width["holdout"], json!({"one":15,"lost":15}));
+    assert_eq!(report["automatic_promotion"], false);
+}

@@ -6,6 +6,7 @@ struct Case<'a> {
     end: i64,
     sid: &'a str,
     mask: i64,
+    same: bool,
     label: Option<(i64, i64)>,
 }
 fn pick(order: &[i64], mask: i64) -> Option<i64> {
@@ -28,6 +29,54 @@ fn score(rows: &[&Case], order: &[i64]) -> V {
     counts["net"] = json!(n(&counts["matched"]) - 2 * n(&counts["wrong"]));
     counts
 }
+// Estimate whether one location preserves the evidence available from two.
+// Only distinct, timely, resolved pairs inform the frozen choice.
+fn width(dev: &[&Case], test: &[&Case]) -> V {
+    let mut sessions = Set::new();
+    let (mut support, mut common) = (0, 3);
+    for row in dev {
+        if row.mask == 3
+            && !row.same
+            && let Some((hit @ 0..=2, 5..=60)) = row.label
+        {
+            sessions.insert(row.sid);
+            support += 1;
+            common &= hit;
+        }
+    }
+    let chosen = if support >= CASES && sessions.len() >= SESSIONS && matches!(common, 1 | 2) {
+        common
+    } else {
+        3
+    };
+    let mut out = json!({"simulation":true,"sent":0,"support":support,
+        "sessions":sessions.len(),"on_disagreement":match chosen {
+            1=>"receipt",2=>"prepared",_=>"pair"
+        },"holdout":{}});
+    let counts = &mut out["holdout"];
+    for row in test {
+        let pair = row.mask == 3 && !row.same;
+        let selection = if pair { chosen } else { row.mask };
+        inc(counts, if pair && chosen == 3 { "two" } else { "one" });
+        let Some((hit, age)) = row.label else {
+            inc(counts, "ungraded");
+            continue;
+        };
+        if !(5..=60).contains(&age) {
+            inc(counts, "outside_window");
+        } else if hit & !row.mask != 0 || (row.mask == 3 && hit != 0 && (hit == 3) != row.same) {
+            inc(counts, "inconsistent");
+        } else if hit == 0 {
+            inc(counts, "neither");
+        } else if hit & selection == 0 {
+            inc(counts, "lost");
+        } else {
+            inc(counts, "retained");
+        }
+    }
+    out
+}
+
 fn compare(rows: &[Case], starts: &Map<&str, i64>) -> V {
     let split = rows[(rows.len() - 1) * 7 / 10].start;
     let dev = rows.iter().filter(|r| r.end <= split).collect::<Vec<_>>();
@@ -51,6 +100,7 @@ fn compare(rows: &[Case], starts: &Map<&str, i64>) -> V {
     if !ready {
         return out;
     }
+    out["evidence_width"] = width(&dev, &test);
     let mut known = Map::new();
     let mut best = (i64::MAX, usize::MAX, i64::MAX);
     let mut winner = ("silent", &[] as &[i64]);
@@ -232,12 +282,11 @@ pub(super) fn summary(seq: &Series) -> V {
             }],
             result,
         );
-        if options.get("options").is_none() {
+        let Some(mask @ 0..=3) = options["options"].as_i64() else {
             inc(&mut totals, "unrecorded");
             continue;
-        }
+        };
         inc(&mut paths[first], result);
-        let mask = n(&options["options"]);
         timing.observe(mask, options["same_file"] == true, label, stopped);
         if mask == 0 {
             inc(&mut totals, "no_target");
@@ -264,6 +313,7 @@ pub(super) fn summary(seq: &Series) -> V {
             end,
             sid,
             mask,
+            same: options["same_file"] == true,
             label,
         });
     }
@@ -272,4 +322,59 @@ pub(super) fn summary(seq: &Series) -> V {
         profiles[*key] = compare(rows, &starts)
     }
     json!({"status":if groups.is_empty(){"insufficient"}else{"observed"},"counts":totals,"timing":timing.report(),"repair":repairs,"next_step_recheck":paths,"by_profile":profiles,"sent":0,"time_saved":null,"range_usefulness":null,"automatic_promotion":false})
+}
+
+#[cfg(test)]
+mod width_tests {
+    use super::*;
+
+    fn failure(sid: &str, hit: i64) -> Case<'_> {
+        Case {
+            start: 0,
+            end: 6,
+            sid,
+            mask: 3,
+            same: false,
+            label: Some((hit, 6)),
+        }
+    }
+
+    #[test]
+    fn preserve_both_without_consistent_cross_session_support() {
+        let rows: Vec<_> = (0..CASES)
+            .map(|i| failure(["a", "b", "c"][i % 3], 1))
+            .collect();
+        let mut dev: Vec<_> = rows.iter().collect();
+        let miss = failure("later", 2);
+        assert_eq!(width(&dev, &[&miss])["holdout"]["lost"], 1);
+        assert_eq!(width(&dev, &[])["on_disagreement"], "receipt");
+        assert_eq!(width(&dev[1..], &[])["on_disagreement"], "pair");
+        assert_eq!(width(&[&rows[0]; CASES], &[])["on_disagreement"], "pair");
+        dev.push(&miss);
+        assert_eq!(width(&dev, &[&miss])["holdout"]["retained"], 1);
+        dev.pop();
+        let neither = failure("d", 0);
+        dev.push(&neither);
+        assert_eq!(width(&dev, &[])["on_disagreement"], "pair");
+    }
+
+    #[test]
+    fn same_location_and_invalid_outcomes_cannot_teach_a_preference() {
+        let mut same = failure("a", 3);
+        same.same = true;
+        let mut unknown = failure("b", 1);
+        unknown.label = None;
+        let mut stale = failure("c", 1);
+        stale.label = Some((1, 61));
+        let bad = failure("d", 3);
+        let rows = [&same, &unknown, &stale, &bad];
+        let result = width(&rows, &rows);
+        assert_eq!(result["support"], 0);
+        assert_eq!(
+            result["holdout"],
+            json!({"one":1,"two":3,"retained":1,"ungraded":1,
+            "outside_window":1,"inconsistent":1})
+        );
+        assert_eq!(result["sent"], 0);
+    }
 }

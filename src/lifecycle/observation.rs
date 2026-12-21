@@ -232,20 +232,14 @@ impl Turn<'_> {
         };
         let mut file = file.as_ref().and_then(scoped);
         let mut requested = None;
-        if let Some(first) = leading_read {
-            // Do not bind a path in a nested checkout to the enclosing one.
-            let parent = first.file.parent()?;
-            let same = parent
-                .ancestors()
-                .take_while(|p| *p != dir)
-                .all(|p| matches!(p.join(".git").try_exists(), Ok(false)));
-            if same {
-                if self.payload["tool_response"]["exit_code"].as_i64() == Some(0) {
-                    file = first.confirmed_on_success.as_ref().and_then(scoped);
-                }
-                if file.is_none() {
-                    requested = scoped(&first.file);
-                }
+        if let Some(first) = leading_read
+            && local_operand(&first.file, &dir)
+        {
+            if self.payload["tool_response"]["exit_code"].as_i64() == Some(0) {
+                file = first.confirmed_on_success.as_ref().and_then(scoped);
+            }
+            if file.is_none() {
+                requested = scoped(&first.file);
             }
         }
         Some(Target {
