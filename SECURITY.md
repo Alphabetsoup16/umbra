@@ -1,6 +1,6 @@
 # Security and privacy
 
-Umbra is a developer preview. Use a reviewed checkout and a trusted project. The launcher points to a stable installed executable. Anyone who can replace it can change what future hooks run. Verify the archive digest through a trusted channel and review every update before installing.
+Use a reviewed checkout and a trusted project. The launcher points to a stable installed executable. Anyone who can replace it can change what future hooks run. Verify the archive digest through a trusted channel and review every update before installing.
 
 ## Report privately
 

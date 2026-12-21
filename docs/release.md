@@ -2,7 +2,11 @@
 
 [Overview](../README.md) · [Pilot protocol](alpha.md) · [Privacy](privacy.md)
 
-The developer preview targets Apple Silicon Macs with Git. Keep candidates local until the owner approves the exact artifacts. Developers building a package need Node 22.13+, Python 3.11+ with SQLite, stable Rust with rustfmt and Clippy, and Apple command line tools. Optional adapters and test runners have additional dependencies. Only importing legacy history requires the DuckDB CLI. No account, agent, managed runner or model is required for the navigation example.
+Umbra targets Apple Silicon Macs with Git. Keep candidates local until the owner approves the exact artifacts. Developers building a package need Node 22.13+, Python 3.11+ with SQLite, stable Rust with rustfmt and Clippy, and Apple command line tools. Optional adapters and test runners have additional dependencies. Only importing legacy history requires the DuckDB CLI. No account, agent, managed runner or model is required for the navigation example.
+
+## Version 1 compatibility
+
+Version 1 covers the documented commands, installation paths and existing single-symbol JSON fields. Additional JSON fields may appear. Use the command exit status and named fields instead of parsing terminal formatting. Experimental replay metrics and model weights can change as the evaluation improves. Run `umbra doctor --setup` after upgrading. Review any changes to the installed executable before renewing shared test approvals.
 
 ## What was checked
 

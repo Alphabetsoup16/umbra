@@ -46,6 +46,9 @@ umbra demo
 ```
 
 The demo uses sample data. Installation leaves your agent settings alone.
+In a Git project, try `umbra symbol parseInvoice validateInvoice --json`
+with names from your code. Find up to eight names in a single scan, with
+separate results for each and no source text in the reply.
 
 ## Connect an agent
 

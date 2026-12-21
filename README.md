@@ -4,7 +4,7 @@
 
 When a test fails, will your agent inspect a caller, edit the code or run another check? Umbra learns from the steps it can observe in your Git projects, predicts what comes next and checks its forecast against what happens.
 
-**[v0.26.0 developer preview](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.26.0) · Apple Silicon macOS · Apache 2.0**
+**[v1.0.0](https://github.com/Alphabetsoup16/umbra/releases/tag/v1.0.0) · Apple Silicon macOS · Apache 2.0**
 
 Predict learns locally. In managed projects, it can share a short hint with your agent when a pattern consistently beats simpler guesses. It never runs a command or grants permission.
 
@@ -35,6 +35,20 @@ Umbra keeps these observations separate. It can also stay silent when the eviden
 
 ## Try it
 
+### Install from PyPI
+
+The [umbra-cli wheel](https://pypi.org/project/umbra-cli/) contains the native executable for Apple Silicon Macs running macOS 13 or later. Use an arm64 Python and Git. Choose one installation method. Neither installer connects agents automatically.
+
+```sh
+python3 -m venv "$HOME/.local/share/umbra-cli"
+source "$HOME/.local/share/umbra-cli/bin/activate"
+python -m pip install --only-binary=:all: --upgrade umbra-cli
+umbra --version
+umbra demo
+```
+
+The demo uses synthetic data. In a Git project, try `umbra symbol parseInvoice validateInvoice --json` with names from your code. [One scan can locate up to eight symbols](docs/guide.md#code-navigation). See [upgrades and removal](docs/release.md#python-installation).
+
 ### Install with Homebrew
 
 On an Apple Silicon Mac with Git and Apple command line tools, Homebrew builds Umbra from the checksummed source release using Rust. Installation leaves your agent settings alone.
@@ -46,9 +60,7 @@ umbra --version
 
 If Homebrew reports an **untrusted tap**, review the [formula](https://github.com/Alphabetsoup16/homebrew-tap/blob/main/Formula/umbra.rb). If you trust it, run `brew trust --formula alphabetsoup16/tap/umbra` and repeat the install. This limits trust to Umbra.
 
-The Homebrew formula reports `umbra 0.26.0`. Building this branch gives you `umbra 0.37.1` with [shadow comparisons for action changes, preferences, check outcomes and timing](docs/predict.md#frozen-public-gru). The [Compact model card](MODEL_CARD.md) covers the embedded weights, limits and evaluation. Try `umbra demo` before connecting any clients. Prefer a manual build? The [v0.26.0 release](https://github.com/Alphabetsoup16/umbra/releases/tag/v0.26.0) includes the source ZIP, SHA-256 checksum and build instructions.
-
-For Python environments on Apple Silicon, see [installing umbra-cli from PyPI](docs/release.md#python-installation). Choose one installation method.
+Check the formula version before installing. Homebrew can lag behind PyPI. To build version 1.0.0 yourself, use the [source ZIP and checksum](https://github.com/Alphabetsoup16/umbra/releases/tag/v1.0.0). The [Compact model card](MODEL_CARD.md) covers the embedded weights, limits and evaluation. [Shadow comparisons](docs/predict.md#frozen-public-gru) measure predictions without sending experimental suggestions.
 
 ### Upgrade an existing installation
 

@@ -50,3 +50,36 @@ test("Rust lifetimes preserve real symbols while literals stay masked", t => {
   assert.deepEqual(run("symbol","p").matches, []);
   assert.equal(run("search","probe").matches[0].line, 1);
 });
+
+test("one symbol scan preserves per-name results, scope and gaps", t => {
+  const cwd = mkdtempSync(join(tmpdir(), "umbra-symbols-"));
+  t.after(() => rmSync(cwd, {recursive:true, force:true}));
+  const run = (...args) => JSON.parse(execFileSync(cli, ["symbol", ...args, "--json"],
+    {cwd, encoding:"utf8", stdio:["ignore","pipe","pipe"]}));
+  execFileSync("git", ["init","-q"], {cwd});
+  writeFileSync(join(cwd,"entry.py"), [
+    "def sum_up():", "    return sum(sum_up()) + sum(1)",
+    "# absent()", "label = 'absent()'", "Sum()", "sum_up_extra()"
+  ].join("\n"));
+  writeFileSync(join(cwd,"other.py"), "absent()");
+  execFileSync("git", ["add","."], {cwd});
+  const names = ["sum","sum_up","absent","Sum","sum_up_extra","a","b","c"];
+  const flags = ["--limit","1","--path","entry"];
+  const result = run(...names,...flags);
+  assert.equal(result.scanned,1);
+  assert.equal(result.symbols.sum.truncated,true);
+  assert.deepEqual(result.symbols.absent.matches,[]);
+  for (const name of names) {
+    const {matches,counts,truncated,...shared} = run(name,...flags);
+    assert.deepEqual(result.symbols[name],{matches,counts,truncated});
+    for (const [key,value] of Object.entries(shared)) assert.deepEqual(result[key],value);
+  }
+  for (const args of [["a","a"],[...names,"d"],["a","."],["a","1b"],["a",""],["a","x".repeat(101)]])
+    assert.throws(() => run(...args));
+  renameSync(join(cwd,"entry.py"),join(cwd,"moved.py"));
+  symlinkSync("moved.py",join(cwd,"entry.py"));
+  const partial = run("sum","absent",...flags);
+  assert.equal(partial.partial,true);
+  assert.equal(partial.skipped,1);
+  assert.deepEqual(partial.symbols.sum.matches,[]);
+});

@@ -103,6 +103,14 @@ Replace angle-bracket arguments with a checkpoint ID, ref or path. Use `umbra tr
 
 ## Code navigation
 
+If you already know several names, look them up together. This reads each eligible file at most once and returns locations without source text.
+
+```sh
+umbra symbol parseInvoice validateInvoice saveInvoice --path src --limit 4 --json
+```
+
+Supply two to eight distinct, case-sensitive identifiers. Each entry under `symbols` has its own `matches`, `counts` and `truncated` flag. The limit applies to each name. A single name keeps these fields at the top level. Check the shared `partial` and `skipped` fields before interpreting an empty result. Inspect the relevant source before acting. A lexical hit alone cannot establish a call relationship.
+
 Run `umbra map` for directory counts and sampled paths. Use `umbra map --path src` to narrow by a literal path substring. Run `umbra symbol headVector` for case-sensitive identifier candidates with file and line numbers. Both accept `--repo <git-root>`, `--limit 1..25` and `--json`.
 
 These commands use Rust and Git without writing an index or running project code. The map lists selected visible tracked paths from the index. Symbol lookup reads working copies, including unstaged edits. It skips unsafe or oversized files (512 KiB), stops around 32 MiB or 4,000 eligible files, and reports partial scans separately from clipped results. Narrow large scans with `--path`. Lexical matching can miss or misclassify references, especially strings, macros, multiline signatures and dynamic dispatch. Verify hits against source. Use `umbra why <file>` separately for provenance.

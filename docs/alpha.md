@@ -2,7 +2,7 @@
 
 [Overview](../README.md) · [Privacy](privacy.md) · [Roadmap](../ROADMAP.md)
 
-The developer preview is public. Participation is voluntary. You can try the [offline demo](demo.md) without connecting a client. Nothing is automatically sent to maintainers.
+Participation is voluntary. You can try the [offline demo](demo.md) without connecting a client. Nothing is automatically sent to maintainers.
 
 ## What we want to learn
 

@@ -212,6 +212,20 @@ fn ranked(
     }
     best.or_else(|| (context == *terms).then_some((5 * terms.len() as i32, 1, "filename")))
 }
+#[derive(Default)]
+struct Locations {
+    counts: BTreeMap<&'static str, usize>,
+    hits: [Vec<Value>; 4],
+}
+
+impl Locations {
+    fn finish(self, limit: usize) -> Value {
+        let truncated = self.counts.values().sum::<usize>() > limit;
+        let matches: Vec<_> = self.hits.into_iter().flatten().take(limit).collect();
+        json!({"matches":matches,"truncated":truncated,"counts":self.counts})
+    }
+}
+
 pub fn scan(opts: &[&str], rank: bool) -> Result<Value> {
     scan_at(Path::new("."), opts, rank, None)
 }
@@ -224,22 +238,22 @@ pub fn scan_at(
     let mut args = opts.iter().copied();
     let mut limit = if rank { 6 } else { 16 };
     let mut scope = String::new();
-    let mut query = None;
+    let mut queries = Vec::new();
     let mut similar = false;
     while let Some(arg) = args.next() {
         match arg {
             "--limit" => limit = args.next().ok_or("limit")?.parse::<usize>()?,
             "--path" => scope = args.next().ok_or("scope")?.to_ascii_lowercase(),
             "--similar" if rank => similar = true,
-            "--" if query.is_none() && args.len() == 1 => {
-                query = args.next();
+            "--" if queries.is_empty() && args.len() == 1 => {
+                queries.extend(args);
                 break;
             }
-            s if !s.starts_with('-') && query.is_none() => query = Some(s),
+            s if !s.starts_with('-') && queries.len() < if rank { 1 } else { 8 } => queries.push(s),
             _ => return Err("other options".into()),
         }
     }
-    let q = query.ok_or("query")?;
+    let q = *queries.first().ok_or("query")?;
     if !q.is_ascii()
         || q.is_empty()
         || q.len() > 240
@@ -260,11 +274,19 @@ pub fn scan_at(
         similar |= q
             .split_whitespace()
             .any(|t| t.eq_ignore_ascii_case("similar"));
-    } else if q.len() > 100
-        || q.starts_with(|c: char| c.is_ascii_digit())
-        || !q.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    {
-        return Err("identifier".into());
+    }
+    let mut locations = BTreeMap::new();
+    if !rank {
+        for &name in &queries {
+            if name.is_empty()
+                || name.len() > 100
+                || name.starts_with(|c: char| c.is_ascii_digit())
+                || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                || locations.insert(name, Locations::default()).is_some()
+            {
+                return Err("expected one to eight distinct identifiers".into());
+            }
+        }
     }
     let root = git(cwd, &["rev-parse", "--show-toplevel"])?;
     let (tracked, mut paths) = index(Path::new(&root), &scope, false)?;
@@ -274,13 +296,11 @@ pub fn scan_at(
     let dir = File::open(root)?;
     let mut skipped_paths = vec![];
     let (mut scanned, mut skipped, mut size) = (0, 0, 0);
-    let mut counts = BTreeMap::new();
-    let mut hits: [Vec<Value>; 4] = Default::default();
     let mut scores = vec![];
     let pattern = if rank {
         None
     } else {
-        Some(Regex::new(&format!(r"\b{q}\b"))?)
+        Some(Regex::new(&format!(r"\b(?:{})\b", queries.join("|")))?)
     };
     for p in &paths {
         if deadline.is_some_and(|d| std::time::Instant::now() >= d)
@@ -298,7 +318,7 @@ pub fn scan_at(
         };
         scanned += 1;
         size += text.len();
-        if !rank && !text.contains(q) {
+        if !rank && !queries.iter().any(|name| text.contains(name)) {
             continue;
         }
         let code = mask(p, &text);
@@ -308,7 +328,9 @@ pub fn scan_at(
                 line += code[end..m.start()].matches('\n').count();
                 end = m.end();
                 let k = classify(&code[..m.start()], &code[end..]);
-                *counts.entry(KINDS[k]).or_insert(0usize) += 1;
+                let Locations { counts, hits } =
+                    locations.get_mut(m.as_str()).ok_or("identifier")?;
+                *counts.entry(KINDS[k]).or_default() += 1;
                 if hits[k].len() < limit {
                     hits[k].push(json!({"path":p,"line":line,"kind":KINDS[k]}));
                 }
@@ -327,9 +349,20 @@ pub fn scan_at(
             "Ranked lexical candidates, one per tracked source file. Verify current lines. Similarity uses shared identifier and path terms."
         );
     } else {
-        result["matches"] = Value::Array(hits.into_iter().flatten().take(limit).collect());
-        result["truncated"] = json!(counts.values().sum::<usize>() > limit);
-        result["counts"] = json!(counts);
+        if locations.len() == 1 {
+            let mut one = locations.remove(q).ok_or("query")?.finish(limit);
+            result
+                .as_object_mut()
+                .ok_or("result")?
+                .append(one.as_object_mut().ok_or("locations")?);
+        } else {
+            result["symbols"] = Value::Object(
+                locations
+                    .into_iter()
+                    .map(|(name, loc)| (name.to_owned(), loc.finish(limit)))
+                    .collect(),
+            );
+        }
         result["scope"] = json!(
             "Lexical candidates only. Verify hits with repo_evidence. Skipped files exceed 512 KiB or failed safe text checks. Do not reopen them. Report gaps. No overload or dynamic dispatch resolution."
         );

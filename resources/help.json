@@ -248,8 +248,8 @@
       ]
     },
     "symbol": {
-      "summary": "Locate likely definitions, calls and references",
-      "usage": "umbra symbol <identifier> [--repo <root>] [--path <substring>] [--limit N] [--json]",
+      "summary": "Find definitions, calls and references for up to eight distinct names in one scan",
+      "usage": "umbra symbol <identifier> [identifier ...] [--repo <root>] [--path <substring>] [--limit N] [--json]",
       "boolFlags": [
         "json",
         "help"
