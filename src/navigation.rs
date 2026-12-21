@@ -212,6 +212,9 @@ fn ranked(
     }
     best.or_else(|| (context == *terms).then_some((5 * terms.len() as i32, 1, "filename")))
 }
+
+mod discovery;
+
 #[derive(Default)]
 struct Locations {
     counts: BTreeMap<&'static str, usize>,
@@ -234,6 +237,20 @@ pub fn scan_at(
     opts: &[&str],
     rank: bool,
     deadline: Option<std::time::Instant>,
+) -> Result<Value> {
+    scan_inner(cwd, opts, rank, deadline, false)
+}
+
+pub(crate) fn shadow_symbols(opts: &[&str]) -> Result<Value> {
+    scan_inner(Path::new("."), opts, false, None, true)
+}
+
+fn scan_inner(
+    cwd: &Path,
+    opts: &[&str],
+    rank: bool,
+    deadline: Option<std::time::Instant>,
+    shadow: bool,
 ) -> Result<Value> {
     let mut args = opts.iter().copied();
     let mut limit = if rank { 6 } else { 16 };
@@ -302,7 +319,8 @@ pub fn scan_at(
     } else {
         Some(Regex::new(&format!(r"\b(?:{})\b", queries.join("|")))?)
     };
-    for p in &paths {
+    let mut trial = (shadow && queries.len() == 1).then(discovery::Trial::default);
+    for (index, p) in paths.iter().enumerate() {
         if deadline.is_some_and(|d| std::time::Instant::now() >= d)
             || scanned + skipped >= 4000
             || size >= 32 * 1024 * 1024
@@ -318,10 +336,18 @@ pub fn scan_at(
         };
         scanned += 1;
         size += text.len();
-        if !rank && !queries.iter().any(|name| text.contains(name)) {
+        let needed = rank || queries.iter().any(|name| text.contains(name));
+        let observe = trial.as_mut().is_some_and(|t| t.active(size, p));
+        if !needed && !observe {
             continue;
         }
         let code = mask(p, &text);
+        if observe && let Some(t) = trial.as_mut() {
+            t.observe(index, p, &code, q);
+        }
+        if !needed {
+            continue;
+        }
         if let Some(re) = &pattern {
             let (mut line, mut end) = (1, 0);
             for m in re.find_iter(&code) {
@@ -366,6 +392,16 @@ pub fn scan_at(
         result["scope"] = json!(
             "Lexical candidates only. Verify hits with repo_evidence. Skipped files exceed 512 KiB or failed safe text checks. Do not reopen them. Report gaps. No overload or dynamic dispatch resolution."
         );
+    }
+    if let Some(t) = trial {
+        let offers = t.finish(
+            &paths,
+            q,
+            scanned != paths.len() || skipped != 0 || result["counts"]["definition"] != 1,
+        );
+        if offers.as_array().is_some_and(|a| !a.is_empty()) {
+            result["shadow_callees"] = offers;
+        }
     }
     Ok(result)
 }

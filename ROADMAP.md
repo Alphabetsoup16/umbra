@@ -10,23 +10,24 @@ Umbra observes selected events from connected clients, records a forecast and sc
 
 The immediate priorities are reliable setup, correct attribution across turns and honest handling of missing data. We want to know where a first session breaks and which features bring you back.
 
-## Next · Test what personalization adds
+## From 1.0 to 2.0
 
-Compare predictions informed by earlier work against simple rules and a task-only alternative on the same later sessions. Measure how often Umbra stays silent, how early it is right and what it costs. Keep three questions separate.
+The goal is to save a useful step while preserving the user's decision. Each milestone needs evidence before the next one starts. Dates and version numbers alone never enable advice.
 
-| Question | Evidence |
-| --- | --- |
-| What happened? | A later operation in the same eligible session |
-| Did it work? | A verified result on the right revision |
-| Did you want it? | A clear request or correction, with its scope preserved |
+| Milestone | Question | Exit test |
+| --- | --- | --- |
+| 1.1 · Discover | Can one known symbol predict the next useful locations? | [Offline shadow trials](docs/predict.md#symbol-discovery) preserve the answer and count the cost of every miss. Keep the normal CLI unchanged. |
+| 1.2 · Verify | Is the proposed evidence sufficient on this revision? | Match each reference to a tracked file, a revision and a source range. Recheck changed inputs. Compare with reuse of already visible evidence and a batched lookup. |
+| 1.3 · Personalize | Does local history help beyond code structure alone? | Compare both approaches on later sessions, separately by client and project. Keep requests, agent actions, successful checks and explicit corrections distinct. |
+| 1.4 · Measure | Does a real agent finish the same work with fewer calls and tokens? | Pair fresh tasks across clients and languages. Include preparation, retries, verification, total model usage, disk reads and tail latency. Report skipped tasks. |
+| 1.5 · Pilot | Is the intervention useful enough to interrupt someone? | Run a reversible opt-in comparison against silence. Make the reason and the evidence easy to inspect. Test rollback, opt-out and deletion before widening access. |
+| 2.0 · Stabilize | Can the engine change without disrupting users? | Freeze the evidence and adapter contracts, migrate existing installations safely, and remove challengers that add cost without a measured benefit. |
 
-An agent repeating an action cannot establish a human preference. Sparse or conflicting evidence should keep Umbra quiet.
+### What earns a pilot
 
-## Later · One small experiment
+Target at least 30% fewer tool calls and 20% fewer total model tokens against a strong current control. Require no lost correct solutions on the paired evaluation. For selective suggestions, report both coverage and precision. Aim for at least 40% coverage and a 95% lower confidence bound of 85% precision, checked across independent projects. Include wrong suggestions, extra work and tasks where Umbra stayed silent. An offline lookup benchmark cannot qualify a live recommendation.
 
-If a project and client repeatedly meet the [review criteria](docs/predict.md#read-a-report), the first proposed trial is a single relevant source location after a failed check. Participation would be voluntary. Compare time to useful evidence, incorrect suggestions and interruptions against silence. Stop if the trial leaks data, distracts users or fails to help.
-
-Richer interventions still require independent review. A useful workflow should survive a model upgrade. If a newer client handles a task well on its own, simplify the integration.
+Permission checks remain independent of predictions. No forecast can grant trust, approve an edit, send data or infer a durable user preference from agent behavior.
 
 ## Help shape the next decision
 

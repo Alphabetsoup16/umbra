@@ -83,3 +83,26 @@ test("one symbol scan preserves per-name results, scope and gaps", t => {
   assert.equal(partial.skipped,1);
   assert.deepEqual(partial.symbols.sum.matches,[]);
 });
+
+test("single-name discovery is isolated to explicit local shadow trials", t => {
+  const cwd = mkdtempSync(join(tmpdir(), "umbra-discovery-"));
+  t.after(() => rmSync(cwd, {recursive:true, force:true}));
+  execFileSync("git", ["init","-q"], {cwd});
+  writeFileSync(join(cwd, "entry.py"), "def start(): return target()\n");
+  writeFileSync(join(cwd, "lib.py"), "def target(): return 1\n");
+  execFileSync("git", ["add","."], {cwd});
+  const run = (lab,mode,...options) => JSON.parse(execFileSync(cli, ["symbol","start", ...options],
+    {cwd,encoding:"utf8",env:{...process.env,UMBRA_LAB:lab,UMBRA_PREDICT:mode}}));
+  const ordinary = run("1","off","--json");
+  assert.ok(!("shadow_callees" in ordinary));
+  assert.deepEqual(run("","test","--json"),ordinary);
+  assert.deepEqual(run("1","test"),ordinary);
+  const {shadow_callees,...normal} = run("1","test","--json");
+  assert.deepEqual(normal,ordinary);
+  assert.deepEqual(shadow_callees,[{name:"target",path:"lib.py",line:1}]);
+  assert.ok(!("shadow_callees" in run("1","test","target","--json")));
+  assert.ok(!("shadow_callees" in run("1","test","--path","entry","--json")));
+  renameSync(join(cwd,"lib.py"),join(cwd,"moved.py"));
+  symlinkSync("moved.py",join(cwd,"lib.py"));
+  assert.deepEqual(run("1","test","--json"),run("1","off","--json"));
+});

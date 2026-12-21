@@ -218,6 +218,13 @@ pub(super) fn launch() -> io::Result<i32> {
             Some(lessons::run(&store, cmd, opts))
         }
         ["lessons", opts @ ..] => Some(lessons::run(&store, "lessons", opts)),
+        ["symbol", opts @ ..]
+            if compact
+                && env::var("UMBRA_LAB").as_deref() == Ok("1")
+                && env::var("UMBRA_PREDICT").as_deref() == Ok("test") =>
+        {
+            Some(navigation::shadow_symbols(opts))
+        }
         ["symbol", opts @ ..] => Some(navigation::scan(opts, false)),
         ["search", opts @ ..] => Some(navigation::scan(opts, true)),
         ["mode", setting @ ("managed" | "advisory" | "off")] => {

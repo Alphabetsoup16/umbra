@@ -445,3 +445,13 @@ The script compiles a temporary helper and runs it with networking disabled. All
 - **Negative controls** move the target, remove it and repeat it. Inspect order_changes, false_links_without_target and tie_links. Review any false link even when the script completes successfully.
 
 These examples test specific failure modes. They cannot establish a user's intent, predict real-world precision or enable a recommendation. Keep thresholds fixed during evaluation and use fresh examples after changes.
+
+## Symbol discovery
+
+The 1.1 experiment starts with one known name. During the ordinary tracked-file scan, the lab build collects definition locations and looks for simple direct calls inside that function. It reads no additional files, starts no service and stores no index. Calls are lexical candidates. A shared name cannot prove the identity of a runtime target.
+
+Only an isolated test invocation with both `UMBRA_LAB=1` and `UMBRA_PREDICT=test` can receive `shadow_callees` in a single-name `umbra symbol NAME --json` result. The normal CLI, hooks, ranked search and multi-name requests do not emit them. Do not set these variables in your shell profile. No setup step is required for ordinary use.
+
+The trial handles simple Python, Go, JavaScript and Rust functions. It caps the scan at 2 MiB for discovery, 4,096 definitions, a 4 KiB body and seven distinct candidates. Regular lookup retains its own limits. Partial scans, ambiguous definitions and unsupported bodies can produce no offer. When some Python names have no visible definition, only same-file candidates may survive. Nested scopes, decorators, aliases, computed calls, language-specific strings and generated code remain sources of uncertainty.
+
+Measure savings by running the same task twice from a clean state. Count the first lookup, source inspection, ambiguity checks, follow-up batches, and the full request and reply size. Compare final locations with an independent answer key. Report protected files separately and never reopen them to fill a gap. These measurements do not establish that a human or an agent will use a proposed file.
