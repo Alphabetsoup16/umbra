@@ -423,6 +423,16 @@ class Hooks(unittest.TestCase):
         for files in ("a.ts b.rs","a.go private_key.go","a.ts ../b.ts","a.go a.go",
                       "a.rs b.rs other.py", "a.ts `../b.ts`", "a.rs b.rs missing.rs","a.go b.go c.go d.go"):
             self.assertEqual(planned("Check "+files),4,files)
+        for ext,decl in (("go","func"),("ts","export function"),("rs","pub fn")):
+            path = self.cwd/f"a.{ext}"
+            ask = f"Where is findItem defined in a.{ext}?"
+            body = f"{decl} findItem() {{}}\n"
+            path.write_text("// unique_source_marker\n"*90+body)
+            self.assertEqual(planned(ask),6)
+            for invalid in (body*2, "/*\n"+body+"*/", "// ignored\n"*6500+body):
+                path.write_text(invalid)
+                self.assertEqual(planned(ask),4)
+            path.write_text(body)
         (self.cwd/"b.ts").write_text("a"*1536)
         self.assertEqual(planned("Read a.ts b.ts"),4)
         (self.cwd/"b.ts").unlink()
@@ -466,7 +476,7 @@ class Hooks(unittest.TestCase):
             self.assertEqual(counts,dict(source_fact=2,prepared=3,ordinary=1,delivered=0))
             current=report["by_host"][host]["challengers"]["intelligence"]["collection"]["context_v2"]
             partial=int(host=="codex")
-            self.assertEqual(current,dict(direct=1,complete=1,partial=partial,ordinary=4-partial,listed=0,delivered=0))
+            self.assertEqual(current,dict(direct=1,complete=1,partial=partial,ordinary=4-partial,listed=0,location=0,delivered=0))
         (self.cwd/"other.py").write_text("def double(): return 41\n")
         (self.cwd/"calc.py").unlink()
         (self.cwd/"calc.py").symlink_to("other.py")

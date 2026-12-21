@@ -490,6 +490,7 @@ continue to describe the available evidence.
 | `complete` | Prepare the caller and all statically recognized helpers for a simple Python calculation. |
 | `partial` | For Codex only, consider the small caller with its import intact when a helper cannot be included. |
 | `listed` | Consider two or three explicitly named, tracked Go, Rust or TypeScript files in one language. This does not imply dependency coverage. |
+| `location` | For a question like “Where is readItem defined in cache.go?”, look for one top-level Go, Rust or TypeScript function header in a tracked file up to 64 KiB. This lexical hint cannot establish what the function does. |
 | `ordinary` | Leave the task with the client. This includes unsupported requests and incomplete graphs on Hermes and Antigravity. |
 
 Listed files share a 1,536-byte budget including path labels. Paths must be

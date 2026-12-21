@@ -269,6 +269,7 @@ enum Plan {
     Complete(String),
     Partial(String),
     Listed(String),
+    Location(usize),
     Ordinary,
 }
 
@@ -280,6 +281,7 @@ impl Plan {
             Self::Partial(_) => 3,
             Self::Ordinary => 4,
             Self::Listed(_) => 5,
+            Self::Location(_) => 6,
         }
     }
 }
@@ -424,10 +426,30 @@ fn listed(root: &Path, prompt: &str) -> Option<String> {
     Some(packet)
 }
 
+fn location(root: &Path, prompt: &str) -> Option<usize> {
+    if prompt.len() >= 240 || !prompt.is_ascii() || prompt.contains(['\n', '\r']) {
+        return None;
+    }
+    let query = pattern!(
+        r"^(?:Where|where) is ([a-zA-Z_]\w*) defined in ",
+        r"([a-zA-Z0-9_][a-zA-Z0-9_./-]*\.(?:go|rs|ts))\?$",
+    )
+    .captures(prompt)?;
+    let path = query.get(2)?.as_str();
+    if !super::input::eligible(path) {
+        return None;
+    }
+    let data = navigation::read_bounded(&tracked(root, &[path])?, path, 65536).ok()?;
+    navigation::unique_function(path, &data, query.get(1)?.as_str())
+}
+
 fn plan(root: &Path, host: &str, prompt: &str) -> (u8, Plan) {
     let ordinary = (3, Plan::Ordinary);
     if !matches!(host, "codex" | "antigravity" | "hermes") {
         return ordinary;
+    }
+    if let Some(line) = location(root, prompt) {
+        return (3, Plan::Location(line));
     }
     if let Some(packet) = listed(root, prompt) {
         return (3, Plan::Listed(packet));

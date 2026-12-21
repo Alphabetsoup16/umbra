@@ -91,6 +91,10 @@ re!(
     BLOCK,
     r"^\([^;{}]*?\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?\{"
 );
+re!(
+    HEADER,
+    r"^(?:(?:pub|async|export)\s+)*(def|fn|func|function)\s+([a-zA-Z_]\w*)\b"
+);
 re!(CONTROL, r"\b(?:if|while|for)\b");
 re!(DECL, r"^\s*[\w:<>*&]+(?:\s+[\w:<>*&]+)*\s+[*&]*$");
 re!(RETURN, r"^\s*(return|throw)\b");
@@ -128,6 +132,33 @@ fn mask(path: &str, text: &str) -> String {
     out.push_str(&text[end..]);
     out
 }
+// A lexical location is a navigation lead, never a verified dependency graph.
+pub(crate) fn unique_function(path: &str, text: &str, name: &str) -> Option<usize> {
+    let code = mask(path, text);
+    let mut found = None;
+    for (index, line) in code.lines().enumerate() {
+        let Some(captures) = HEADER.captures(line) else {
+            continue;
+        };
+        let kind = captures.get(1)?.as_str();
+        if captures.get(2)?.as_str() != name
+            || !matches!(
+                (path.rsplit_once('.')?.1, kind),
+                ("go", "func") | ("ts", "function") | ("rs", "fn")
+            )
+        {
+            continue;
+        }
+        // Ignore overload signatures, methods, macros and declarations without bodies.
+        let tail = &line[captures.get(2)?.end()..];
+        if !tail.trim_start().starts_with('(') || !tail.contains('{') || found.is_some() {
+            return None;
+        }
+        found = Some(index + 1);
+    }
+    found
+}
+
 fn classify(before: &str, after: &str) -> usize {
     let b = &before[before.ceil_char_boundary(before.len().saturating_sub(180))..];
     let b = b.rsplit('\n').next().unwrap_or_default();
@@ -413,6 +444,19 @@ fn scan_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lexical_location_preserves_lines_and_rejects_ambiguity() {
+        let source = "/*\nfunc Read() {}\n*/\nfunc Read() {}\n";
+        assert_eq!(unique_function("read.go", source, "Read"), Some(4));
+        assert_eq!(unique_function("read.rs", source, "Read"), None);
+        assert_eq!(unique_function("read.go", &source.repeat(2), "Read"), None);
+        assert_eq!(unique_function("read.go", source, "Re"), None);
+        assert_eq!(
+            unique_function("a.ts", "function read(): number;", "read"),
+            None
+        );
+    }
+
     #[test]
     fn classification_never_splits_a_multibyte_character() {
         let before = format!("{} fn ", "界".repeat(61));

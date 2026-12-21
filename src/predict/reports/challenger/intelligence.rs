@@ -214,7 +214,7 @@ impl<'a> Windows<'a> {
 #[derive(Default)]
 struct Collection<'a> {
     context: [usize; 3],
-    plans: [usize; 5],
+    plans: [usize; 6],
     windows: Windows<'a>,
     pending: super::Map<&'a str, (&'a str, i64, bool)>,
     sessions: super::Map<&'a str, (usize, u16)>,
@@ -248,7 +248,7 @@ impl<'a> Collection<'a> {
             self.context[code as usize - 1] += 1;
         }
         if e["origin"] == "request"
-            && let Some(code @ 1..=5) = e["context_v2"].as_u64()
+            && let Some(code @ 1..=6) = e["context_v2"].as_u64()
         {
             self.plans[code as usize - 1] += 1;
         }
@@ -317,7 +317,7 @@ impl<'a> Collection<'a> {
             missing += usize::from(count == 0);
         }
         json!({"operation_sessions":{"single_kind":single,"mixed":mixed,"edit_only":edits_only,"without_direct_request":missing},
-            "context_v2":{"direct":self.plans[0],"complete":self.plans[1],"partial":self.plans[2],"ordinary":self.plans[3],"listed":self.plans[4],"delivered":0},
+            "context_v2":{"direct":self.plans[0],"complete":self.plans[1],"partial":self.plans[2],"ordinary":self.plans[3],"listed":self.plans[4],"location":self.plans[5],"delivered":0},
             "context_v1":{"source_fact":self.context[0],"prepared":self.context[1],"ordinary":self.context[2],"delivered":0},
             "task_windows":self.windows.report(),"routes":self.routes,"requests_without_route":self.incomplete,
             "request_sessions":self.sessions.values().filter(|(count,_)|*count>0).count(),"multi_request_sessions":self.sessions.values().filter(|(count,_)|*count>1).count(),

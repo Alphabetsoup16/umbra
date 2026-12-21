@@ -8,10 +8,6 @@ const MAX_DEFS: usize = 4096;
 const MAX_CALLS: usize = 7;
 const MAX_BODY: usize = 4096;
 
-re!(
-    HEADER,
-    r"^(?:(?:pub|async|export)\s+)*(def|fn|func|function)\s+([a-zA-Z_]\w*)\b"
-);
 re!(SCOPE, r"\b(?:def|class|lambda|import|global|nonlocal)\b");
 re!(CALL, r"\b([a-zA-Z_]\w*)\s*\(");
 
