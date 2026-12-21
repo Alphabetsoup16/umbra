@@ -6,6 +6,8 @@ When a test fails, will your agent inspect a caller, edit the code or run anothe
 
 **[v1.0.0](https://github.com/Alphabetsoup16/umbra/releases/tag/v1.0.0) · Apple Silicon macOS · Apache 2.0**
 
+> This branch targets 2.0.0. It is an unreleased candidate. [Symbol discovery](docs/predict.md#symbol-discovery) stays in isolated trials.
+
 Predict learns locally. In managed projects, it can share a short hint with your agent when a pattern consistently beats simpler guesses. It never runs a command or grants permission.
 
 [Public roadmap](ROADMAP.md) · [First-week feedback](https://github.com/Alphabetsoup16/umbra/issues/new?template=feedback.yml)

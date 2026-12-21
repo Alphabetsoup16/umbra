@@ -12,7 +12,7 @@ The immediate priorities are reliable setup, correct attribution across turns an
 
 ## From 1.0 to 2.0
 
-The goal is to save a useful step while preserving the user's decision. Each milestone needs evidence before the next one starts. Dates and version numbers alone never enable advice.
+The goal is to save a useful step while preserving the user's decision. Experiments can overlap. Each milestone needs evidence before rollout. Dates and version numbers alone never enable advice.
 
 | Milestone | Question | Exit test |
 | --- | --- | --- |
@@ -22,6 +22,12 @@ The goal is to save a useful step while preserving the user's decision. Each mil
 | 1.4 · Measure | Does a real agent finish the same work with fewer calls and tokens? | Pair fresh tasks across clients and languages. Include preparation, retries, verification, total model usage, disk reads and tail latency. Report skipped tasks. |
 | 1.5 · Pilot | Is the intervention useful enough to interrupt someone? | Run a reversible opt-in comparison against silence. Make the reason and the evidence easy to inspect. Test rollback, opt-out and deletion before widening access. |
 | 2.0 · Stabilize | Can the engine change without disrupting users? | Freeze the evidence and adapter contracts, migrate existing installations safely, and remove challengers that add cost without a measured benefit. |
+
+### Candidate status
+
+The 2.0.0 candidate keeps the existing store and normal client behavior. Discovery receipts and recovery ranking are available for offline evaluation. The repair benchmark and pilot simulator live in the local study. They are separate from the shipped executable. No new persistent state needs migration.
+
+Pilot access remains closed. The single-client arithmetic study cannot establish cross-project usefulness. A second client, independently sampled projects, fewer end-to-end calls and tokens against automatic batching, and an actual opt-in rollback exercise are required before promotion.
 
 ### What earns a pilot
 
