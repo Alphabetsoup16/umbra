@@ -77,7 +77,7 @@ def formula(version, sha, repository):
     <<~EOS
       Run umbra demo to try a prediction without connecting an agent.
       Preview optional account-wide hooks with #{{opt_bin}}/umbra setup.
-      Existing Predict stores stay silent. See umbra predict --help for controls.
+      Upgrades preserve your Predict setting. See umbra predict --help for controls.
     EOS
   end
 
