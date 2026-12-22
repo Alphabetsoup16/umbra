@@ -151,6 +151,7 @@ def smoke(wheel, version, home):
     if launcher.exists() or run(cli,"--version") != "umbra "+version:
         raise ValueError("Unexpected install state")
     package_test.check(cli, home)
+    native.contracts(cli, home)
     wrong = home/"unexpected"
     shutil.copy(cli,wrong)
     run(wrong,"setup","--apply",reject=True)

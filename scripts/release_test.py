@@ -1,11 +1,41 @@
 """Exercise the public input layout without reading a checkout or any model data."""
 from pathlib import Path
 import sys
+import subprocess
+import sqlite3
+from contextlib import closing
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release as r
+import native
+import bench
+
+
+class Verification(unittest.TestCase):
+    def test_launcher_faults(self):
+        def run(path, *args, **kwargs):
+            error = {("status","--bad-flag"): b"--bad-flag", ("unknown",): b'Unknown command "unknown"'}.get(args)
+            result = subprocess.CompletedProcess(args, 2 if error else 0, b"", error or b"")
+            if path == "launcher" and args == ("predict","--help"):
+                setattr(result, field, value)
+            return result
+
+        for field, value in (("stdout", b"wrong"), ("stderr", b"wrong"), ("returncode", 1)):
+            with self.subTest(field=field), self.assertRaisesRegex(RuntimeError, "predict --help"):
+                native.compare_cli(run, "native", "launcher")
+
+    def test_duplicate_replaces_missing_session(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE episodes(project BLOB, scores TEXT)")
+            db.executemany("INSERT INTO episodes VALUES(?,json_object('v3',json_object('session',?)))",
+                           [(b"test", i) for i in bench.expected_sessions(b"test", "control", 5)])
+            bench.verify_writes(db, 0, "control", 5)
+            db.execute("UPDATE episodes SET scores=(SELECT scores FROM episodes WHERE rowid=1) WHERE rowid=5")
+            with self.assertRaisesRegex(RuntimeError, "duplicate"):
+                bench.verify_writes(db, 0, "control", 5)
+
 
 
 class Distribution(unittest.TestCase):

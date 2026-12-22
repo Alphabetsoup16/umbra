@@ -466,6 +466,7 @@ test("prune requires a scope and preserves other projects and replaced refs", ()
     try {
       assert.equal(history.prepare("UPDATE turn_checkpoints SET git_ref=?, created_at='2001-01-01'").run(ref).changes, 2);
     } finally { history.close(); }
+    assert.match(outside(["rewind",ref]).stderr, /Ambiguous checkpoint/);
     const ambiguous = outside(["rewind",ref,"--apply"]);
     assert.notEqual(ambiguous.status, 0);
     assert.match(ambiguous.stderr, /Ambiguous checkpoint/);
@@ -756,6 +757,7 @@ test("paused prediction keeps prompts, identity and legacy session names out of 
   const old="refs/umbra/antigravity/private-session/turn-0";
   git(["update-ref",old,first],repo);
   writeFileSync(path.join(repo,"app.js"),"modified");
+  run(["rewind",old]);
   run(["rewind",old,"--apply"]);
   const [safety]=refs("safety");
   inspect(safety,"safety","Umbra safety snapshot");
@@ -856,6 +858,7 @@ test("linked Git worktrees share canonical repository provenance, stats, and wor
 
     const targetCp = cpRows[0].id;
     writeFileSync(path.join(wtDir, "app.js"), "console.log('wt-v2-dirty');\n");
+    assert.match(runCli(["diff-turn", targetCp], { cwd: wtDir, env }).stdout, /wt-v2-dirty/);
     const outside = runCli(["rewind", targetCp, "--apply"], { cwd: base, env });
     assert.notEqual(outside.status, 0);
     assert.match(outside.stderr, /--repo/);

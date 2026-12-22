@@ -13,6 +13,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, OpenOptions},
     io::{Read, Write},
+    os::unix::fs::FileExt,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
@@ -86,6 +87,7 @@ fn append(home: &Path, rows: &[Value]) -> Result<()> {
     }
     let mut file = OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .mode(0o600)
         .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
@@ -95,6 +97,14 @@ fn append(home: &Path, rows: &[Value]) -> Result<()> {
         return Err("invalid spool".into());
     }
     let mut bytes = Vec::new();
+    // The history lock covers both the boundary check and append.
+    if m.len() > 0 {
+        let mut last = [0];
+        file.read_exact_at(&mut last, m.len() - 1)?;
+        if last[0] != b'\n' {
+            bytes.push(b'\n');
+        }
+    }
     for row in rows {
         serde_json::to_writer(&mut bytes, row)?;
         bytes.push(b'\n');
@@ -341,6 +351,12 @@ impl Turn<'_> {
                 groups.entry(dir).or_default().insert(name);
             }
         }
+        let call = self.payload["toolCall"]["id"].as_str().filter(|id| {
+            self.host == "antigravity"
+                && !matches!(self.session, "" | "unknown-session")
+                && !id.is_empty()
+                && id.len() <= 128
+        });
         let mut events = Vec::new();
         let now = timestamp()?;
         let mut link = json!({});
@@ -361,11 +377,7 @@ impl Turn<'_> {
                     ""
                 });
                 // A prompt echo is metadata, never evidence of a second request.
-                if self.host == "antigravity"
-                    && let Some(call) = self.payload["toolCall"]["id"].as_str()
-                    && !call.is_empty()
-                    && call.len() <= 128
-                {
+                if let Some(call) = call {
                     data["call_id"] = json!(call);
                 }
                 data["paths"] = json!(visible);
@@ -376,8 +388,20 @@ impl Turn<'_> {
             }
         }
         edit(self.home, |state| {
-            append(self.home, &events)?;
             let current = &mut state["sessions"][k];
+            if let Some(id) = call {
+                let tag = json!(key(&[id]));
+                let mut recent = current["editCalls"].as_array().cloned().unwrap_or_default();
+                if recent.contains(&tag) {
+                    return Ok(false);
+                }
+                recent.push(tag);
+                if recent.len() > 8 {
+                    recent.remove(0);
+                }
+                current["editCalls"] = json!(recent);
+            }
+            append(self.home, &events)?;
             if current["turnId"] != session["turnId"] {
                 return Ok(false);
             }
@@ -482,6 +506,19 @@ impl Turn<'_> {
         }
         let actor = self.request_actor();
         let k = format!("{}:{}", self.host, actor);
+        // Keep a Stop behind any in-flight edit for this actor. Fixed stripes
+        // avoid unbounded session files and leave unrelated readers alone.
+        let _turn = if matches!(
+            self.event,
+            "PostToolUse" | "Stop" | "UserPromptSubmit" | "PreInvocation"
+        ) {
+            Some(lock(
+                self.home,
+                &format!(".turn-{}.flock", &key(&[&k])[..1]),
+            )?)
+        } else {
+            None
+        };
         let state = read(self.home)?;
         let session = &state["sessions"][&k];
         let ag = self.host == "antigravity";
@@ -614,6 +651,7 @@ impl Turn<'_> {
                         return Ok(false);
                     }
                     if let Some(obj) = row.as_object_mut() {
+                        obj.remove("editCalls");
                         obj.remove("pendingRead");
                         obj.remove("readConsumed");
                     }

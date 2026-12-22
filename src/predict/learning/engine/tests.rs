@@ -332,6 +332,15 @@ fn public_prior_separates_fresh_sessions_and_never_bridges_checks() {
         e["session"] = json!("second");
     }
     assert_eq!(read(&rows)["later"]["evaluated"], 2);
+    rows[7]["at"] = rows[6]["at"].clone();
+    assert_eq!(read(&rows)["later"]["evaluated"], 1);
+    rows[7]["at"] = json!(1);
+    assert_eq!(read(&rows)["later"]["evaluated"], 0);
+    assert_eq!(
+        sequence::evaluate(&rows)["integrity"]["timestamp_reversals"],
+        1
+    );
+    rows[7]["at"] = json!(107);
     rows[8]["action"] = json!("check");
     assert_eq!(read(&rows)["later"]["evaluated"], 0);
     rows[8]["action"] = json!("edit");
@@ -531,7 +540,8 @@ fn direction_online_tracks_changes_and_censors_invalid_pairs() {
     assert_eq!(r["online"]["evaluated"], 219);
     assert_eq!(r["online"]["changes"], 219);
     assert_eq!(r["online"]["false_alarms"], 0);
-    assert_eq!(r["later_online"]["change_hits"], 66);
+    // 66 held events create 65 pairs issued strictly after the cutoff.
+    assert_eq!(r["later_online"]["change_hits"], 65);
     for (key, value) in [
         ("reset", json!(true)),
         ("blind_break", json!(true)),

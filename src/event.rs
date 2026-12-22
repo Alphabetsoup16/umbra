@@ -275,12 +275,7 @@ impl Event<'_> {
         }
         let at = now()?;
         if name == "SessionStart" {
-            tx.execute("delete from tasks where seen<?", [at - 86400.])?;
-            tx.execute("delete from sessions where project=? and seen<? and tree not in (select tree from leases)",params![s.project,at-86400.])?;
-            tx.execute(
-                "delete from jobs where project=? and state!='running' and seen<?",
-                params![s.project, at - 86400.],
-            )?;
+            crate::store::expire(&tx, &s.project, at, true)?;
         }
         let (blocked, overlap) = if edit {
             writer::reserve(&tx, &s, host, &owner, &keys, clean)?

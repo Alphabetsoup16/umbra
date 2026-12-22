@@ -266,6 +266,29 @@ pub fn mode(db: &Connection, project: &str) -> Result<String> {
         .optional()?
         .unwrap_or_else(|| "advisory".into()))
 }
+pub fn expire(tx: &rusqlite::Transaction<'_>, project: &str, at: f64, apply: bool) -> Result<i64> {
+    let mut expired = 0_i64;
+    for (table, filter) in [
+        ("tasks", "1"),
+        (
+            "sessions",
+            "NOT EXISTS (SELECT 1 FROM leases l WHERE l.project=sessions.project AND l.tree=sessions.tree AND l.owner=sessions.owner)",
+        ),
+        ("jobs", "1"),
+    ] {
+        let clause = format!("FROM {table} WHERE project=? AND seen<? AND {filter}");
+        let values = params![project, at - 86400.];
+        expired += if apply {
+            tx.execute(&format!("DELETE {clause}"), values)? as i64
+        } else {
+            tx.query_row(&format!("SELECT count(*) {clause}"), values, |r| {
+                r.get::<_, i64>(0)
+            })?
+        };
+    }
+    Ok(expired)
+}
+
 pub fn sweep(home: &Path, apply: bool) -> Result<serde_json::Value> {
     let scope = Scope::at(Path::new("."))?;
     let mut db = open(home, "live", uid())?;
@@ -274,21 +297,7 @@ pub fn sweep(home: &Path, apply: bool) -> Result<serde_json::Value> {
     if apply {
         tx.execute("UPDATE jobs SET state='abandoned',code=2 WHERE project=? AND state='running' AND seen<?",params![scope.project,at-10.])?;
     }
-    let mut expired = 0_i64;
-    for (table, filter) in [
-        ("tasks", "1"),
-        ("sessions", "tree NOT IN (SELECT tree FROM leases)"),
-        ("jobs", "state!='running'"),
-    ] {
-        let clause = format!("FROM {table} WHERE project=? AND seen<? AND {filter}");
-        let values = params![scope.project, at - 86400.];
-        expired += tx.query_row(&format!("SELECT count(*) {clause}"), values, |r| {
-            r.get::<_, i64>(0)
-        })?;
-        if apply {
-            tx.execute(&format!("DELETE {clause}"), values)?;
-        }
-    }
+    let expired = expire(&tx, &scope.project, at, apply)?;
     tx.commit()?;
     Ok(serde_json::json!({"expired":expired,"removed":if apply{expired}else{0}}))
 }

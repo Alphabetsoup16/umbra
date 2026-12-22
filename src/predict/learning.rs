@@ -124,7 +124,7 @@ impl Frame<'_> {
     fn other_exposure(&self, tree: &str, actor: &str, close: bool) -> Result<bool> {
         const ACTIVE: &str =
             "project=? AND host=? AND actor=? AND scope<>? AND seen BETWEEN ? AND ?
-            AND json_extract(body,'$.worktree')=? AND json_extract(body,'$.exposed')=1
+            AND json_extract(body,'$.worktree')=?
             AND json_extract(body,'$.closed')=0";
         let values = params![
             self.project,
@@ -145,7 +145,7 @@ impl Frame<'_> {
             return Ok(false);
         }
         Ok(self.db.query_row(
-            &format!("SELECT EXISTS(SELECT 1 FROM streams WHERE {ACTIVE})"),
+            &format!("SELECT EXISTS(SELECT 1 FROM streams WHERE {ACTIVE} AND json_extract(body,'$.exposed')=1)"),
             values,
             |r| r.get(0),
         )?)

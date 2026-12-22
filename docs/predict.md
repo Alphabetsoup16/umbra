@@ -399,7 +399,7 @@ A prepared file is a candidate. Only an observed inspection with a resolved file
 
 To clear a pending check, the expected profile must have run, passed at least one test and skipped none. A combined pass must include that profile and satisfy the same conditions for every suite. A shared result seen by an observer does not count as a new execution.
 
-Frozen holdout comparisons exclude forecasts issued at or before the training cutoff, even if the answer arrived later. A reversed clock invalidates the comparison. Offline policy search removes exposed sessions before setting its time windows. None of these reports enables suggestions.
+Frozen holdout comparisons exclude forecasts issued at or before the training cutoff, even if the answer arrived later. If timestamps move backward, replay suppresses later comparisons. Check `sequence_replay.integrity.timestamp_reversals` and `later_suppressed` in the JSON report. Late evidence decays to the newest observation and stays unavailable to forecasts made before that observation. Offline policy search removes exposed sessions before setting its time windows. None of these reports enables suggestions.
 
 
 ## Comparing forecasts with simple rules

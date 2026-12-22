@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import sys
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -130,16 +131,23 @@ def verify(args, work):
     output = run(ROOT, "node", "--test", "--test-reporter=tap",
                  "--test-name-pattern=model writer|model checks|stale lease recovery|only simultaneous trusted suites share success",
                  "test/coord.test.mjs", env=env)
+    sys.path.insert(0, str(ROOT/"scripts"))
+    import native
+    binary = Path(os.environ.get("UMBRA_TEST_CLI", Path.home()/native.BINARY))
+    output += "\n" + native.contracts(binary, work, trace=True)
     matched = Counter()
     for line in output.splitlines():
-        if line.startswith("# UMBRA_TRACE "):
-            case = json.loads(line.removeprefix("# UMBRA_TRACE "))
+        line = line.removeprefix("# ")
+        if line.startswith("UMBRA_TRACE "):
+            case = json.loads(line.removeprefix("UMBRA_TRACE "))
             name, steps = case["name"], case["steps"]
-            require(name in FAULTS and len(steps) >= 3, "Empty or unexpected CLI trace")
+            require(name in FAULTS and len(steps) >= (2 if name=="Rewind" else 3), "Empty or unexpected CLI trace")
             conform(name, steps)
+            if name == "Rewind":
+                name = "Restore" if steps[0]["state"]["apply"] else "Preview"
             matched[name] += 1
-    require(matched == {"Writer":2, "Checks":2}, "Missing CLI trace")
-    print("Four synthetic CLI traces conform")
+    require(matched == {"Writer":2, "Checks":2, "Storage":1, "Preview":1, "Restore":1}, "Missing CLI trace")
+    print("Seven synthetic CLI traces conform")
     svg = diagram(graphs, fingerprint.hexdigest())
     if args.write:
         ART.write_text(svg)

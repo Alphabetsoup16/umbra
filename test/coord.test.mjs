@@ -160,13 +160,13 @@ test("a stale worker cannot publish after losing a job",async t=>{
   run(["trust","python"]);
   const worker=asyncRun(["check","python"]);
   for(let i=0;i<10&&!run(["status"]).jobs.length;i++) await new Promise(r=>setTimeout(r,20));
-  execFileSync(PYTHON,["-ISB","-c","import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); db.execute('update jobs set seen=0'); db.commit()",join(home,"live/state.sqlite")]);
+  execFileSync(PYTHON,["-ISB","-c","import sqlite3,sys,time; db=sqlite3.connect(sys.argv[1]); db.execute('update jobs set seen=?',(time.time()-60,)); db.commit()",join(home,"live/state.sqlite")]);
   assert.equal((await worker).rc,2);
   assert.equal(run(["status"]).jobs[0].state,"stale");
   run(["sweep"]);
   assert.equal(run(["status"]).jobs.length,1);
-  run(["sweep","--apply"]);
-  assert.equal(run(["status"]).jobs.length,0);
+  assert.equal(run(["sweep","--apply"]).removed,0);
+  assert.equal(run(["status"]).jobs[0].state,"abandoned");
 });
 test("no silent success with a missing receipt, unsafe storage or redirected file",t=>{
   const {cwd,home,run}=fixture(t,"import os; os._exit(0)");

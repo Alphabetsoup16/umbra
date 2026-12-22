@@ -94,7 +94,7 @@ impl Frame<'_> {
             .db
             .query_row(
                 "SELECT weight,seen FROM patterns WHERE project=? AND host=? AND goal=?
-             AND context=? AND action=? AND seen BETWEEN ? AND ?",
+             AND context=? AND action=? AND seen>=?",
                 params![
                     self.project,
                     self.host,
@@ -102,17 +102,20 @@ impl Frame<'_> {
                     ctx,
                     action,
                     self.t - 90 * DAY,
-                    self.t
                 ],
-                |r| Ok(r.get::<_, f64>(0)? * decay(r.get(1)?, self.t)),
+                |r| Ok((r.get::<_, f64>(0)?, r.get::<_, i64>(1)?)),
             )
             .optional()?
-            .unwrap_or_default();
-        self.write(goal, ctx, action, (previous + 1.).min(64.))
+            .unwrap_or((0., self.t));
+        // Accumulate at the newest observation. Reads still exclude future rows.
+        let (weight, seen) = previous;
+        let t = self.t.max(seen);
+        let total = weight * decay(seen, t) + decay(self.t, t);
+        Frame { t, ..*self }.write(goal, ctx, action, total.min(64.))
     }
     pub(super) fn write(&self, goal: &str, ctx: &str, action: &str, weight: f64) -> Result<()> {
         self.db
-            .prepare("INSERT OR REPLACE INTO patterns VALUES(?,?,?,?,?,?,?)")?
+            .prepare("INSERT INTO patterns VALUES(?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET seen=excluded.seen,weight=excluded.weight WHERE excluded.seen>=patterns.seen")?
             .execute(params![
                 self.project,
                 self.host,

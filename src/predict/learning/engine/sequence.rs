@@ -467,6 +467,12 @@ pub(crate) fn evaluate(events: &[V]) -> V {
     let mut results: HashMap<&str, Metrics> = HashMap::new();
     let mut evictions = 0;
     let cut = events.len() * 7 / 10;
+    let reversals = events
+        .windows(2)
+        .filter(|p| n(&p[0]["at"]) > n(&p[1]["at"]))
+        .count();
+    let cutoff = cut.checked_sub(1).map(|i| n(&events[i]["at"])).unwrap_or(0);
+    let later = |issued: i64| reversals == 0 && issued > cutoff;
     let prefix: HashMap<_, _> = events[..cut]
         .iter()
         .enumerate()
@@ -525,7 +531,7 @@ pub(crate) fn evaluate(events: &[V]) -> V {
             };
         }
         let session_key = prefix.get(&(host, session)).copied();
-        let held = index >= cut && !session.is_empty() && session_key.is_none();
+        let held = index >= cut && later(at) && !session.is_empty() && session_key.is_none();
         let result = if !session.is_empty() {
             metrics.outcomes.observe(
                 &mut stream.outcomes,
@@ -549,8 +555,9 @@ pub(crate) fn evaluate(events: &[V]) -> V {
         // prediction with weights changed by another session.
         for (i, (steps, seconds)) in HORIZONS.into_iter().enumerate() {
             if let Some(t) = stream.pending.iter().rev().nth(steps - 1)
-                && at - t.at <= seconds
+                && (0..=seconds).contains(&at.saturating_sub(t.at))
             {
+                let held = held && later(t.at);
                 if i == 0
                     && let Some(v) = t.public
                     && let Some(offer) = metrics.public.grade(
@@ -574,7 +581,9 @@ pub(crate) fn evaluate(events: &[V]) -> V {
                     metrics.public.third(v, label, t.votes[i][1], held);
                 }
                 if i == 0 {
-                    metrics.direction.settle(t, label, index >= cut);
+                    metrics
+                        .direction
+                        .settle(t, label, index >= cut && later(t.at));
                 }
                 metrics.tools[i].add(t.votes[i], label, label != t.x.action());
                 models[i].train(t.x, readout(t.h, t.x), label);
@@ -654,6 +663,7 @@ pub(crate) fn evaluate(events: &[V]) -> V {
     }
     let mut out =
         json!({"version":1,"automatic_promotion":false,"evictions":evictions,"by_host":{}});
+    out["integrity"] = json!({"timestamp_reversals":reversals,"later_suppressed":reversals>0});
     for (host, m) in results {
         out["by_host"][host] = json!({"direction":m.direction.report(),"verified_outcomes":m.outcomes.report(),"public_gru":m.public.report(),"next":m.tools[0].report(),"third":m.tools[1].report(),
             "check_after_action":{"evaluated":m.checks,"correct":m.correct,"prior_correct":m.baseline,

@@ -42,6 +42,37 @@ def isolation(binary, home):
     print("8 isolation checks passed")
 
 
+def contracts(binary, lab, *, trace=False):
+    """Exercise the supplied executable with isolated, synthetic hook events."""
+    with tempfile.TemporaryDirectory(dir=lab) as home:
+        env = dict(HOME=home, TMPDIR=home, UMBRA_HOME=home+"/state", UMBRA_LAB="1",
+                   UMBRA_PREDICT="test", UMBRA_TEST_CLI=str(binary.resolve()), UMBRA_MODEL_TRACE=str(int(trace)),
+                   GIT_CONFIG_NOSYSTEM="1", PATH="/usr/bin:/bin")
+        return subprocess.run([sys.executable, "-ISB", ROOT/"test/test_hooks.py", "-k", "test_contract"],
+                              cwd=home, env=env, check=True, timeout=120, text=True,
+                              stdout=subprocess.PIPE).stdout
+
+
+def compare_cli(run, binary, cli):
+    cases = ["--version", "status --json", "doctor --json", "review sample --json",
+             "predict --stats --json", "predict --readiness --json", "search sample --json",
+             "status --help", "status --bad-flag", "search --history --help", "predict --help",
+             "hook codex PostToolUse", "unknown"]
+    for case in cases:
+        def result(*prefix):
+            p = run(*prefix, *case.split(), check=False, data=b"{}")
+            return p.returncode, json.loads(p.stdout) if "--json" in case and p.stdout else p.stdout, p.stderr
+        before, after = result(binary), result(cli)
+        if case in ("status --bad-flag","unknown"):
+            marker=b"--bad-flag" if case.startswith("status") else b'Unknown command "unknown"'
+            if before[0]!=2 or after[0]!=2 or before != after or marker not in after[2]+after[1]:
+                raise RuntimeError(f"Invalid usage accepted for {case}: {after}")
+            continue
+        if before != after or (case not in ("status --bad-flag", "unknown") and after[0]):
+            raise RuntimeError(f"Parity failed for {case}: {str(before)[:180]} vs {str(after)[:180]}")
+    print(len(cases), "CLI parity checks passed")
+
+
 def parity(binary, home):
     home.mkdir()
     repo = home / "sample project"
@@ -78,29 +109,13 @@ def parity(binary, home):
     run(binary,"status","--json")
     run(binary,"predict","--json")
     run(*launcher, "status", "--json")
-    cases = ["--version", "status --json", "doctor --json", "review sample --json",
-             "predict --stats --json", "predict --readiness --json", "search sample --json",
-             "status --help", "status --bad-flag", "search --history --help", "predict --help",
-             "hook codex PostToolUse", "unknown"]
-    for case in cases:
-        def result(*prefix):
-            p = run(*prefix, *case.split(), check=False, data=b"{}")
-            return p.returncode, json.loads(p.stdout) if "--json" in case and p.stdout else p.stdout, p.stderr
-        before, after = result(*launcher), result(cli)
-        if case in ("status --bad-flag","unknown"):
-            marker=b"--bad-flag" if case.startswith("status") else b'Unknown command "unknown"'
-            if before[0]!=2 or after[0]!=2 or before != after or marker not in after[2]+after[1]:
-                raise RuntimeError(f"Invalid usage accepted for {case}: {after}")
-            continue
-        if before != after or (case not in ("status --bad-flag", "unknown") and after[0]):
-            raise RuntimeError(f"Parity failed for {case}: {str(before)[:180]} vs {str(after)[:180]}")
-    print(len(cases), "CLI parity checks passed")
+    compare_cli(run, binary, cli)
     for args in [("status", "--json"), ("predict", "--stats", "--json")]:
         timings = [[], []]
         for i in range(10):
             for j in [i % 2, 1 - i % 2]:
                 start = time.perf_counter()
-                run(*(launcher, (cli,))[j], *args)
+                run((cli, binary)[j], *args)
                 timings[j].append((time.perf_counter() - start) * 1000)
         print(args[0], "Launcher / direct median ms", *(round(median(t), 2) for t in timings))
     # Neither interpreter can service a request in this lane.
@@ -264,19 +279,23 @@ def parity(binary, home):
     run("git","restore","--staged","--","local.txt")
     (repo / ".gitignore").write_text("local.txt\n")
     protected.write_text("preserve")
+    run(binary,"rewind",snap)
     equal(run(binary,"rewind",snap,"--apply",check=False).returncode,1)
     equal(protected.read_text(),"preserve")
     equal(run("git","write-tree").stdout,index)
     run("git","add","-f","local.txt")
     staged=run("git","write-tree").stdout
     protected.write_text("unstaged")
+    run(binary,"rewind",snap)
     equal(run(binary,"rewind",snap,"--apply",check=False).returncode,1)
     equal(protected.read_text(),"unstaged")
     equal(run("git","write-tree").stdout,staged)
     run("git","restore","--staged","--","local.txt")
     (repo / ".gitignore").unlink()
+    run(binary,"rewind",snap)
     run(binary,"rewind",snap,"--apply")
     equal(protected.read_text(),"fixture")
+    run(binary,"rewind","HEAD")
     run(binary,"rewind","HEAD","--apply")
     equal(protected.exists(),False)
     equal(run("git","write-tree").stdout,index)
@@ -506,8 +525,12 @@ def integration(binary, lab):
         shutil.copytree(directory,checkout/folder,symlinks=True,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"))
     shutil.copy2(ROOT/"package.json",checkout/"package.json")
+    # Expose only the selected interpreter, not the caller's entire PATH.
+    tools = home/"tools"
+    tools.mkdir()
+    (tools/"python3").symlink_to(sys.executable)
     env=dict(HOME=str(home),TMPDIR=str(tmp),UMBRA_LAB=str(tmp),UMBRA_HOME=str(home/"state"),
-             PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",GIT_CONFIG_NOSYSTEM="1")
+             PATH=f"{tools}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",GIT_CONFIG_NOSYSTEM="1")
     publish(binary,home)
     env["UMBRA_TEST_CLI"]=str(home/BINARY)
     suites=sorted((checkout/"test").glob("*.test.mjs"))

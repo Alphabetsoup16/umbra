@@ -255,7 +255,61 @@ fn prune(db: &mut Connection, scope: Option<&Path>, days: u32) -> Result<()> {
     }
     Ok(())
 }
-fn restore(cp: &Point, current: &str) -> Result<()> {
+fn check_target(repo: &Path, tree: &str) -> Result<Index> {
+    let index = Index::create()?;
+    index.run(repo, &["read-tree", tree])?;
+    // working() starts at HEAD and skips ignored untracked files. Check
+    // target ignore rules in an empty worktree before mutating the real one.
+    let added = git(
+        repo,
+        &[
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--diff-filter=A",
+            "HEAD",
+            tree,
+            "--",
+        ],
+    )?;
+    if !added.is_empty() {
+        // With skip-worktree Git reads each missing .gitignore from the
+        // target index. No checkout, filters or real index writes required.
+        let rules = index.run(repo, &["ls-files", "-z", "--", ":(glob)**/.gitignore"])?;
+        for chunk in rules.split_terminator('\0').collect::<Vec<_>>().chunks(64) {
+            let mut args = vec!["update-index", "--skip-worktree", "--"];
+            args.extend_from_slice(chunk);
+            index.run(repo, &args)?;
+        }
+        let empty = index.0.join("empty");
+        fs::create_dir(&empty)?;
+        let mut cmd = git_command(repo);
+        cmd.env("GIT_INDEX_FILE", index.0.join("index"))
+            .env("GIT_WORK_TREE", &empty)
+            .args([
+                "ls-files",
+                "--cached",
+                "--ignored",
+                "--exclude-standard",
+                "-z",
+            ]);
+        let result = crate::execute(cmd, Duration::from_secs(30))?;
+        if result.code != 0 {
+            return Err("Cannot check target ignore rules".into());
+        }
+        if !result.stdout.is_empty() {
+            let ignored = String::from_utf8(result.stdout)?;
+
+            let names: std::collections::BTreeSet<_> = added.split_terminator('\0').collect();
+            if ignored.split_terminator('\0').any(|p| names.contains(p)) {
+                return Err("Rewind would create an ignored file absent from HEAD".into());
+            }
+        }
+    }
+    Ok(index)
+}
+fn restore(cp: &Point, current: &str, target: Index) -> Result<()> {
     let repo = &cp.repo;
     let additions = git(
         repo,
@@ -305,7 +359,7 @@ fn restore(cp: &Point, current: &str) -> Result<()> {
             }
         }
     }
-    index.run(repo, &["read-tree", &cp.tree])?;
+
     let head = git(repo, &["rev-parse", "--verify", "HEAD"])?;
     let (name, sha) = snapshot(repo, current, &head, true)?;
     println!("Safety snapshot saved at {name} ({}).", &sha[..8]);
@@ -339,7 +393,10 @@ fn restore(cp: &Point, current: &str) -> Result<()> {
             }
         }
     }
-    index.run(repo, &["checkout-index", "-a", "-f"])?;
+    target.run(
+        repo,
+        &["checkout-index", "--ignore-skip-worktree-bits", "-a", "-f"],
+    )?;
     if working(repo)? != cp.tree {
         return Err(
             format!("Rewind did not reproduce the checkpoint. Safety snapshot: {name}").into(),
@@ -488,8 +545,13 @@ pub fn run(home: &Path, command: &str, args: &[&str]) -> Result<()> {
                     tree: cp.tree,
                     sha: cp.sha,
                 };
-                restore(&target_cp, &current)?
+                restore(
+                    &target_cp,
+                    &current,
+                    check_target(work_dir, &target_cp.tree)?,
+                )?
             } else {
+                check_target(work_dir, &cp.tree)?;
                 println!(
                     "Dry run (pass --apply to restore working tree):\n{}",
                     git(

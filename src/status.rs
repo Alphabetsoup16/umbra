@@ -122,8 +122,8 @@ pub fn report(
     }
     let mut jobs = Vec::new();
     {
-        let mut stmt=tx.prepare("SELECT id,profile,host,base,started,seen,state,code,tests,skipped FROM jobs WHERE project=? ORDER BY id DESC LIMIT 5")?;
-        let mut rows = stmt.query([project])?;
+        let mut stmt=tx.prepare("SELECT id,profile,host,base,started,seen,state,code,tests,skipped FROM jobs WHERE project=? AND seen BETWEEN ? AND ? ORDER BY id DESC LIMIT 5")?;
+        let mut rows = stmt.query(params![project, at - 86400., at])?;
         while let Some(row) = rows.next()? {
             let seen: f64 = row.get(5)?;
             let mut state: String = row.get(6)?;

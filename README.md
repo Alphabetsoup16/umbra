@@ -8,7 +8,7 @@ When a test fails, will your agent inspect a caller, edit the code or run anothe
 
 **Start using Umbra today.** [Find a symbol](#locate-a-symbol-without-connecting-an-agent) immediately. For personalized hints, [connect your agent](#connect-your-agent) and choose managed mode in each trusted project. Once a pattern qualifies, Umbra offers hints automatically. You can check progress at any time with `umbra status`.
 
-**New in 3.5.0** · Preview which clients will connect, verify your first request and file read, and disconnect without losing unrelated settings.
+**New in 3.5.1** · Edit history handles interrupted writes and retries. Rewind checks ignore rules before writing, and replay flags out-of-order timestamps.
 
 [Public roadmap](ROADMAP.md) · [First-week feedback](https://github.com/Alphabetsoup16/umbra/issues/new?template=feedback.yml)
 

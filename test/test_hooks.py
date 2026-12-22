@@ -16,6 +16,200 @@ import predict_store as storage
 
 
 class Hooks(unittest.TestCase):
+    def test_contract_public_horizon(self):
+        self.cli("mode","managed")
+        self.cli("predict","--shadow")
+        m=dict(cwd=str(self.cwd),session_id="clock")
+        self.cli("hook","codex","UserPromptSubmit",payload=dict(m,prompt="Find double"))
+        for tool,args in [("Read",dict(file_path=str(self.cwd/"calc.py"))),("Grep",dict(pattern="double"))]:
+            self.cli("hook","codex","PostToolUse",payload=dict(m,tool_name=tool,tool_input=args))
+        import time
+        at=int(time.time())-100
+        for gap,want in [(29,1),(30,1),(31,0)]:
+            with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db,db:
+                db.execute("UPDATE episodes SET seen=CASE action WHEN 'inspect' THEN ? WHEN 'search' THEN ? ELSE ? END",(at,at+gap,at-1))
+            replay=self.cli("predict","--replay","--json")["sequence_replay"]
+            self.assertEqual(replay["by_host"]["codex"]["public_gru"]["all"]["evaluated"],want,gap)
+
+    def test_contract_append(self):
+        for i,damage in enumerate(("none","newline","truncated")):
+            self.env["UMBRA_HOME"]=str(self.home/str(i))
+            m=dict(cwd=str(self.cwd),session_id="append")
+            self.cli("hook","codex","UserPromptSubmit",payload=dict(m,prompt="Edit three files"))
+            for f in "abc":
+                self.cli("hook","codex","PostToolUse",payload=dict(m,tool_name="apply_patch",
+                    tool_input={"patch":f"*** Begin Patch\n*** Update File: {f}.py\n@@\n*** End Patch"}))
+                if f=="a" and damage!="none":
+                    path=self.home/str(i)/"spool.jsonl"
+                    data=path.read_bytes()
+                    path.write_bytes(data[:-1] if damage=="newline" else data[:len(data)//2])
+            for _ in range(2):
+                self.cli("sync")
+                self.assertEqual([len(self.cli("why",f+".py","--json")) for f in "abc"],
+                                 [int(damage!="truncated"),1,1],damage)
+
+    def test_contract_ag_retry(self):
+        for ids,n in [("ABA",2),("ABC",3)]:
+            self.env["UMBRA_HOME"]=str(self.home/ids)
+            for call in ids:
+                self.cli("hook","antigravity","PostToolUse",payload=dict(workspacePaths=[str(self.cwd)],
+                    conversationId="trial",toolCall=dict(id=call,name="edit_file",args=dict(TargetFile=str(self.cwd/"calc.py")))))
+            self.cli("sync")
+            self.assertEqual(len(self.cli("why","calc.py","--json")),n)
+            self.assertEqual(self.cli("predict","--stats")["collection"]["antigravity"]["tool"],n)
+
+    def test_contract_branch_stop(self):
+        self.event()
+        self.git("switch","-qc","other")
+        self.cli("event","Stop","--host","codex","--session","s")
+        self.git("switch","-q","main")
+        with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM streams WHERE json_extract(body,'$.closed')=0").fetchone(),(0,))
+        self.cli("hook","codex","PostToolUse",payload=dict(cwd=str(self.cwd),session_id="s",tool_name="Read",
+                 tool_input={"file_path":str(self.cwd/"calc.py")}))
+        with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
+            self.assertEqual(db.execute("SELECT json_array_length(body,'$.seq') FROM streams WHERE json_extract(body,'$.closed')=0").fetchone(),(1,))
+
+    def test_contract_batch(self):
+        from itertools import permutations
+        import time
+        for i,order in enumerate(permutations(range(3))):
+            self.env["UMBRA_HOME"]=str(self.home/str(i))
+            path=self.home/str(i)/"predict/state.sqlite"
+            for j in range(3):
+                self.event("hermes",str(j))
+            at=int(time.time())-50
+            with closing(sqlite3.connect(path)) as db,db:
+                db.execute("UPDATE streams SET seen=?",(at-1,))
+            observed=[]
+            for j in order:
+                self.cli("event","Stop","--host","hermes","--session",str(j),"--context",
+                         payload={"signals":[[at+10*j,"search"],[at+10*j+1,"inspect"]]})
+                with closing(sqlite3.connect(path)) as db:
+                    seen,=db.execute("SELECT seen FROM patterns WHERE action='inspect' AND context='search'").fetchone()
+                    observed.append(seen)
+                    self.assertEqual(seen,at+10*max(order[:len(observed)])+1)
+            if order==(2,0,1) and os.getenv("UMBRA_MODEL_TRACE")=="1":
+                print("UMBRA_TRACE "+json.dumps(dict(name="Storage",steps=[
+                    dict(state=dict(phase="Old")),dict(action="Begin",state=dict(phase="Pending")),
+                    dict(action="Commit",state=dict(phase="Open",ready=True)),
+                    *[dict(action="Receive",state=dict(newest=2,retained=2 if n==at+21 else 1)) for n in observed]])))
+            with closing(sqlite3.connect(path)) as db:
+                rows=db.execute("SELECT seen,weight FROM patterns WHERE action='inspect' AND context='search'").fetchall()
+                self.assertTrue(rows,db.execute("SELECT context,action FROM patterns LIMIT 8").fetchall())
+                for seen,weight in rows:
+                    self.assertEqual(seen,at+21)
+                    self.assertAlmostEqual(weight,sum(2**(-n/(14*86400)) for n in (0,10,20)))
+
+    def test_contract_edit_stop(self):
+        import fcntl,time
+        cli=os.environ.get("UMBRA_TEST_CLI",str(Path.home()/".local/lib/umbra/umbra-native"))
+        m=dict(cwd=str(self.cwd),session_id="overlap")
+        self.cli("hook","codex","UserPromptSubmit",payload=dict(m,prompt="Edit calc"))
+        (self.cwd/"calc.py").write_text("changed\n")
+        def start(event,**data):
+            p=self.enterContext(subprocess.Popen([cli,"hook","codex",event],env=self.env,cwd=self.cwd,
+                stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,text=True))
+            p.stdin.write(json.dumps(dict(m,**data)))
+            p.stdin.close()
+            return p
+        with (self.home/".history.flock").open("a") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            edit=start("PostToolUse",tool_name="apply_patch",tool_input={"patch":"*** Begin Patch\n*** Update File: calc.py\n@@\n*** End Patch"})
+            def wait(sql,timeout):
+                until=time.monotonic()+timeout
+                with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
+                    while time.monotonic()<until:
+                        if db.execute(sql).fetchone(): return True
+                        time.sleep(.01)
+                return False
+            self.assertTrue(wait("SELECT 1 FROM episodes WHERE action='edit'",2))
+            stop=start("Stop")
+            # On a serialized implementation Stop waits behind the pending edit.
+            closed=wait("SELECT 1 FROM streams WHERE json_extract(body,'$.closed')=1",.35)
+        for p in [edit,stop]:
+            self.assertEqual(p.wait(timeout=10),0)
+        self.cli("sync")
+        self.assertEqual([r["tool_name"] for r in self.cli("why","calc.py","--json")],["apply_patch"])
+        self.assertFalse(closed)
+        row=json.loads((self.home/"session-state.json").read_text())["sessions"]["codex:overlap"]
+        self.assertEqual(row["turnRepos"],[])
+
+    def test_contract_rewind(self):
+        binary=os.environ.get("UMBRA_TEST_CLI",str(Path.home()/".local/lib/umbra/umbra-native"))
+        def git(*args):
+            return subprocess.check_output(["git",*args],cwd=self.cwd,env=self.env)
+        def commit():
+            git("add","-A")
+            git("-c","user.name=test","-c","user.email=t@example.invalid","commit","-qm","fixture")
+            return git("rev-parse","HEAD").decode().strip()
+        path=self.cwd/"calc.py"
+        plain=git("rev-parse","HEAD").decode().strip()
+        (self.cwd/".gitignore").write_text("calc.py\n")
+        ignored=commit()
+        path.unlink()
+        head=commit()
+        index=git("write-tree")
+        def rewind(target,*args):
+            return subprocess.run([binary,"rewind",target,*args],cwd=self.cwd,env=self.env,capture_output=True,text=True,timeout=10)
+        def unchanged():
+            self.assertEqual(git("rev-parse","HEAD").decode().strip(),head)
+            self.assertEqual(git("write-tree"),index)
+        for args in [(),("--apply",)]:
+            result=rewind(ignored,*args)
+            self.assertEqual(result.returncode,1,result)
+            self.assertIn("ignored",result.stderr)
+            self.assertFalse(path.exists())
+            self.assertFalse(git("for-each-ref","refs/umbra/safety"))
+            unchanged()
+        self.assertEqual(rewind(plain).returncode,0)
+        self.assertFalse(path.exists())
+        unchanged()
+        self.assertFalse(git("for-each-ref","refs/umbra/safety"))
+        if os.getenv("UMBRA_MODEL_TRACE")=="1":
+            print("UMBRA_TRACE "+json.dumps(dict(name="Rewind",steps=[
+                dict(state=dict(phase="Open",apply=False)),
+                dict(action="Stop",state=dict(written=path.exists(),saved=False))])))
+        result=rewind(plain,"--apply")
+        self.assertEqual(result.returncode,0,result)
+        self.assertTrue(path.exists())
+        unchanged()
+        refs=git("for-each-ref","--format=%(refname)","refs/umbra/safety").decode().splitlines()
+        self.assertEqual(len(refs),1)
+        self.assertEqual(git("rev-parse",refs[0]+"^{tree}"),index)
+        if os.getenv("UMBRA_MODEL_TRACE")=="1":
+            print("UMBRA_TRACE "+json.dumps(dict(name="Rewind",steps=[
+                dict(state=dict(phase="Open",apply=True)),dict(action="Save",state=dict(saved=bool(refs))),
+                dict(action="Restore",state=dict(written=path.exists()))])))
+        self.assertEqual(rewind("HEAD").returncode,0)
+        self.assertEqual(rewind("HEAD","--apply").returncode,0)
+        self.assertFalse(path.exists())
+        unchanged()
+
+    def test_contract_cleanup(self):
+        self.event()
+        live=self.home/"live/state.sqlite"
+        with closing(sqlite3.connect(live)) as db,db:
+            p,t,o=db.execute("SELECT project,tree,owner FROM sessions LIMIT 1").fetchone()
+            db.execute("UPDATE sessions SET seen=1")
+            db.execute("INSERT INTO sessions(project,tree,owner,host,seen,state,base) VALUES(?,?,?,'codex',1,'idle','base')",(p,t,'old-reader'))
+            db.execute("INSERT INTO leases(project,tree,owner,seen) VALUES(?,?,?,1)",(p,t,o))
+            for state in ("passed","running"):
+                db.execute("INSERT INTO jobs(project,profile,host,base,started,seen,state) VALUES(?,'node','codex','base',1,1,?)",(p,state))
+        self.assertFalse(self.cli("status","--json")["jobs"])
+        preview=self.cli("sweep","--json")
+        self.assertEqual(preview["expired"],3)
+        self.assertEqual(self.cli("sweep","--apply","--json")["removed"],3)
+        self.assertEqual(self.cli("sweep","--json")["expired"],0)
+        with closing(sqlite3.connect(live)) as db, db:
+            db.execute("INSERT INTO sessions(project,tree,owner,host,seen,state,base) VALUES(?,?,?,'codex',1,'idle','base')",(p,t,'old-reader'))
+            db.execute("INSERT INTO jobs(project,profile,host,base,started,seen,state) VALUES(?,'node','codex','base',1,1,'running')",(p,))
+        self.event()
+        with closing(sqlite3.connect(live)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM jobs").fetchone(),(0,))
+            self.assertEqual(db.execute("SELECT owner FROM sessions").fetchall(),[(o,)])
+            self.assertEqual(db.execute("SELECT owner FROM leases").fetchall(),[(o,)])
+
     def test_error_marker_expires_without_creating_or_refreshing_streams(self):
         self.cli("mode","managed")
         def failure():

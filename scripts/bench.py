@@ -1,5 +1,7 @@
 """Local hook benchmark. Only disposable data, no model calls or persistent cache."""
 import argparse
+from collections import Counter
+from hashlib import blake2b
 import json
 import sqlite3
 from pathlib import Path
@@ -11,6 +13,22 @@ import tempfile
 from time import perf_counter, sleep, time
 
 CLI = Path.home() / ".local/lib/umbra/umbra-native"
+
+
+def expected_sessions(project, view, samples):
+    # Mirror the public keyed session encoding, without recording prompt text.
+    def token(parts):
+        return blake2b(json.dumps(parts).encode(), key=project, digest_size=16).hexdigest()
+    return [token([token(["codex", f"{view}-{i}"])]) for i in range(samples)]
+
+
+def verify_writes(db, start, view, samples):
+    project, = db.execute("SELECT project FROM episodes LIMIT 1").fetchone()
+    expected = Counter(expected_sessions(project, view, samples))
+    actual = Counter(row[0] for row in db.execute(
+        "SELECT json_extract(scores,'$.v3.session') FROM episodes WHERE rowid>?", (start,)))
+    if actual != expected:
+        raise RuntimeError(f"{view}: missing, duplicate or unexpected sessions")
 
 
 def stress(cli, repo, data, env):
@@ -35,6 +53,7 @@ def stress(cli, repo, data, env):
         for view in ("control", "--summary", "--stats", "--readiness"):
             times = []
             before = db.execute("SELECT count(*) FROM episodes").fetchone()[0]
+            start_id, = db.execute("SELECT max(rowid) FROM episodes").fetchone()
             for i in range(samples):
                 reader = None
                 if view != "control":
@@ -55,6 +74,7 @@ def stress(cli, repo, data, env):
                     if reader and reader.poll() is None:
                         reader.kill()
                         reader.wait()
+            verify_writes(db, start_id, view, samples)
             delta = db.execute("SELECT count(*) FROM episodes").fetchone()[0] - before
             result[view] = dict(retained=delta, expected=samples, median_ms=round(median(times),2),
                                 max_ms=round(max(times),2))

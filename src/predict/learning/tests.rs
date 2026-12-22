@@ -511,3 +511,25 @@ fn exposure_is_turn_scoped_across_revisions_only() -> Result<()> {
     assert!(!exposed()?);
     Ok(())
 }
+
+#[test]
+fn late_learning_merges_without_leaking_future_evidence() -> Result<()> {
+    let db = memory()?;
+    let now = Frame {
+        db: &db,
+        project: b"test",
+        scope: b"fixture",
+        host: "hermes",
+        t: 200 * DAY,
+    };
+    let earlier = Frame {
+        t: now.t - 10,
+        ..now
+    };
+    now.learn("locate", "search", "inspect")?;
+    assert!(earlier.counts("locate", "search")?.is_empty());
+    earlier.learn("locate", "search", "inspect")?;
+    assert!(earlier.counts("locate", "search")?.is_empty());
+    assert!(now.counts("locate", "search")?["inspect"] > 1.99);
+    Ok(())
+}

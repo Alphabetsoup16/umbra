@@ -76,6 +76,10 @@ Redaction covers known patterns. It cannot make arbitrary source files or prompt
 
 ## History and recovery
 
+History counts edits. For an identified Antigravity session, Umbra remembers the last eight distinct edit call IDs as hashes until Stop. Retrying a remembered call adds no history row. A new ID counts even when the path is the same. Without a stable ID, deliveries cannot reliably be grouped.
+
+Preview a rewind before applying it. Umbra rejects a checkpoint that would recreate a file absent from HEAD and ignored under the target rules. Such a file could otherwise survive a safety restore.
+
 Concurrent hooks lock session updates and spool rotation locally. The consumer releases the history lock before importing a batch into SQLite. If an import is interrupted, run `umbra sync` to replay pending batches. Event IDs prevent duplicate history. Inspect `hook-errors.log` if events are missing. Umbra preserves a malformed session file for recovery. Batches with broken JSON, malformed records or rows over 8 MiB are set aside as `*.damaged` after the valid records are imported. Treat them as private history.
 
 New history goes to SQLite. Umbra never automatically opens or removes `memory.duckdb`. Existing Git checkpoint refs remain in their repositories. Queries and pruning see only indexed SQLite rows. Import legacy history before relying on complete results.
@@ -159,7 +163,7 @@ The native CLI uses the system SQLite library. Linked worktrees share a project.
 - `umbra review NAME` checks tracked symbol candidates including untouched callers, dependency manifests and the scope of the current diff. Inspect source and tests before relying on lexical matches. A changed test file proves no test result. Prefer existing helpers, built-ins and installed libraries before introducing new code. Check risks, reproduce the bug, verify the smallest complete fix, then review the diff for unrelated changes. Adapted from the [Ponytail skill](https://github.com/DietrichGebert/ponytail/blob/main/skills/ponytail/SKILL.md).
 - Run `umbra setup --apply` inside a trusted checkout with a commit to choose managed mode while connecting clients. The choice affects this project and linked worktrees. Enter at the project question keeps the advisory default. Without a terminal, use `umbra setup --managed --apply` to opt in explicitly. Preview with `umbra setup --managed`. Repeating setup keeps existing managed grants and never reactivates a disabled project. Explicit managed setup fails outside Git or in a disabled project.
 - New projects default to advisory. `umbra mode managed` opts this project into managed claims. `umbra mode off` stops coordination events. `umbra mode advisory` restores observation. Mode changes clear test trust and preserve claims and work. To suppress events for one client set `UMBRA_COORD=off` in its environment. History and checkpoints remain separate.
-- Startup expires old sessions without claims and finished jobs after 24 hours. Preview manual cleanup with `umbra sweep`, then use `umbra sweep --apply`. It preserves leases and all worktrees.
+- Startup and sweep expire project jobs, tasks and sessions without a matching lease after 24 hours. Status hides expired checks. Preview manual cleanup with `umbra sweep`, then use `umbra sweep --apply`. It preserves leases and all worktrees.
 
 ### Writers and recovery
 
