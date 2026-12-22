@@ -483,3 +483,39 @@ fn verified_rechecks_respect_tracking_and_total_age() {
         assert_eq!(v["rechecks_after_failure"][k]["evaluated"], 1);
     }
 }
+
+#[test]
+fn routing_holdout_stays_within_project_client_and_known_task() {
+    let mut rows: Vec<_> = (0..100)
+        .map(|i| {
+            let mut row = event(i, "inspect");
+            row["session"] = json!(if i < 70 {
+                format!("train{}", i / 24)
+            } else {
+                "test".to_owned()
+            });
+            row
+        })
+        .collect();
+    let routing = |rows: &[V], host: &str| {
+        sequence::evaluate(rows)["by_host"][host]["public_gru"]["routing"].clone()
+    };
+    let r = routing(&rows, "codex");
+    assert_eq!(r["task_support"], 29);
+    assert_eq!(r["task"]["evaluated"], 29);
+    for e in &mut rows[70..] {
+        e["goal"] = json!("unclassified");
+    }
+    let cold = routing(&rows, "codex");
+    assert_eq!(cold["task_support"], 0);
+    assert_eq!(cold["project"], cold["task"]);
+    for e in &mut rows[70..] {
+        e["host"] = json!("hermes");
+    }
+    assert_eq!(routing(&rows, "hermes")["project_support"], 0);
+    for e in &mut rows[70..] {
+        e["host"] = json!("codex");
+        e["session"] = json!("train0");
+    }
+    assert_eq!(routing(&rows, "codex")["task"]["evaluated"], 0);
+}

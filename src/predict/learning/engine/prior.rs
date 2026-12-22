@@ -31,6 +31,7 @@ pub(super) struct Prediction {
 pub(super) struct Vote {
     p: [f32; K],
     pub(super) predictions: [Prediction; extension::KEYS.len()],
+    task: Option<usize>,
     context: usize,
     step: usize,
     last: usize,
@@ -60,6 +61,7 @@ impl State {
         let predictions = self.adapter.next(indices, p);
         Some(Vote {
             predictions,
+            task: x.task(),
             context: 0,
             step: self.steps,
             p,
@@ -113,9 +115,12 @@ struct Score {
     repeat: usize,
     linear: usize,
 }
+fn winner(p: [f32; K]) -> usize {
+    (1..K).fold(0, |i, j| if p[j] > p[i] { j } else { i })
+}
 impl Score {
     fn record(&mut self, v: Vote, label: usize, linear: usize) {
-        let winner = (0..K).fold(0, |i, j| if v.p[j] > v.p[i] { j } else { i });
+        let winner = winner(v.p);
         let hit = winner == label;
         let changed = label != v.last;
         self.cases += 1;
@@ -194,6 +199,9 @@ impl Layer {
         for (x, v) in self.expected.iter_mut().zip(p) {
             *x += v
         }
+    }
+    fn supported(&self) -> bool {
+        self.seen >= MIN_SUPPORT && self.sessions[2] != 0
     }
     fn adjust(&self, mut p: [f32; K]) -> [f32; K] {
         if self.seen < MIN_SUPPORT {
@@ -278,7 +286,7 @@ impl Experiment {
             self.later.record(v, pred, label, linear);
             self.adjusted += usize::from(layer.seen >= MIN_SUPPORT);
             let adjusted = layer.adjust(pred.next);
-            let independent = layer.seen >= MIN_SUPPORT && layer.sessions[2] != 0;
+            let independent = layer.supported();
             self.supported_count += usize::from(independent);
             self.supported.record(
                 Vote {
@@ -297,8 +305,95 @@ impl Experiment {
     }
 }
 
+// Both layers are fitted only on prefix pairs for this project and host.
+// Back off to its action prior, then to the frozen public model. A task can
+// influence the ranking only with independent support of its own.
+#[derive(Default)]
+struct Routing {
+    project: [Layer; K],
+    tasks: [[Layer; K]; super::assist::GOALS.len()],
+    broad: Score,
+    ranked: Score,
+    project_votes: usize,
+    task_votes: usize,
+    wins: usize,
+    losses: usize,
+    evidence: [Policy; 2],
+    evidence_cases: usize,
+    receipts: [[usize; 2]; 2],
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Offer {
+    at: i64,
+    matched: bool,
+}
+impl Routing {
+    fn train(&mut self, v: Vote, label: usize, session: usize) {
+        self.project[v.last].fit(v.p, label, session);
+        if let Some(task) = v.task {
+            self.tasks[task][v.last].fit(v.p, label, session);
+        }
+    }
+    fn rank(&self, v: Vote) -> ([f32; K], [f32; K]) {
+        let broad = &self.project[v.last];
+        let p = if broad.supported() {
+            broad.adjust(v.p)
+        } else {
+            v.p
+        };
+        let Some(layer) = v
+            .task
+            .map(|t| &self.tasks[t][v.last])
+            .filter(|l| l.supported())
+        else {
+            return (p, p);
+        };
+        let local = layer.adjust(v.p);
+        let weight = layer.seen as f32 / (layer.seen + MIN_SUPPORT) as f32;
+        (
+            p,
+            std::array::from_fn(|i| p[i] + weight * (local[i] - p[i])),
+        )
+    }
+    fn grade(&mut self, v: Vote, label: usize, linear: usize, at: i64) -> Option<Offer> {
+        let (broad, p) = self.rank(v);
+        self.project_votes += usize::from(self.project[v.last].supported());
+        self.task_votes += usize::from(v.task.is_some_and(|t| self.tasks[t][v.last].supported()));
+        self.broad.record(Vote { p: broad, ..v }, label, linear);
+        self.ranked.record(Vote { p, ..v }, label, linear);
+        let hit = winner(p) == label;
+        let base = winner(v.p) == label;
+        self.wins += usize::from(hit && !base);
+        self.losses += usize::from(!hit && base);
+        // Search and inspect predict the kind of evidence, never a filename.
+        self.evidence_cases += usize::from(label < 2 && label != v.last);
+        let mut offer = None;
+        for (i, prob) in [v.p, p].into_iter().enumerate() {
+            let pick = winner(prob);
+            if pick < 2 && pick != v.last && prob[pick] > 2. / 3. {
+                self.evidence[i].observe(prob[pick], pick == label);
+                if i == 1 {
+                    offer = Some(Offer { at, matched: hit });
+                }
+            }
+        }
+        offer
+    }
+    fn report(&self) -> Value {
+        json!({"shadow":true,"project":self.broad.report(),"task":self.ranked.report(),
+          "project_support":self.project_votes,"task_support":self.task_votes,
+          "wins_vs_frozen":self.wins,"losses_vs_frozen":self.losses,
+          "evidence":{"opportunities":self.evidence_cases,"frozen":self.evidence[0].report(self.ranked.cases),
+          "task":self.evidence[1].report(self.ranked.cases)},
+          "following_checks":{"matched":{"passed":self.receipts[1][0],"failed":self.receipts[1][1]},
+          "missed":{"passed":self.receipts[0][0],"failed":self.receipts[0][1]}}})
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Audit {
+    routing: Routing,
     experiments: [Experiment; extension::KEYS.len()],
     all: Score,
     later: Score,
@@ -310,6 +405,14 @@ pub(super) struct Audit {
     discounted: usize,
 }
 impl Audit {
+    pub(super) fn settle(&mut self, pending: &mut Option<Offer>, at: i64, failed: Option<usize>) {
+        if let Some(o) = pending.take()
+            && (0..=super::LEARN_SECONDS).contains(&(at - o.at))
+            && let Some(result) = failed
+        {
+            self.routing.receipts[usize::from(o.matched)][result] += 1;
+        }
+    }
     pub(super) fn third(&mut self, v: Vote, label: usize, linear: usize, held: bool) {
         if label >= K || v.step > 46 {
             return;
@@ -332,15 +435,17 @@ impl Audit {
         linear: usize,
         train: Option<usize>,
         held: bool,
-    ) {
+        at: i64,
+    ) -> Option<Offer> {
         if label >= K {
-            return;
+            return None;
         }
         for (trial, pred) in self.experiments.iter_mut().zip(v.predictions) {
             trial.grade(v, pred, label, linear, train, held);
         }
         self.all.record(v, label, linear);
-        if train.is_some() {
+        if let Some(session) = train {
+            self.routing.train(v, label, session);
             self.natural[v.last][label] += 1;
             if v.run < 3 || label != v.last {
                 self.capped[v.last][label] += 1;
@@ -357,10 +462,12 @@ impl Audit {
             self.matched += 1;
             self.control_hits += usize::from(pick(&self.natural) == label);
             self.capped_hits += usize::from(pick(&self.capped) == label);
+            return self.routing.grade(v, label, linear, at);
         }
+        None
     }
     pub(super) fn report(&self) -> Value {
-        let mut out = json!({"shadow":true,"model":extension::KEYS[0],"all":self.all.report(),"later":self.later.report(),
+        let mut out = json!({"shadow":true,"routing":self.routing.report(),"model":extension::KEYS[0],"all":self.all.report(),"later":self.later.report(),
         "weighting":{"discounted":self.discounted,"evaluated":self.matched,"natural_hits":self.control_hits,"capped_hits":self.capped_hits}});
         for (key, trial) in extension::KEYS.iter().zip(&self.experiments) {
             out[*key] = trial.report();
@@ -469,4 +576,68 @@ fn confidence_requires_a_switch_and_strictly_exceeds_cutoff() {
     assert_eq!((s.standard.issued, s.standard.net()), (2, -1));
     assert_eq!((s.strict.issued, s.strict.net()), (1, -2));
     assert_eq!(s.standard.report(4)["abstained"], 2);
+}
+
+#[test]
+fn routing_requires_support_and_never_trains_on_held_sessions() {
+    let mut audit = Audit::default();
+    let mut v = State::default()
+        .next(Features([0, 3, 11, 12, 16, 21, 28]))
+        .unwrap();
+    v.p = [0.40, 0.35, 0.20, 0.05];
+    for i in 0..48 {
+        audit.grade(v, 1, 0, Some(1 + i % 2), false, i as i64);
+    }
+    assert_eq!(audit.routing.rank(v), (v.p, v.p));
+    audit.grade(v, 1, 0, Some(3), false, 48);
+    let (project, task) = audit.routing.rank(v);
+    assert!(task[1] > v.p[1]);
+    assert_eq!(
+        audit.routing.rank(Vote { task: None, ..v }),
+        (project, project)
+    );
+    for i in 0..60 {
+        audit.grade(
+            Vote { task: Some(1), ..v },
+            0,
+            0,
+            Some(1 + i % 3),
+            false,
+            49 + i as i64,
+        );
+    }
+    let frozen = audit.routing.rank(v);
+    assert!(frozen.1[1] > frozen.0[1]);
+    for i in 0..100 {
+        audit.grade(v, 0, 0, None, true, 120 + i);
+    }
+    assert_eq!(audit.routing.rank(v), frozen);
+    assert_eq!(audit.routing.task_votes, 100);
+    assert_eq!(audit.routing.losses, 100);
+}
+
+#[test]
+fn evidence_offer_cannot_reuse_a_receipt_or_claim_unknown_outcomes() {
+    let mut audit = Audit::default();
+    let mut v = State::default()
+        .next(Features([0, 3, 11, 12, 16, 21, 28]))
+        .unwrap();
+    v.p = [0.05, 0.85, 0.05, 0.05];
+    let mut pending = audit.grade(v, 1, 0, None, true, 10);
+    assert!(pending.is_some());
+    audit.settle(&mut pending, 310, Some(0));
+    audit.settle(&mut pending, 310, Some(1));
+    for (time, result) in [(9, Some(0)), (311, Some(0)), (11, None), (11, Some(1))] {
+        pending = audit.grade(v, 0, 0, None, true, 10);
+        audit.settle(&mut pending, time, result);
+        assert!(pending.is_none());
+    }
+    assert_eq!(audit.routing.receipts, [[0, 1], [1, 0]]);
+    assert_eq!(audit.routing.evidence[1].hits, 1);
+    assert!(audit.grade(v, 4, 0, None, true, 10).is_none());
+    assert!(
+        audit
+            .grade(Vote { last: 1, ..v }, 1, 0, None, true, 10)
+            .is_none()
+    );
 }

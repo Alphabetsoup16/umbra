@@ -408,6 +408,14 @@ The recovery replay compares silence, preparing candidate references and one hyp
 
 ### Local calibration
 
+#### Does task context help?
+
+`public_gru.routing` compares the frozen model (`public_gru.later`), a project correction (`routing.project`) and a task correction (`routing.task`) on the same later sessions. Each client is independent. Only eligible pairs from the first 70% of events fit the corrections. The remaining sessions qualify only if absent from that prefix. Both tables disappear when the report ends.
+
+The project table groups by the current operation. The task table also uses the goal known when forecasting. Both use the bounded probability adjustment below and require 16 pairs from at least three sessions. For a supported task with *n* pairs, its weight is *n / (n + 16)*, with the rest from the project estimate. An unknown task falls back to the project, then the frozen model. Compare wins and losses against frozen predictions, switch false alarms, destination hits and Brier scores. Low support means the rankings often coincide.
+
+`routing.evidence` counts predicted switches to search or inspection above two thirds confidence. It predicts an operation class. It never opens files. `following_checks` links the latest graded task candidate to the first subsequent check in the same stream within five minutes of grading. Only verified Go, Node or Python runner outcomes count. Unknown checks consume the link. Gaps, task resets and session changes discard it. A match means the next action agreed with the candidate. Outcomes describe association only. No recommendation was delivered by this experiment.
+
 Read `public_gru.model` to identify which forecast the local layer adjusts. Public packages use [Compact](../MODEL_CARD.md). The matching object under `public_gru` holds the scores below. The top-level frozen baseline always uses the same compact weights. Unsupported prediction heads are omitted.
 
 Within each project and host, a small table compares actual and expected action counts during the first 70% of replay. Buckets separate the previous action, pace and latest typed check result within five minutes. After 16 examples, each score is multiplied by (observed + 8) / (expected + 8), limited to 0.5–2, then normalized. Unseen contexts use the original probabilities. No local table survives the report.

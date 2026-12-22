@@ -25,6 +25,10 @@ impl Features {
     fn action(self) -> usize {
         self.0[1] - 1
     }
+    fn task(self) -> Option<usize> {
+        let goal = self.0[5] - 21;
+        (goal < assist::GOALS.len()).then_some(goal)
+    }
     fn parse(a: [usize; 7]) -> Option<Self> {
         let ranges = [0..1, 1..6, 6..12, 12..16, 16..21, 21..28, 28..WIDTH];
         a.iter()

@@ -1,4 +1,4 @@
 name: hermes-umbra
-version: 3.2.0
+version: 3.3.0
 kind: standalone
 description: Shadow prediction signals, code navigation, shared check observations and bounded task hints for explicitly configured Git checkouts.

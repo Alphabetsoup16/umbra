@@ -127,6 +127,7 @@ struct Trial {
 }
 #[derive(Default)]
 struct Stream {
+    offer: Option<prior::Offer>,
     outcomes: outcomes::Trail,
     session: String,
     public: prior::State,
@@ -258,14 +259,17 @@ pub(crate) fn evaluate(events: &[V]) -> V {
             {
                 if i == 0
                     && let Some(v) = t.public
-                {
-                    metrics.public.grade(
+                    && let Some(offer) = metrics.public.grade(
                         v,
                         label,
                         t.votes[0][1],
                         session_key.filter(|_| index < cut && !session.is_empty()),
                         held,
-                    );
+                        at,
+                    )
+                {
+                    // Only the most recent candidate can own a later receipt.
+                    stream.offer = Some(offer);
                 }
                 // A third-action forecast cannot bridge a check or a long gap.
                 if i == 1
@@ -285,6 +289,9 @@ pub(crate) fn evaluate(events: &[V]) -> V {
                 && matches!(s(&e["profile"]), "go" | "node" | "python")
                 && matches!(outcome, "passed" | "failed"))
             .then_some((at, usize::from(outcome == "failed")));
+            metrics
+                .public
+                .settle(&mut stream.offer, at, stream.receipt.map(|r| r.1));
         }
         if e["action"] == "check" && matches!(outcome, "passed" | "failed") {
             let failed = usize::from(outcome == "failed");
