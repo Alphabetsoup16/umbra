@@ -6,11 +6,11 @@ When a test fails, will your agent inspect a caller, edit the code or run anothe
 
 **[v3.3.0](https://github.com/Alphabetsoup16/umbra/releases/tag/v3.3.0) · Apple Silicon macOS · Apache 2.0**
 
-**New in 3.1** · Setup now explains what to do for each detected client. Run `umbra status` after a real task to see recorded activity and hint progress.
+**Start using Umbra today.** [Find a symbol](#locate-a-symbol-without-connecting-an-agent) immediately. For personalized hints, [connect your agent](#connect-your-agent) and choose managed mode in each trusted project. Once a pattern qualifies, Umbra offers hints automatically. You can check progress at any time with `umbra status`.
 
-**In 3.0** · In managed projects with source context enabled, Umbra can evaluate which helpers a named function needs. [See how often it finds the right code](docs/predict.md#helper-selection). Helper excerpts stay local. [Source sharing](docs/predict.md#source-context) remains off by default.
+**[3.3.0](docs/predict.md) adds a way to compare task and project rankings** on fresh sessions. These experiments run locally alongside the hint system. [Weekly review](#see-what-umbra-can-measure) shows verified checks and coordination separately from forecasts.
 
-Predict learns locally. In managed projects, it can share a short hint with your agent when a pattern consistently beats simpler guesses. It never runs a command or grants permission.
+The [latest release](https://github.com/Alphabetsoup16/umbra/releases/latest) is available through Homebrew and PyPI. The new [decision timing comparison](docs/predict.md#direction-changes) and expanded setup guidance are on `main` for the next release.
 
 [Public roadmap](ROADMAP.md) · [First-week feedback](https://github.com/Alphabetsoup16/umbra/issues/new?template=feedback.yml)
 
@@ -133,9 +133,26 @@ If you connected a client, disconnect before uninstalling with Homebrew. Review 
 | [Codex](integrations/codex/hooks.json) | Review the native hook commands in the client. Start a new thread in the project. |
 | [Antigravity](integrations/antigravity/README.md) | Enable the plugin and start a new conversation. |
 | [Claude Code](integrations/claude/hooks.json) | Experimental. Review the settings merge and inspect hooks in a new session. Tested with fixtures only. |
-| [Hermes](integrations/hermes/README.md) | Review local decisions in Desktop or connect agent tools with explicit repository aliases. |
+| [Hermes](integrations/hermes/README.md) | Experimental. Review local decisions in Desktop or connect agent tools with explicit repository aliases. |
 
 [Replay a three-agent handoff](docs/demo.md) in a disposable repository.
+
+#### Enable automatic hints in a trusted project
+
+Run these commands inside a Git checkout with at least one commit. First check the current mode. If it already says managed, skip the mode change.
+
+```sh
+umbra status
+```
+
+Advisory mode records activity but cannot deliver hints. Managed mode enables claim checks and makes the project eligible for hints. **Changing mode clears the project’s existing test approvals.** Tests and source sharing still require separate permission.
+
+```sh
+umbra mode managed
+umbra status
+```
+
+New installations already have automatic hints enabled. If status says **shadow** or **off**, check why before resuming. `umbra predict --auto` resumes collection and enables qualified hints across managed projects in this Umbra home.
 
 ### Verify your first session
 
@@ -147,7 +164,7 @@ If you see zero sessions, check the checkout and [client trust](docs/guide.md#ho
 
 ### Let Umbra learn
 
-New projects start in advisory mode. In a project where you want [managed coordination](docs/guide.md#coordination), run `umbra mode managed`. This also enables claim checks. Changing project mode clears existing test trust. It never authorizes tests.
+Use `umbra status` to see what happens next. [Enable hints in your project](#enable-automatic-hints-in-a-trusted-project) · [How coordination works](docs/guide.md#coordination)
 
 | Hint state | What happens |
 | --- | --- |

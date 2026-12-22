@@ -519,3 +519,161 @@ fn routing_holdout_stays_within_project_client_and_known_task() {
     }
     assert_eq!(routing(&rows, "codex")["task"]["evaluated"], 0);
 }
+
+#[test]
+fn direction_online_tracks_changes_and_censors_invalid_pairs() {
+    let replay = |rows: &[V]| sequence::evaluate(rows)["by_host"]["codex"]["direction"].clone();
+    let mut rows: Vec<_> = (0..220)
+        .map(|i| event(i, ["search", "edit", "inspect", "edit"][i as usize % 4]))
+        .collect();
+    let r = replay(&rows);
+    assert_eq!(r["shadow"], true);
+    assert_eq!(r["online"]["evaluated"], 219);
+    assert_eq!(r["online"]["changes"], 219);
+    assert_eq!(r["online"]["false_alarms"], 0);
+    assert_eq!(r["later_online"]["change_hits"], 66);
+    for (key, value) in [
+        ("reset", json!(true)),
+        ("blind_break", json!(true)),
+        ("resumed", json!(true)),
+        ("linked", json!(true)),
+        ("session", json!("another")),
+        ("at", json!(500)),
+        ("sid", json!("other")),
+        ("omit", json!(["edit"])),
+        ("exposed", json!(true)),
+    ] {
+        let mut pair = rows[..2].to_vec();
+        pair[1][key] = value;
+        assert_eq!(replay(&pair)["online"]["evaluated"], 0, "{key}");
+    }
+    rows.iter_mut().for_each(|r| r["action"] = json!("inspect"));
+    let stable = replay(&rows);
+    assert_eq!(stable["online"]["false_alarms"], 0);
+    assert_eq!(stable["online"]["hits"], 219);
+    assert_eq!(stable["online"]["destination_hits_given_switch"], 0);
+}
+
+#[test]
+fn direction_predictions_are_fixed_before_intervening_streams() {
+    let mut rows = vec![event(0, "search")];
+    for i in 0..24 {
+        let mut e = event(i, if i % 2 == 0 { "search" } else { "edit" });
+        e["sid"] = json!("parallel");
+        rows.push(e);
+    }
+    let run =
+        |rows: &[V]| sequence::evaluate(rows)["by_host"]["codex"]["direction"]["online"].clone();
+    let first = run(&rows);
+    rows.push(event(29, "search"));
+    let second = run(&rows);
+    assert_eq!(n(&second["hits"]), n(&first["hits"]) + 1);
+    assert_eq!(second["false_alarms"], first["false_alarms"]);
+    assert_eq!(second["change_hits"], first["change_hits"]);
+    assert_eq!(second, run(&rows));
+}
+
+fn timing_replay(rows: &[V]) -> V {
+    sequence::evaluate(rows)["by_host"]["codex"]["direction"]["online"].clone()
+}
+
+#[test]
+fn timing_requires_verified_same_profile_outcomes() {
+    let mut rows: Vec<_> = (0..10).map(|i| event(i, "check")).collect();
+    for (i, e) in rows.iter_mut().enumerate() {
+        e["session"] = json!("session");
+        e["origin"] = json!("runner");
+        e["profile"] = json!("node");
+        e["outcome"] = json!(
+            [
+                "failed",
+                "failed",
+                "passed",
+                "failed",
+                "passed",
+                "inconclusive",
+                "failed",
+                "failed",
+                "failed",
+                "passed"
+            ][i]
+        );
+    }
+    rows[4]["profile"] = json!("go");
+    rows[7]["origin"] = json!("tool");
+    rows[8]["action"] = json!("attempt");
+    let r = timing_replay(&rows);
+    let c = &r["timing"]["coverage"];
+    assert_eq!(c["failure"], 3);
+    assert_eq!(c["retry_failure"], 1);
+    assert_eq!(c["recovered"], 1);
+    assert_eq!(c["pass"], 1);
+    rows[1]["reset"] = json!(true);
+    assert_eq!(
+        timing_replay(&rows)["timing"]["coverage"]["retry_failure"],
+        0
+    );
+}
+
+#[test]
+fn timing_uses_only_confirmed_targets_in_the_same_stream() {
+    let mut rows: Vec<_> = (0..8).map(|i| event(i, "inspect")).collect();
+    for (i, e) in rows.iter_mut().enumerate() {
+        e["session"] = json!("s");
+        e["observed"] = json!([format!("{:032x}", i / 2)]);
+    }
+    rows[3]["observed"] = V::Null;
+    rows[3]["requested"] = rows[2]["observed"].clone();
+    rows[4]["session"] = json!("other");
+    rows[6]["action"] = json!("edit");
+    rows[6]["tracked"] = json!(true);
+    rows[6]["edits"] = rows[6]["observed"].clone();
+    let r = timing_replay(&rows);
+    let c = &r["timing"]["coverage"];
+    assert_eq!(c["read_again"], 1);
+    assert_eq!(c["read_new"], 1);
+    assert_eq!(c["edit_new"], 1);
+    assert!(!r.to_string().contains("00000000000000000000000000000000"));
+    for e in &mut rows {
+        e["observed"] = V::Null;
+        e["tracked"] = json!(false);
+    }
+    let plain = timing_replay(&rows);
+    assert_eq!(plain["switch_brier"], plain["timing"]["switch_brier"]);
+    assert_eq!(
+        plain["switch_only"]["detected"],
+        plain["timing"]["detected"]
+    );
+}
+
+#[test]
+fn timing_learns_delayed_outcome_effect_without_changing_baseline() {
+    let mut rows = Vec::new();
+    let mut seed = 123u32;
+    for _ in 0..240 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let failed = seed >> 31 == 1;
+        let mut e = event(rows.len() as i64, "check");
+        e["session"] = json!("s");
+        e["origin"] = json!("runner");
+        e["profile"] = json!("go");
+        e["outcome"] = json!(if failed { "failed" } else { "passed" });
+        rows.push(e);
+        if failed {
+            let mut next = event(rows.len() as i64, "edit");
+            next["session"] = json!("s");
+            rows.push(next);
+        }
+    }
+    let before = timing_replay(&rows);
+    for e in &mut rows {
+        e["profile"] = V::Null;
+    }
+    let control = timing_replay(&rows);
+    assert_eq!(before["switch_brier"], control["switch_brier"]);
+    assert!(
+        before["timing"]["switch_brier"].as_f64().unwrap()
+            < before["switch_brier"].as_f64().unwrap()
+    );
+    assert_eq!(control["timing"]["coverage"]["failure"], 0);
+}

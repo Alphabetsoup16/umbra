@@ -36,7 +36,12 @@ pub(crate) fn excluded(home: &Path, user: &Path, policy: &str, root: &Path) -> b
 
 // Only unbound hook diagnostics. Seven UTC buckets, fixed vocabulary,
 // no project, session, request digest or user-supplied strings.
-pub(crate) fn intake(home: &Path, host: &str, reason: &'static str) -> Result<()> {
+pub(crate) fn intake(
+    home: &Path,
+    host: &str,
+    reason: &'static str,
+    source: Option<&'static str>,
+) -> Result<()> {
     let mut db = open(home, "predict", uid())?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if tx.query_row("SELECT paused FROM meta", [], |r| r.get::<_, bool>(0))? {
@@ -54,7 +59,11 @@ pub(crate) fn intake(home: &Path, host: &str, reason: &'static str) -> Result<()
     tx.execute(
         "INSERT INTO intake VALUES(?,?,?,1) ON CONFLICT(day,host,reason)
         DO UPDATE SET n=n+1",
-        params![day, host, reason],
+        params![
+            day,
+            host,
+            source.map_or_else(|| reason.to_owned(), |s| format!("{reason}:{s}"))
+        ],
     )?;
     tx.commit()?;
     Ok(())
@@ -216,8 +225,19 @@ pub fn inspect(user: &Path, home: &Path, category: &str, view: &str) -> Result<V
             let mut q = tx.prepare("SELECT host,reason,sum(n) FROM intake WHERE day BETWEEN ? AND ? GROUP BY host,reason")?;
             let mut rows = q.query([day - 6, day])?;
             while let Some(row) = rows.next()? {
-                result["unbound_intake_global"][row.get::<_, String>(0)?]
-                    [row.get::<_, String>(1)?] = json!(row.get::<_, i64>(2)?);
+                let host = row.get::<_, String>(0)?;
+                let reason = row.get::<_, String>(1)?;
+                let count = row.get::<_, i64>(2)?;
+                let mut add = |group: &str, key: &str| {
+                    let value = &mut result[group][&host][key];
+                    *value = json!(value.as_i64().unwrap_or_default().saturating_add(count));
+                };
+                if let Some((event, source)) = reason.split_once(':') {
+                    add("unbound_sources_global", source);
+                    add("unbound_intake_global", event);
+                } else {
+                    add("unbound_intake_global", &reason);
+                }
             }
         }
         let auto = crate::predict::learning::assist::enabled(&tx)?;

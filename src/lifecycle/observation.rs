@@ -51,13 +51,23 @@ impl Turn<'_> {
     }
     pub(super) fn diagnostic(&self, reason: &'static str) {
         if self.collectable() {
-            let _ = crate::predict::intake(self.home, self.host, reason);
+            // Count hook envelopes separately from requests bound to a project.
+            let source = match reason {
+                "deferred" | "pre_invocation" | "session_start" if self.projectless() => {
+                    Some("empty_workspace")
+                }
+                "deferred" | "pre_invocation" | "session_start" => Some("outside_git"),
+                _ => None,
+            };
+            let _ = crate::predict::intake(self.home, self.host, reason, source);
         }
     }
     pub(super) fn outside_request(&self, actor: &str, raw: &str, clean: &str) -> bool {
         if self.disabled
-            || self.projectless()
-            || self.payload["agent_id"].is_string()
+            || !self.payload["agent_id"].is_null()
+            || (self.projectless()
+                && !matches!(self.event, "Stop")
+                && !(self.event == "PreInvocation" && self.payload["invocationNum"] == 0))
             || self.payload["cwd"]
                 .as_str()
                 .zip(self.payload["workspacePaths"][0].as_str())
@@ -78,7 +88,9 @@ impl Turn<'_> {
         } else {
             clean
         };
-        let Some(name) = named_project(target_text) else {
+        // A window with no workspace cannot supply a relative base. Require
+        // a repository declaration or explicit home path and a matching root actor.
+        let Some(name) = named_project(target_text, self.projectless()) else {
             return false;
         };
         let Ok(cwd) = self.cwd.canonicalize() else {
@@ -95,7 +107,7 @@ impl Turn<'_> {
         // Fixed candidates only. Check managed identities before touching a
         // candidate directory. Never choose between two managed checkouts.
         let repos = self.user.join("Repos");
-        let bases = if target_text.contains("~/Repos/") {
+        let bases = if self.projectless() || target_text.contains("~/Repos/") {
             BTreeSet::from([repos])
         } else if target_text.contains('/') {
             // A relative file operand belongs to the starting directory only.
@@ -136,7 +148,7 @@ impl Turn<'_> {
             self.host,
             actor,
             self.event,
-            &json!({"prompt":clean,"named":true,"first":self.payload["invocationNum"]==0}),
+            &json!({"prompt":clean,"named":true,"detached":self.projectless(),"first":self.payload["invocationNum"]==0}),
             &json!([]),
             &Value::Null,
         )
@@ -434,26 +446,34 @@ impl Turn<'_> {
                 return Ok(false);
             };
             // A failed command is not evidence of a successful read.
-            if [p, tool, &p["tool_response"], &p["toolResult"]]
-                .iter()
-                .enumerate()
-                .any(|(index, v)| {
-                    v["success"] == false
-                        || v["is_error"] == true
-                        || v["isError"] == true
-                        || v["exit_code"].as_i64().is_some_and(|n| n != 0)
-                        || matches!(
-                            v["status"].as_str(),
-                            Some("failed" | "blocked" | "canceled" | "cancelled")
-                        )
-                        || match &v["error"] {
-                            Value::Null | Value::Bool(false) => false,
-                            // Only Antigravity's outer envelope defines "" as success.
-                            Value::String(message) if ag && index == 0 => !message.is_empty(),
-                            _ => true,
-                        }
-                })
-            {
+            let envelopes = [p, tool, &p["tool_response"], &p["toolResult"]];
+            let mut failed = false;
+            let mut ok = false;
+            for (index, v) in envelopes.iter().enumerate() {
+                if matches!(
+                    v["status"].as_str(),
+                    Some("blocked" | "canceled" | "cancelled" | "denied")
+                ) {
+                    return Ok(true);
+                }
+                let code = v["exit_code"].as_i64();
+                failed |= v["success"] == false
+                    || v["is_error"] == true
+                    || v["isError"] == true
+                    || code.is_some_and(|n| n != 0)
+                    || v["status"] == "failed"
+                    || match &v["error"] {
+                        Value::Null | Value::Bool(false) => false,
+                        Value::String(message) if ag && index == 0 => !message.is_empty(),
+                        _ => true,
+                    };
+                ok |= v["success"] == true
+                    || code == Some(0)
+                    || v["status"] == "success"
+                    || (ag && index == 0 && v["error"] == "");
+            }
+            let shadow = matches!(self.host, "codex" | "antigravity") && p["agent_id"].is_null();
+            if failed && (!shadow || self.disabled || self.multi()) {
                 return Ok(true);
             }
             let args = if ag {
@@ -487,7 +507,35 @@ impl Turn<'_> {
             if actor.is_empty() || actor == "unknown-session" {
                 return Ok(true);
             }
+            let event = crate::event::Event {
+                home: self.home,
+                user: self.user,
+                policy: self.policy,
+                host: self.host,
+                session: &actor,
+                name: self.event,
+            };
+            // Never consume a pending prompt, attach a path or credit an operation on error.
+            if failed {
+                if let Some(Target {
+                    repo: Some(repo),
+                    signal,
+                    ..
+                }) = target
+                {
+                    let _ = event.dispatch_in(
+                        repo,
+                        &self.cwd,
+                        json!({"signal":signal,"tool_error":true}),
+                        &[],
+                    );
+                }
+                return Ok(true);
+            }
             let mut data = json!({});
+            if shadow && ok {
+                data["tool_ok"] = json!(true);
+            }
             if self
                 .take(
                     &actor,
@@ -523,15 +571,7 @@ impl Turn<'_> {
                     data["read"] = json!(path)
                 }
                 if !self.disabled {
-                    let _ = crate::event::Event {
-                        home: self.home,
-                        user: self.user,
-                        policy: self.policy,
-                        host: self.host,
-                        session: &actor,
-                        name: self.event,
-                    }
-                    .dispatch_in(repo, &self.cwd, data, &[]);
+                    let _ = event.dispatch_in(repo, &self.cwd, data, &[]);
                 }
             }
             return Ok(true);

@@ -151,6 +151,19 @@ impl Frame<'_> {
         )?)
     }
 
+    // Only existing open streams can carry an error to their next observation.
+    // Do not advance seen, train on a failed read or create a new episode.
+    fn tool_error(&self, actor: &str) -> Result<()> {
+        self.db.execute(
+            "UPDATE streams SET body=json_set(body,'$.tool_error',?1)
+            WHERE scope=?2 AND actor=?3 AND host=?4 AND seen BETWEEN ?1-300 AND ?1
+            AND json_extract(body,'$.closed')=0 AND coalesce(json_extract(body,'$.exposed'),0)=0
+            AND coalesce(json_extract(body,'$.tool_error'),0)<=?1",
+            params![self.t, self.scope, actor, self.host],
+        )?;
+        Ok(())
+    }
+
     fn step(&self, actor: &str, e: &V, replay: bool) -> Result<Option<V>> {
         let Self {
             db,
@@ -532,6 +545,17 @@ impl Frame<'_> {
                 "boundary": boundary,
                 "origin": origin_label
             });
+            if origin_label == "tool" && assigned && !linked && v["reset"] != true {
+                if e["tool_ok"] == true {
+                    v["tool_ok"] = json!(true);
+                }
+                if st["tool_error"]
+                    .as_i64()
+                    .is_some_and(|at| (t - 30..=t).contains(&at))
+                {
+                    v["after_tool_error"] = json!(true);
+                }
+            }
             if origin == "request"
                 && let Some(labels) = e.get("workflow_v1")
             {

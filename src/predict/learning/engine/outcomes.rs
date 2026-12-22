@@ -69,25 +69,25 @@ impl Audit {
         action: Option<usize>,
         train: bool,
         held: bool,
-    ) {
+    ) -> Option<(bool, bool)> {
         if e["action"] == "edit" && e["tracked"] == true && e["origin"] == "tool" {
             for last in trail.last.iter_mut().flatten() {
                 last.edited = true;
             }
         }
         if e["action"] != "check" {
-            return;
+            return None;
         }
         let Some(i) = PROFILES.iter().position(|p| e["profile"] == *p) else {
             trail.last.fill(None);
-            return;
+            return None;
         };
         let at = n(&e["at"]);
         let previous = trail.last[i]
             .take()
             .filter(|r| (0..=LEARN_SECONDS).contains(&at.saturating_sub(r.at)));
         if e["origin"] != "runner" || !matches!(s(&e["outcome"]), "passed" | "failed") {
-            return;
+            return None;
         }
         let failed = e["outcome"] == "failed";
         trail.last[i] = Some(Receipt {
@@ -95,12 +95,13 @@ impl Audit {
             at,
             edited: false,
         });
+        let result = Some((previous.is_some_and(|r| r.failed), failed));
         let profile = &mut self.0[i];
         let (Some(last), Some(a)) = (previous, action) else {
             if held {
                 profile.unsupported += 1
             }
-            return;
+            return result;
         };
         let edited = usize::from(last.edited);
         let t = &mut profile.transitions[usize::from(last.failed)];
@@ -111,7 +112,7 @@ impl Audit {
         } else if held {
             if t.all.total == 0 {
                 profile.unsupported += 1;
-                return;
+                return result;
             }
             let rate = t.all.risk(0.5, 2.);
             // Shrink sparse action cells toward the previous-result transition.
@@ -129,6 +130,7 @@ impl Audit {
             }
             profile.held.add(failed);
         }
+        result
     }
     pub(super) fn report(&self) -> V {
         let mut result = json!({});

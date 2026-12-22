@@ -116,7 +116,289 @@ impl Models {
         self.recurrent.train(h, label);
     }
 }
+// One observable signal per decision. Never infer failure from an attempt,
+// or file discovery from an unconfirmed tool argument.
+#[derive(Clone, Copy)]
+enum Signal {
+    Pass,
+    Failure,
+    RetryFailure,
+    Recovered,
+    ReadNew,
+    ReadAgain,
+    EditNew,
+    EditAgain,
+    AfterToolError,
+    ToolOk,
+}
+impl Signal {
+    const NAMES: [&'static str; 10] = [
+        "pass",
+        "failure",
+        "retry_failure",
+        "recovered",
+        "read_new",
+        "read_again",
+        "edit_new",
+        "edit_again",
+        "after_tool_error",
+        "tool_ok",
+    ];
+}
+
+#[derive(Default)]
+struct Evidence(VecDeque<u128>);
+impl Evidence {
+    fn observe(&mut self, e: &V, receipt: Option<(bool, bool)>) -> Option<Signal> {
+        if s(&e["session"]).is_empty() {
+            return None;
+        }
+        if e["action"] == "check" {
+            return receipt.map(|(previous, failed)| match (previous, failed) {
+                (true, true) => Signal::RetryFailure,
+                (true, false) => Signal::Recovered,
+                (false, true) => Signal::Failure,
+                (false, false) => Signal::Pass,
+            });
+        }
+        if e["origin"] != "tool" {
+            return None;
+        }
+        let edit = e["action"] == "edit";
+        let ids = match s(&e["action"]) {
+            "inspect" => arr(&e["observed"]),
+            "edit" if e["tracked"] == true => arr(&e["edits"]),
+            _ => return None,
+        };
+        let [id] = ids else { return None };
+        let id = s(id);
+        if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let file = u128::from_str_radix(id, 16).ok()?;
+        let known = self.0.iter().position(|&f| f == file);
+        let cold = self.0.is_empty();
+        if let Some(i) = known {
+            self.0.remove(i);
+        } else if self.0.len() == 8 {
+            self.0.pop_front();
+        }
+        self.0.push_back(file);
+        if cold {
+            return None;
+        }
+        Some(match (edit, known.is_some()) {
+            (true, true) => Signal::EditAgain,
+            (true, false) => Signal::EditNew,
+            (false, true) => Signal::ReadAgain,
+            (false, false) => Signal::ReadNew,
+        })
+    }
+}
+
+// Estimate the remaining error of the existing switch probability.
+// Eight neutral pseudo-observations shrink sparse corrections toward zero.
+#[derive(Default)]
+struct Calibration {
+    residual: f64,
+    count: usize,
+}
+impl Calibration {
+    fn adjust(&self, p: f64) -> f64 {
+        (p + self.residual / (8. + self.count as f64)).clamp(0., 1.)
+    }
+}
+
+#[derive(Default)]
+struct Timing {
+    coverage: [usize; Signal::NAMES.len()],
+    loss: f64,
+    detected: usize,
+    exact: usize,
+    alarms: usize,
+}
+impl Timing {
+    fn score(&mut self, f: Forecast, changed: bool, label: usize) {
+        if let Some(signal) = f.signal {
+            self.coverage[signal as usize] += 1;
+        }
+        self.loss += (f.adjusted - f64::from(changed)).powi(2);
+        if f.adjusted > 0.5 {
+            self.detected += usize::from(changed);
+            self.exact += usize::from(f.destination == label);
+            self.alarms += usize::from(!changed);
+        }
+    }
+    fn report(&self, n: usize) -> V {
+        let coverage: V = Signal::NAMES
+            .into_iter()
+            .zip(self.coverage)
+            .map(|(k, v)| (k.to_owned(), json!(v)))
+            .collect();
+        json!({"coverage":coverage,"switch_brier":(n>0).then(||self.loss/n as f64),
+               "detected":self.detected,"change_hits":self.exact,"false_alarms":self.alarms})
+    }
+}
+
+// Predict a switch separately from its destination. Hierarchical smoothing
+// backs off sparse histories to this client's transitions in the same project.
+type Counts = [u32; N];
+const BASE: u16 = N as u16 + 1;
+#[derive(Default)]
+struct Direction {
+    calibration: [Calibration; Signal::NAMES.len()],
+    action: [Counts; N],
+    suffix: HashMap<u16, Counts>,
+    duration: [[[Counts; 4]; 4]; N],
+    all: Comparison,
+    later: Comparison,
+}
+
+#[derive(Clone, Copy)]
+struct Forecast {
+    signal: Option<Signal>,
+    adjusted: f64,
+    suffix: u16,
+    pace: usize,
+    change: f64,
+    pick: usize,
+    destination: usize,
+    typical: usize,
+}
+
+impl Direction {
+    fn issue(&self, x: Features, pace: usize, last: u16, signal: Option<Signal>) -> Forecast {
+        let a = x.action();
+        let mut p = [0.5 / (N - 1) as f64; N];
+        p[a] = 0.5;
+        // Four operations at most. Nonzero digits keep different lengths distinct.
+        let suffix = (last % BASE.pow(3)) * BASE + a as u16 + 1;
+        let smooth = |p: &mut [f64; N], counts: &Counts| {
+            let total = counts.iter().sum::<u32>() as f64;
+            for (q, count) in p.iter_mut().zip(counts) {
+                *q = (8.0 * *q + f64::from(*count)) / (8.0 + total);
+            }
+        };
+        smooth(&mut p, &self.action[a]);
+        // Keep a matched one-step alternative as the destination control.
+        let alternative = |mut distribution: [f64; N]| {
+            distribution[a] = -1.;
+            (1..N).fold(0, |i, j| {
+                if distribution[j] > distribution[i] {
+                    j
+                } else {
+                    i
+                }
+            })
+        };
+        let typical = alternative(p);
+        let mut timing = p;
+        smooth(&mut timing, &self.duration[a][x.run_index()][pace]);
+        for code in Self::keys(suffix) {
+            if let Some(counts) = self.suffix.get(&code) {
+                smooth(&mut p, counts);
+            }
+        }
+        // The two views share labels. Pool their distributions rather than
+        // treating overlapping observations as independent evidence.
+        for (q, rate) in p.iter_mut().zip(timing) {
+            *q = (*q + rate) * 0.5;
+        }
+        let pick = (0..N).fold(a, |i, j| if p[j] > p[i] { j } else { i });
+        let change = 1. - p[a];
+        let destination = alternative(p);
+        Forecast {
+            signal,
+            adjusted: signal.map_or(change, |s| self.calibration[s as usize].adjust(change)),
+            suffix,
+            pace,
+            change,
+            pick,
+            destination,
+            typical,
+        }
+    }
+    fn keys(code: u16) -> impl Iterator<Item = u16> {
+        (2..=4)
+            .take_while(move |&len| code >= BASE.pow(len - 1))
+            .map(move |len| code % BASE.pow(len))
+    }
+    fn settle(&mut self, t: &Trial, label: usize, later: bool) {
+        let x = t.x;
+        let a = x.action();
+        self.all.score(t, label);
+        if later {
+            self.later.score(t, label);
+        }
+        if let Some(signal) = t.direction.signal {
+            let c = &mut self.calibration[signal as usize];
+            c.residual += f64::from(a != label) - t.direction.change;
+            c.count += 1;
+        }
+        self.action[a][label] += 1;
+        for code in Self::keys(t.direction.suffix) {
+            self.suffix.entry(code).or_default()[label] += 1;
+        }
+        self.duration[a][x.run_index()][t.direction.pace][label] += 1;
+    }
+    fn report(&self) -> V {
+        json!({"shadow":true,"online":self.all.report(),"later_online":self.later.report()})
+    }
+}
+
+#[derive(Default)]
+struct Comparison {
+    timing: Timing,
+    cases: usize,
+    changes: usize,
+    loss: f64,
+    detected: usize,
+    destinations: usize,
+    typical: usize,
+    watch_hits: usize,
+    watch_alarms: usize,
+    watch_detected: usize,
+    alarms: usize,
+    exact: usize,
+    linear_hits: usize,
+    linear_exact: usize,
+    linear_alarms: usize,
+}
+impl Comparison {
+    fn score(&mut self, t: &Trial, label: usize) {
+        let changed = t.x.action() != label;
+        let linear = t.votes[0][1];
+        let f = t.direction;
+        let switch = f.pick != t.x.action();
+        self.timing.score(f, changed, label);
+        self.cases += 1;
+        self.changes += usize::from(changed);
+        self.loss += (f.change - f64::from(changed)).powi(2);
+        self.detected += usize::from(switch && changed);
+        self.destinations += usize::from(f.destination == label);
+        self.typical += usize::from(f.typical == label);
+        self.watch_hits += usize::from(f.change > 0.5 && f.destination == label);
+        self.watch_detected += usize::from(f.change > 0.5 && changed);
+        self.watch_alarms += usize::from(f.change > 0.5 && !changed);
+        self.alarms += usize::from(switch && !changed);
+        self.exact += usize::from(switch && f.destination == label);
+        self.linear_hits += usize::from(linear == label);
+        self.linear_exact += usize::from(changed && linear == label);
+        self.linear_alarms += usize::from(!changed && linear != label);
+    }
+    fn report(&self) -> V {
+        let repeats = self.cases - self.changes;
+        json!({"timing":self.timing.report(self.cases),"evaluated":self.cases,"changes":self.changes,"hits":repeats-self.alarms+self.exact,
+            "change_hits":self.exact,"detected":self.detected,"false_alarms":self.alarms,
+            "destination_hits_given_switch":self.destinations,"typical_destination_hits":self.typical,
+            "switch_only":{"detected":self.watch_detected,"change_hits":self.watch_hits,"false_alarms":self.watch_alarms},
+            "switch_brier":(self.cases>0).then(||self.loss/self.cases as f64),
+            "repeat_hits":repeats,"linear":{"hits":self.linear_hits,"change_hits":self.linear_exact,"false_alarms":self.linear_alarms}})
+    }
+}
+
 struct Trial {
+    direction: Forecast,
     public: Option<prior::Vote>,
     at: i64,
     x: Features,
@@ -127,6 +409,7 @@ struct Trial {
 }
 #[derive(Default)]
 struct Stream {
+    evidence: Evidence,
     offer: Option<prior::Offer>,
     outcomes: outcomes::Trail,
     session: String,
@@ -164,6 +447,7 @@ impl Score {
 }
 #[derive(Default)]
 struct Metrics {
+    direction: Direction,
     outcomes: outcomes::Audit,
     public: prior::Audit,
     tools: [Score; 2],
@@ -242,14 +526,24 @@ pub(crate) fn evaluate(events: &[V]) -> V {
         }
         let session_key = prefix.get(&(host, session)).copied();
         let held = index >= cut && !session.is_empty() && session_key.is_none();
-        if !session.is_empty() {
+        let result = if !session.is_empty() {
             metrics.outcomes.observe(
                 &mut stream.outcomes,
                 e,
                 stream.pending.back().map(|t| t.x.action()),
                 index < cut,
                 held,
-            );
+            )
+        } else {
+            None
+        };
+        let mut signal = stream.evidence.observe(e, result);
+        if !session.is_empty() && e["origin"] == "tool" && e["reset"] != true {
+            if e["after_tool_error"] == true {
+                signal = Some(Signal::AfterToolError);
+            } else if signal.is_none() && e["tool_ok"] == true {
+                signal = Some(Signal::ToolOk);
+            }
         }
         // Grade the frozen vote, then update. Never rescore a pending
         // prediction with weights changed by another session.
@@ -278,6 +572,9 @@ pub(crate) fn evaluate(events: &[V]) -> V {
                     && at - t.at <= NEXT.2
                 {
                     metrics.public.third(v, label, t.votes[i][1], held);
+                }
+                if i == 0 {
+                    metrics.direction.settle(t, label, index >= cut);
                 }
                 metrics.tools[i].add(t.votes[i], label, label != t.x.action());
                 models[i].train(t.x, readout(t.h, t.x), label);
@@ -335,10 +632,17 @@ pub(crate) fn evaluate(events: &[V]) -> V {
             .public
             .next(x)
             .map(|v| v.context(prev.map(|t| at - t.at), receipt));
+        let direction = metrics.direction.issue(
+            x,
+            input[7] - WIDTH,
+            prev.map_or(0, |t| t.direction.suffix),
+            signal,
+        );
         if stream.pending.len() == 3 {
             stream.pending.pop_front();
         }
         stream.pending.push_back(Trial {
+            direction,
             public,
             at,
             x,
@@ -351,7 +655,7 @@ pub(crate) fn evaluate(events: &[V]) -> V {
     let mut out =
         json!({"version":1,"automatic_promotion":false,"evictions":evictions,"by_host":{}});
     for (host, m) in results {
-        out["by_host"][host] = json!({"verified_outcomes":m.outcomes.report(),"public_gru":m.public.report(),"next":m.tools[0].report(),"third":m.tools[1].report(),
+        out["by_host"][host] = json!({"direction":m.direction.report(),"verified_outcomes":m.outcomes.report(),"public_gru":m.public.report(),"next":m.tools[0].report(),"third":m.tools[1].report(),
             "check_after_action":{"evaluated":m.checks,"correct":m.correct,"prior_correct":m.baseline,
             "failures":m.failed,"detected":m.detected,"false_alarms":m.alarms}});
     }

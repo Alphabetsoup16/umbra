@@ -434,7 +434,8 @@ fn record(
     } else {
         ""
     });
-    e["preferences"] = if source.encode_utf16().take(240).count() >= 240
+    e["preferences"] = if payload["detached"] == true
+        || source.encode_utf16().take(240).count() >= 240
         || linked && payload["linkedComplete"] != true
     {
         json!([])
@@ -443,6 +444,7 @@ fn record(
     };
     if (event == "UserPromptSubmit" || (event == "PreInvocation" && host == "antigravity"))
         && !matches!(session, "" | "unknown-session")
+        && payload["detached"] != true
         && let Some(choice) = crate::predict::preferences::comparison(prompt)
     {
         // A rejected alternative must never count as a standalone instruction.
@@ -629,6 +631,18 @@ fn record(
         host,
         t,
     };
+    if event == "signal" && matches!(host, "codex" | "antigravity") {
+        if payload["tool_error"] == true {
+            if payload["shadow_managed"] == true && !matches!(session, "" | "unknown-session") {
+                frame.tool_error(&actor)?;
+                db.commit()?;
+            }
+            return Ok(None);
+        }
+        if payload["shadow_managed"] == true && payload["tool_ok"] == true {
+            e["tool_ok"] = json!(true);
+        }
+    }
     let mut accepted = 0;
     let mut rejected = 0;
 

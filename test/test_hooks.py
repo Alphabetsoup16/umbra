@@ -16,6 +16,63 @@ import predict_store as storage
 
 
 class Hooks(unittest.TestCase):
+    def test_error_marker_expires_without_creating_or_refreshing_streams(self):
+        self.cli("mode","managed")
+        def failure():
+            self.cli("hook","codex","PostToolUse",payload=dict(session_id="s",cwd=str(self.cwd),
+                tool_name="Read",tool_input={"file_path":str(self.cwd/"calc.py")},
+                tool_response={"exit_code":1,"output":"PRIVATE"}))
+        failure()
+        self.event()
+        with storage.store(self.home) as db:
+            before=db.execute("SELECT seen,body FROM streams").fetchone()
+            self.assertNotIn("tool_error",before[1])
+        failure()
+        with storage.store(self.home) as db:
+            seen,body=db.execute("SELECT seen,body FROM streams").fetchone()
+            self.assertEqual(seen,before[0])
+            self.assertEqual(db.execute("SELECT count(*) FROM episodes").fetchone()[0],1)
+            self.assertNotIn("PRIVATE",body)
+            self.assertIn("tool_error",json.loads(body))
+            db.execute("UPDATE streams SET body=json_set(body,'$.tool_error',seen-31)")
+            db.commit()
+        self.cli("hook","codex","PostToolUse",payload=dict(session_id="s",cwd=str(self.cwd),
+            tool_name="Read",tool_input={"file_path":str(self.cwd/"calc.py")},tool_response={"exit_code":0}))
+        with storage.store(self.home) as db:
+            v=json.loads(db.execute("SELECT scores FROM episodes ORDER BY rowid DESC LIMIT 1").fetchone()[0])["v3"]
+            self.assertTrue(v["tool_ok"])
+            self.assertNotIn("after_tool_error",v)
+
+    def test_shadow_tool_outcomes_are_scoped_and_never_reads(self):
+        self.cli("mode","managed")
+        for host in ("codex","antigravity"):
+            self.event(host,host)
+            def post(session,other=False,**result):
+                if host=="codex":
+                    payload=dict(cwd=str(self.cwd),session_id=session,tool_name="Grep" if other else "Read",
+                        tool_input={"file_path":str(self.cwd/"calc.py")},tool_response=result)
+                else:
+                    payload=dict(workspacePaths=[str(self.cwd)],conversationId=session,
+                        toolCall=dict(name="grep_search" if other else "view_file",args={"AbsolutePath":str(self.cwd/"calc.py")}),
+                        toolResult=result)
+                self.cli("hook",host,"PostToolUse",payload=payload)
+            post(host,success=False,error="SECRET",output="PRIVATE")
+            post(host,success=True,output="PRIVATE")
+            post(host,status="blocked",success=False)
+            post("other",is_error=True)
+            post(host,True)
+            post(host)
+            with storage.store(self.home) as db:
+                rows=[json.loads(raw)["v3"] for raw, in db.execute("SELECT scores FROM episodes WHERE host=? ORDER BY rowid",(host,))]
+            tools=[v for v in rows if v["origin"]=="tool"]
+            self.assertEqual(len(tools),3,host)
+            self.assertEqual([v.get("after_tool_error") for v in tools],[True,None,None],host)
+            self.assertEqual([v.get("tool_ok") for v in tools],[True,None,None],host)
+            for secret in ("SECRET","PRIVATE","calc.py"):
+                self.assertNotIn(secret,str(rows))
+            coverage=self.cli("predict","--stats")["sequence_replay"]["by_host"][host]["direction"]["online"]["timing"]["coverage"]
+            self.assertEqual(coverage["after_tool_error"],1,host)
+
     def test_exposed_turn_crosses_commits_until_stop(self):
         self.cli("mode","managed")
         base=dict(cwd=str(self.cwd),session_id="same")
@@ -299,6 +356,7 @@ class Hooks(unittest.TestCase):
         submit()
         report=self.cli("predict","--stats")
         self.assertEqual(report["unbound_intake_global"],{"codex":{"deferred":1}})
+        self.assertEqual(report["unbound_sources_global"],{"codex":{"outside_git":1}})
         self.assertEqual(report["retained_events"],0)
         with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
             db.execute("UPDATE intake SET day=day-7")
@@ -351,6 +409,48 @@ class Hooks(unittest.TestCase):
                 self.assertFalse(e["preferences"])
                 self.assertNotEqual(e["intent"],"review")
                 self.assertNotIn("PRIVATE_MARKER",scores)
+
+    def test_detached_root_requires_explicit_managed_target(self):
+        user=self.cwd.parent/"user"
+        (user/"Repos").mkdir(parents=True)
+        self.env["HOME"]=str(user)
+        self.cwd=self.cwd.rename(user/"Repos"/"sample")
+        self.cli("mode","managed")
+        self.cli("predict","--context-on")
+        def ag(actor,text,**extra):
+            payload=dict(workspacePaths=[],conversationId=actor,rootConversationId=actor,
+                         lastUserInput=text,invocationNum=0)
+            payload.update(extra)
+            reply=self.cli("hook","antigravity","PreInvocation",payload=payload)
+            self.assertFalse(reply.get("injectSteps"))
+        for i,text in enumerate(("Review in sample","Review sample","Review the sample repo and another",
+                                 "sample: check","sample repo: inspect other/file","Review ~/Repos/sample/../other",
+                                 "Review ~/Repos/sample and Other","Please ignore the sample repo")):
+            ag("negative"+str(i),text)
+        ag("later","Review the sample repo",invocationNum=2)
+        ag("child","Review the sample repo",rootConversationId="parent")
+        ag("sub","Review the sample repo",agent_id="bot")
+        self.assertEqual(self.cli("predict","--stats")["retained_events"],0)
+        for i,text in enumerate(("Review the sample repo","/plan sample repo: inspect PRIVATE_SENTINEL",
+                                 "Review ~/Repos/sample","Repo: sample","Sample project: review. No edits.")):
+            for _ in range(2):
+                ag(str(i),text)
+        counts=self.cli("predict","--stats")["collection"]["antigravity"]
+        self.assertEqual((counts["request"],counts["named_requests"],counts["observation_only"]),(5,5,5))
+        with storage.store(self.home) as db:
+            for (raw,) in db.execute("SELECT scores FROM episodes"):
+                v=json.loads(raw)["v3"]
+                self.assertFalse(v.get("preferences"))
+                self.assertFalse(v.get("channel"))
+                self.assertNotIn("PRIVATE_SENTINEL",raw)
+        self.cli("hook","codex","UserPromptSubmit",payload=dict(session_id="cx",cwd=str(user),prompt="Review ~/Repos/sample"))
+        report=self.cli("predict","--stats")
+        self.assertEqual(report["collection"]["codex"]["named_requests"],1)
+        self.assertEqual(report["unbound_sources_global"]["antigravity"]["empty_workspace"],8)
+        self.cli("mode","off")
+        ag("off","Review the sample repo")
+        self.cli("mode","managed")
+        self.assertEqual(self.cli("predict","--stats")["retained_events"],6)
 
     def test_named_vs_channel_observations(self):
         self.cwd=self.cwd.rename(self.cwd.with_name("sample"))
@@ -869,6 +969,7 @@ class Hooks(unittest.TestCase):
         self.cli("predict","--shadow")
         silent=show("status")
         self.assertIn("learning silently",silent)
+        self.assertIn("umbra predict --auto",silent)
         self.assertNotIn("Per pattern",silent)
         self.cli("predict","--off")
         self.assertNotIn("requests only",show("status"))

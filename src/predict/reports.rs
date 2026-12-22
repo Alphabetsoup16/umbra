@@ -773,7 +773,9 @@ pub(crate) fn summary_text(v: &V) -> String {
             continue;
         }
         let detail = match s(&h["collection"]) {
-            "no_operation" | "linked_only" | "boundary_only" | "no_request" => {
+            "linked_only" => "request linked after a tool · project unknown at submission",
+            "boundary_only" => "turn boundaries only · open the checkout or name it explicitly",
+            "no_operation" | "no_request" => {
                 delivery_label(host, n(&h["requests"]) > 0, n(&h["tools"]) > 0)
             }
             "runner_only" => "test runner only",

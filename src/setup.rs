@@ -655,7 +655,7 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
     }
     if !remove && targets.len() > 1 {
         println!(
-            "Account-wide hooks can retain prompt excerpts, paths and untracked files in Git snapshots. New Predict stores can add brief pattern hints in managed projects. Use umbra predict --shadow for silent collection."
+            "Account-wide hooks can retain prompt excerpts, paths and untracked files in Git snapshots. New projects start advisory. To allow qualified hints in a trusted checkout, run umbra mode managed there. This also enables claim checks and clears test trust on mode change. Use umbra predict --shadow for silent collection."
         )
     }
     for (path, template) in targets {

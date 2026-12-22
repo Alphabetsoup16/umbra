@@ -213,7 +213,7 @@ pub(super) fn shell(line: &str, mut base: Option<PathBuf>) -> Option<ShellTarget
 // Outside Git, only an explicit single project is knowable before an operation.
 // A trailing action restriction does not negate the preceding project choice.
 // Strip it only for target detection. Learning still receives the original constraints.
-pub(super) fn named_project(text: &str) -> Option<&str> {
+pub(super) fn named_project(text: &str, detached: bool) -> Option<&str> {
     if text.len() > 240 || text.contains(['\n', '\r', '`', '"', '<', '>', '\\']) {
         return None;
     }
@@ -259,6 +259,15 @@ pub(super) fn named_project(text: &str) -> Option<&str> {
     let target=Regex::new(r"(?i)(?:^|\s)(?:in (?:the )?|inside (?:the )?|repo: |project: |repository: )(?:~/Repos/)?([a-z0-9_][a-z0-9_-]{0,63})(?:[.,:!?]|\s|$)").ok()?;
     // A direct object must explicitly name a repository. Bare nouns are ambiguous.
     let object=Regex::new(r"(?i)^(?:please )?(?:review|audit|inspect|check|search|debug|fix|test|push|commit|build|update) (?:(?:all|the|these|those|last|latest|recent|one|two|three|[0-9]{1,3}) )*([a-z0-9_][a-z0-9_-]{0,63}) (?:repository|repo|project|commits?|changes|tests?|docs|branch|build)(?:[.!?]|$)").ok()?;
+    // A literal checkout operand is stronger than a bare noun. Anchor
+    // both ends to exclude extra paths, negation and compound requests.
+    if text.contains("~/Repos/")
+        && let Some(m) = Regex::new(
+            r"(?i)^(?:please )?(?:inspect|review|test|check|audit|build|update|sync) ~/Repos/([a-z0-9_][a-z0-9_-]{0,63})/?[.!?]?$",
+        ).ok()?.captures(text)
+    {
+        return Some(m.get(1)?.as_str());
+    }
     let explicit_object = |text: &str| {
         object.captures(text).is_some_and(|m| {
             !matches!(
@@ -307,6 +316,22 @@ pub(super) fn named_project(text: &str) -> Option<&str> {
         (hit, &text[hit.end()..])
     };
     let name = hit.as_str();
+    // Empty workspace windows have no relative base. Accept an explicit
+    // home checkout or repository label, never an incidental "in X".
+    if detached && !text.contains("~/Repos/") {
+        let before = text[..hit.start()].to_ascii_lowercase();
+        let after = text[hit.end()..].to_ascii_lowercase();
+        let label = ["repo", "repository", "project"].iter().any(|noun| {
+            before == format!("{noun}: ")
+                || after
+                    .strip_prefix(' ')
+                    .and_then(|s| s.strip_prefix(noun))
+                    .is_some_and(|end| end.starts_with(": ") || matches!(end, "" | "." | "!" | "?"))
+        });
+        if !label || text.contains('/') {
+            return None;
+        }
+    }
     let tail = &text[hit.end()..];
     if tail.starts_with('.')
         && tail

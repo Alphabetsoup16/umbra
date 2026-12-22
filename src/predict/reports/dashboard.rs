@@ -17,7 +17,7 @@ const TAGS: [&str; 5] = [
 ];
 
 fn empty() -> V {
-    json!({"events":0,"latest":0,"actions":{},"direct":0,"linked":0,"signals":{},
+    json!({"events":0,"latest":0,"actions":{},"direct":0,"linked":0,"boundary_only":0,"signals":{},
            "checks":{},"exposed":0,"graded":0,"changes":0,"change_hits":0,
            "hits":{},"horizons":{},"picks":{},"decisions":{},"turns":0})
 }
@@ -28,6 +28,9 @@ fn evidence(row: &mut V, data: &V) {
     }
     if data["linked"] == true {
         inc(row, "linked");
+        if data["boundary_only"] == true {
+            inc(row, "boundary_only");
+        }
         return;
     }
     if data["origin"] != "request" || !(data["linked"].is_null() || data["linked"] == false) {

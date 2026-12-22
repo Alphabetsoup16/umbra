@@ -25,6 +25,9 @@ impl Features {
     fn action(self) -> usize {
         self.0[1] - 1
     }
+    fn run_index(self) -> usize {
+        self.0[3] - 12
+    }
     fn task(self) -> Option<usize> {
         let goal = self.0[5] - 21;
         (goal < assist::GOALS.len()).then_some(goal)

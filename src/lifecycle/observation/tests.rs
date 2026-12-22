@@ -33,7 +33,7 @@ fn explicit_targets_only() {
         "Inspect in the Sample repository.",
         "Repository: Sample",
     ] {
-        assert_eq!(named_project(t), Some("Sample"), "{t}");
+        assert_eq!(named_project(t, false), Some("Sample"), "{t}");
     }
     for t in [
         "review Sample",
@@ -87,7 +87,7 @@ fn explicit_targets_only() {
         "if in Sample",
         "in ~/Repos/../Sample",
     ] {
-        assert_eq!(named_project(t), None, "{t}");
+        assert_eq!(named_project(t, false), None, "{t}");
     }
 }
 
