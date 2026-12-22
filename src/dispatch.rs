@@ -25,12 +25,6 @@ pub(super) fn launch() -> io::Result<i32> {
         return Err(io::Error::other("invalid home"));
     };
 
-    if matches!(words.as_slice(), ["setup", ..] | ["doctor", "--setup", ..]) {
-        return Ok(setup::run(&home, &words).unwrap_or_else(|err| {
-            eprintln!("Setup blocked. {err}");
-            1
-        }));
-    }
     let store = match value("UMBRA_HOME").or_else(|| value("AGENT_MEMORY_HOME")) {
         Some(path) => {
             let p = PathBuf::from(path);
@@ -48,6 +42,12 @@ pub(super) fn launch() -> io::Result<i32> {
         }
         None => home.join(".local/share/umbra"),
     };
+    if matches!(words.as_slice(), ["setup", ..] | ["doctor", "--setup", ..]) {
+        return Ok(setup::run(&home, &store, &words).unwrap_or_else(|err| {
+            eprintln!("Setup blocked. {err}");
+            1
+        }));
+    }
     if let [cmd @ ("rewind" | "prune" | "fork" | "diff-turn"), rest @ ..] = words.as_slice() {
         return Ok(match recovery::run(&store, cmd, rest) {
             Ok(()) => 0,
@@ -230,7 +230,7 @@ pub(super) fn launch() -> io::Result<i32> {
         ["symbol", opts @ ..] => Some(navigation::scan(opts, false)),
         ["search", opts @ ..] => Some(navigation::scan(opts, true)),
         ["mode", setting @ ("managed" | "advisory" | "off")] => {
-            Some(predict::configure_project(&store, setting))
+            Some(predict::configure_project(&store, setting, None))
         }
         [cmd @ ("claim" | "guard" | "release" | "recover"), opts @ ..]
             if !words.contains(&"--") =>

@@ -62,7 +62,11 @@ separate results for each and no source text in the reply.
 ## Connect an agent
 
 Run `umbra setup` to preview the changes for detected clients. Review the scope
-before running `umbra setup --apply`. Check the connection with
+before running `umbra setup --apply` in a trusted Git project with a commit.
+Answer yes to enable managed claims and qualified hints for this project and
+its linked worktrees. Enter keeps advisory mode. Changing mode clears test
+approvals. Scripts can opt in with `umbra setup --apply --managed`.
+Check the connection with
 `umbra doctor --setup`, then start a fresh agent session.
 
 - **Predict locally.** In a Git project, use `umbra predict --shadow` to keep

@@ -3,6 +3,10 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
+import pty
+import select
+import time
 import subprocess
 import tempfile
 
@@ -32,6 +36,33 @@ def check(binary, root):
         def setup(*args, **kw):
             return run(native, "setup", *args, **kw)
 
+        def answer(value):
+            master, slave = pty.openpty()
+            try:
+                with subprocess.Popen([cli, "setup", "--apply"], cwd=home, env=env,
+                                      stdin=slave, stdout=slave, stderr=subprocess.PIPE) as proc:
+                    try:
+                        output = bytearray()
+                        sent = False
+                        deadline = time.monotonic()+12
+                        while proc.poll() is None:
+                            assert time.monotonic()<deadline,output
+                            if select.select([master],[],[],0.1)[0]:
+                                output.extend(os.read(master,4096))
+                                if not sent and b"[y/N]" in output:
+                                    os.write(master, value+b"\n")
+                                    sent = True
+                        assert sent and proc.returncode==0,output
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+            finally:
+                os.close(master)
+                os.close(slave)
+
+        setup("--managed","--apply",code=1)
+        setup("--managed","--remove",code=1)
+        assert not ledger.exists()
         # The demo works before setup, even outside Git. No dependencies or files.
         before = set(home.rglob("*"))
         assert "MATCH" in run(native, "demo")
@@ -63,7 +94,7 @@ def check(binary, root):
         config.write_text(prior)
         claude.write_text("{")
         original = ledger.read_bytes()
-        setup("--apply", code=1)
+        setup("--apply","--managed", code=1)
         assert config.read_text() == prior and ledger.read_bytes() == original
         claude.unlink()
         claude.symlink_to(config)
@@ -79,6 +110,27 @@ def check(binary, root):
         assert claude.exists() and ledger.stat().st_mode & 0o777 == 0o600
         assert "Already current" in setup("--apply")
         run(cli, "doctor", "--setup")
+        def mode():
+            return json.loads(run(cli,"status","--json"))["mode"]
+        assert mode()=="advisory"
+        setup("--managed")
+        answer(b"")
+        assert mode()=="advisory"
+        answer(b"yes")
+        assert mode()=="managed"
+        assert "learning silently" in run(cli,"status")
+        with sqlite3.connect(home/"isolated/live/state.sqlite") as db:
+            db.execute("UPDATE config SET trusted='fixture'")
+        setup("--apply","--managed")
+        assert db.execute("SELECT trusted FROM config").fetchone()==("fixture",)
+        db.close()
+        run(cli,"mode","off")
+        setup("--apply")
+        setup("--managed","--apply",code=1)
+        assert mode()=="off"
+        run(cli,"mode","advisory")
+        setup("--managed","--apply")
+        assert mode()=="managed"
         # A replacement at the stable location must preserve settings and the original backup.
         replacement = native.with_suffix(".new")
         shutil.copy2(native, replacement)

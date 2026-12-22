@@ -1,10 +1,10 @@
-//! Account setup is explicit, independent of the project and never opens prediction storage.
+//! Account hooks and optional project coordination have separate consent.
 use crate::{Result, store::uid};
 use serde_json::{Value as V, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, OpenOptions},
-    io::{ErrorKind, Read, Write},
+    io::{ErrorKind, IsTerminal, Read, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
@@ -531,10 +531,63 @@ fn targets(home: &Path, remove: bool) -> Result<Targets> {
     })
 }
 
-pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
+fn project_choice(store: &Path, explicit: bool, apply: bool) -> Result<Option<String>> {
+    use crate::store::{Scope, mode, read_only};
+    let project = match Scope::at(Path::new(".")) {
+        Ok(scope) => scope,
+        Err(e) if explicit => return Err(e),
+        Err(_) => {
+            println!(
+                "For project hints, run umbra setup --apply inside a Git checkout with a commit."
+            );
+            return Ok(None);
+        }
+    };
+    let current = match read_only(store, "live")? {
+        Some(db) => mode(&db, &project.project)?,
+        None => "advisory".into(),
+    };
+    let root = project.root;
+    match current.as_str() {
+        "managed" => {
+            println!("Already managed · {root:?} · keeping existing test approvals");
+            return Ok(None);
+        }
+        "advisory" => (),
+        _ if explicit => {
+            return Err("Project disabled. Review umbra mode before connecting.".into());
+        }
+        _ => {
+            println!("Project disabled · keeping coordination off");
+            return Ok(None);
+        }
+    }
+    println!("Optional managed mode · {root:?} and its linked worktrees
+Enables claim checks and allows qualified hints under your Predict settings. Changing mode clears existing test approvals. No source sharing or test permissions are granted.");
+    if !apply || !explicit && !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
+        println!("To include this project, use umbra setup --apply --managed.");
+        return Ok(None);
+    }
+    if !explicit {
+        print!("Enable managed mode for this project? [y/N] ");
+        std::io::stdout().flush()?;
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer)?;
+        if !matches!(answer.trim().to_ascii_lowercase().as_str(), "yes" | "y") {
+            println!("Project stays advisory.");
+            return Ok(None);
+        }
+    }
+    Ok(Some(project.project))
+}
+
+pub fn run(home: &Path, store: &Path, args: &[&str]) -> Result<i32> {
+    let explicit = args.contains(&"--managed");
     let (remove, apply, doctor) = match args {
-        ["setup"] => (false, false, false),
-        ["setup", "--apply"] => (false, true, false),
+        ["setup"] | ["setup", "--managed"] => (false, false, false),
+        ["setup", "--apply"]
+        | ["setup", "--managed", "--apply"]
+        | ["setup", "--apply", "--managed"] => (false, true, false),
         ["setup", "--remove"] => (true, false, false),
         ["setup", "--remove", "--apply"] => (true, true, false),
         ["doctor", "--setup"] => (false, false, true),
@@ -549,6 +602,11 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
     {
         return Err("Use a private, absolute home directory".into());
     }
+    let project = if remove || doctor {
+        None
+    } else {
+        project_choice(store, explicit, apply)?
+    };
     let ledger = home.join(LEDGER);
     let dir = ledger.parent().unwrap();
     let _lock = if apply {
@@ -655,7 +713,7 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
     }
     if !remove && targets.len() > 1 {
         println!(
-            "Account-wide hooks can retain prompt excerpts, paths and untracked files in Git snapshots. New projects start advisory. To allow qualified hints in a trusted checkout, run umbra mode managed there. This also enables claim checks and clears test trust on mode change. Use umbra predict --shadow for silent collection."
+            "Account-wide hooks can retain prompt excerpts, paths and untracked files in Git snapshots. New projects start advisory. Use umbra predict --shadow for silent collection."
         )
     }
     for (path, template) in targets {
@@ -735,6 +793,13 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
             after,
         });
     }
+    let enable = || -> Result<()> {
+        if let Some(id) = &project {
+            crate::predict::configure_project(store, "managed", Some(id))?;
+            println!("Managed mode enabled. Check hint progress with umbra status.");
+        }
+        Ok(())
+    };
     let guide = || {
         if remove {
             return;
@@ -770,6 +835,7 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
                 "Already current · installed files match. Client delivery is checked separately."
             }
         );
+        enable()?;
         guide();
         return Ok(0);
     }
@@ -816,8 +882,14 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
         before: previous,
         after,
     });
-    for (i, c) in changes.iter().enumerate() {
-        if let Err(err) = c.write(home, false) {
+    // The project transaction is the final step. Revert hook writes if it fails.
+    for (i, step) in changes
+        .iter()
+        .map(|c| c.write(home, false))
+        .chain(std::iter::once_with(enable))
+        .enumerate()
+    {
+        if let Err(err) = step {
             for prior in changes[..i].iter().rev() {
                 if prior.write(home, true).is_err() {
                     eprintln!("Review incomplete restore at {}", prior.path.display())
@@ -830,7 +902,7 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
         eprintln!("Partial disconnect. Unresolved receipts and launcher retained.");
         return Ok(1);
     }
-    println!("Done. History and test permissions are unchanged.");
+    println!("Done. History is unchanged. No test permissions were granted.");
     if remove {
         println!("Disconnected · uninstall using your original installer when ready.");
     }

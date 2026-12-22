@@ -69,10 +69,25 @@ pub(crate) fn intake(
     Ok(())
 }
 
-pub(crate) fn configure_project(home: &Path, setting: &str) -> Result<serde_json::Value> {
+pub(crate) fn configure_project(
+    home: &Path,
+    setting: &str,
+    setup_project: Option<&str>,
+) -> Result<serde_json::Value> {
     let s = Scope::at(Path::new("."))?;
     let mut live = open(home, "live", uid())?;
     let db = live.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    // An installation retry must never reset approvals or override an opt-out.
+    if let Some(expected) = setup_project {
+        if s.project != expected || setting != "managed" {
+            return Err("Project changed during setup".into());
+        }
+        match mode(&db, &s.project)?.as_str() {
+            "managed" => return Ok(serde_json::json!({"mode":"managed"})),
+            "advisory" => (),
+            _ => return Err("Project disabled. Review umbra mode before connecting.".into()),
+        }
+    }
     // Grant creation takes the same lock first. Re-entry also clears dormant older grants.
     if setting != "managed" || mode(&db, &s.project)? != "managed" {
         revoke_project_context(home, &s.project)?;

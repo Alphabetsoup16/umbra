@@ -4,13 +4,11 @@
 
 When a test fails, will your agent inspect a caller, edit the code or run another check? Umbra learns from the steps it can observe in your Git projects, predicts what comes next and checks its forecast against what happens.
 
-**[v3.3.0](https://github.com/Alphabetsoup16/umbra/releases/tag/v3.3.0) · Apple Silicon macOS · Apache 2.0**
+**[v3.4.0](https://github.com/Alphabetsoup16/umbra/releases/tag/v3.4.0) · Apple Silicon macOS · Apache 2.0**
 
 **Start using Umbra today.** [Find a symbol](#locate-a-symbol-without-connecting-an-agent) immediately. For personalized hints, [connect your agent](#connect-your-agent) and choose managed mode in each trusted project. Once a pattern qualifies, Umbra offers hints automatically. You can check progress at any time with `umbra status`.
 
-**[3.3.0](docs/predict.md) adds a way to compare task and project rankings** on fresh sessions. These experiments run locally alongside the hint system. [Weekly review](#see-what-umbra-can-measure) shows verified checks and coordination separately from forecasts.
-
-The [latest release](https://github.com/Alphabetsoup16/umbra/releases/latest) is available through Homebrew and PyPI. The new [decision timing comparison](docs/predict.md#direction-changes) and expanded setup guidance are on `main` for the next release.
+**New in 3.4.0** · Setup offers managed mode in the current Git project. You can also [compare decision timing](docs/predict.md#direction-changes) with and without local tool outcomes. These comparisons run in shadow and never change live hints.
 
 [Public roadmap](ROADMAP.md) · [First-week feedback](https://github.com/Alphabetsoup16/umbra/issues/new?template=feedback.yml)
 
@@ -66,7 +64,7 @@ umbra --version
 
 If Homebrew reports an **untrusted tap**, review the [formula](https://github.com/Alphabetsoup16/homebrew-tap/blob/main/Formula/umbra.rb). If you trust it, run `brew trust --formula alphabetsoup16/tap/umbra` and repeat the install. This limits trust to Umbra.
 
-Check the formula version before installing. Homebrew can lag behind PyPI. To build version 3.3.0 yourself, use the [source ZIP and checksum](https://github.com/Alphabetsoup16/umbra/releases/tag/v3.3.0). The [Compact model card](MODEL_CARD.md) covers the embedded weights, limits and evaluation. [Shadow comparisons](docs/predict.md#frozen-public-gru) measure predictions without sending experimental suggestions. [Task context replay](docs/predict.md#does-task-context-help) compares personalized rankings with the same model on fresh sessions.
+Check the formula version before installing. Homebrew can lag behind PyPI. To build version 3.4.0 yourself, use the [source ZIP and checksum](https://github.com/Alphabetsoup16/umbra/releases/tag/v3.4.0). The [Compact model card](MODEL_CARD.md) covers the embedded weights, limits and evaluation. [Shadow comparisons](docs/predict.md#frozen-public-gru) measure predictions without sending experimental suggestions. [Task context replay](docs/predict.md#does-task-context-help) compares personalized rankings with the same model on fresh sessions.
 
 ### Upgrade an existing installation
 
@@ -111,13 +109,13 @@ For a daily installation from source, add rustfmt, Clippy, Node.js 22.13+ and Py
 
 Read [what stays on your machine](docs/privacy.md) before connecting. Hooks are **account-wide** and can retain prompt excerpts, file paths and untracked file contents in Git checkpoints. A qualified hint can enter the conversation and reach the client’s model provider. [Review the controls](docs/predict.md#automatic-hints).
 
-Preview which clients and files would change. This command writes nothing.
+From a trusted Git checkout with at least one commit, preview which clients and files would change. This command writes nothing.
 
 ```sh
 umbra setup
 ```
 
-Only if you want hooks for **every listed client**, apply the preview and check the installed files.
+Only if you want hooks for **every listed client**, apply the preview. In a terminal, answer **yes** to enable managed mode for this project and its linked worktrees. Press Enter to keep it advisory.
 
 ```sh
 umbra setup --apply
@@ -139,18 +137,9 @@ If you connected a client, disconnect before uninstalling with Homebrew. Review 
 
 #### Enable automatic hints in a trusted project
 
-Run these commands inside a Git checkout with at least one commit. First check the current mode. If it already says managed, skip the mode change.
+If you answered yes during setup, you’re done. Managed mode enables claim checks and allows qualified hints. Switching from advisory clears existing test approvals. Source sharing and test execution require separate permission.
 
-```sh
-umbra status
-```
-
-Advisory mode records activity but cannot deliver hints. Managed mode enables claim checks and makes the project eligible for hints. **Changing mode clears the project’s existing test approvals.** Tests and source sharing still require separate permission.
-
-```sh
-umbra mode managed
-umbra status
-```
+Already connected? Run `umbra setup --apply` in another trusted project to get the same choice. In scripts, use `umbra setup --managed` to preview and `umbra setup --managed --apply` to opt in. Setup preserves existing managed approvals and leaves disabled projects off.
 
 New installations already have automatic hints enabled. If status says **shadow** or **off**, check why before resuming. `umbra predict --auto` resumes collection and enables qualified hints across managed projects in this Umbra home.
 
