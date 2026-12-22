@@ -670,6 +670,28 @@ class Hooks(unittest.TestCase):
             self.assertFalse(sent(f"limited-{i}", ask), ask)
         self.assertTrue(sent("format", "Compare a.rs and b.rs. Return only a JSON integer."))
 
+    def test_source_consent_follows_project_not_worktree(self):
+        repo=self.cwd
+        self.cli("mode","managed")
+        self.cli("predict","--context-on")
+        work=repo.parent/"linked"
+        self.git("worktree","add","-q","--detach",str(work))
+        self.cwd=repo.parent/"other"
+        subprocess.run(["/usr/bin/git","clone","-q",str(repo),str(self.cwd)],env=self.env,check=True)
+        self.cli("mode","managed")
+        self.cli("predict","--context-on")
+        self.cwd=work
+        self.cli("mode","off")
+        self.cwd=repo
+        self.cli("mode","managed")
+        with storage.store(self.home) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM context_grants").fetchone()[0],1)
+        self.cwd=repo.parent/"other"
+        self.cli("predict","--context-off")
+        with storage.store(self.home) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM context_grants").fetchone()[0],0)
+        self.cwd=repo
+
     def test_source_delivery_requires_project_consent_and_clean_snapshot(self):
         self.cli("mode","managed")
         def commit():
@@ -719,6 +741,12 @@ class Hooks(unittest.TestCase):
         b.write_text("export const taxRate = 42;\n")
         commit()
         self.assertIn("unitPrice",submit("fresh"))
+        for mode in ("off","advisory"):
+            self.cli("mode",mode)
+            self.cli("mode","managed")
+            self.assertNotIn("unitPrice",submit("revoked-"+mode))
+            self.cli("predict","--context-on")
+            self.assertIn("unitPrice",submit("renewed-"+mode))
         for flag in ("--context-off","--shadow","--off","--forget"):
             self.cli("predict","--context-on")
             self.cli("predict",flag)
@@ -820,6 +848,12 @@ class Hooks(unittest.TestCase):
         def show(*args):
             return subprocess.check_output([cli,*args],cwd=self.cwd,env=self.env,text=True,timeout=10)
         self.assertIn("Explore now",show("status"))
+        self.cli("mode","off")
+        self.assertNotIn("fresh thread",show("status"))
+        self.cli("mode","managed")
+        self.env["UMBRA_PREDICT"]="off"
+        self.assertNotIn("fresh thread",show("status"))
+        self.env["UMBRA_PREDICT"]="test"
         self.assertFalse((self.home/"predict/state.sqlite").exists())
         self.cli("mode","managed")
         self.cli("hook","codex","UserPromptSubmit",payload=dict(cwd=str(self.cwd),session_id="c",prompt="Find double"))

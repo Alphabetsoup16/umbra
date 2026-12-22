@@ -190,7 +190,9 @@ pub(super) fn recent(db: &Connection, project: &[u8], at: i64) -> Result<V> {
     )?;
     let mut rows = q.query(params![project, at - 7 * DAY, at])?;
     let mut recent = json!({});
+    let mut count = 0;
     while let Some(row) = rows.next()? {
+        count += 1;
         let Some(host) = row.get_ref(0)?.as_str_or_null()? else {
             continue;
         };
@@ -201,6 +203,11 @@ pub(super) fn recent(db: &Connection, project: &[u8], at: i64) -> Result<V> {
             Some("request") => recent[host]["request"] = json!(true),
             Some("tool") => recent[host]["tool"] = json!(true),
             _ => {}
+        }
+    }
+    if count == 128 {
+        for signals in recent.as_object_mut().unwrap().values_mut() {
+            signals["sample_full"] = json!(true);
         }
     }
     Ok(recent)

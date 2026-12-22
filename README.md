@@ -4,7 +4,7 @@
 
 When a test fails, will your agent inspect a caller, edit the code or run another check? Umbra learns from the steps it can observe in your Git projects, predicts what comes next and checks its forecast against what happens.
 
-**[v3.1.0](https://github.com/Alphabetsoup16/umbra/releases/tag/v3.1.0) · Apple Silicon macOS · Apache 2.0**
+**[v3.1.1](https://github.com/Alphabetsoup16/umbra/releases/tag/v3.1.1) · Apple Silicon macOS · Apache 2.0**
 
 **New in 3.1** · Setup now explains what to do for each detected client. Run `umbra status` after a real task to see recorded activity and hint progress.
 
@@ -66,7 +66,7 @@ umbra --version
 
 If Homebrew reports an **untrusted tap**, review the [formula](https://github.com/Alphabetsoup16/homebrew-tap/blob/main/Formula/umbra.rb). If you trust it, run `brew trust --formula alphabetsoup16/tap/umbra` and repeat the install. This limits trust to Umbra.
 
-Check the formula version before installing. Homebrew can lag behind PyPI. To build version 3.1.0 yourself, use the [source ZIP and checksum](https://github.com/Alphabetsoup16/umbra/releases/tag/v3.1.0). The [Compact model card](MODEL_CARD.md) covers the embedded weights, limits and evaluation. [Shadow comparisons](docs/predict.md#frozen-public-gru) measure predictions without sending experimental suggestions.
+Check the formula version before installing. Homebrew can lag behind PyPI. To build version 3.1.1 yourself, use the [source ZIP and checksum](https://github.com/Alphabetsoup16/umbra/releases/tag/v3.1.1). The [Compact model card](MODEL_CARD.md) covers the embedded weights, limits and evaluation. [Shadow comparisons](docs/predict.md#frozen-public-gru) measure predictions without sending experimental suggestions.
 
 ### Upgrade an existing installation
 
@@ -126,7 +126,7 @@ umbra doctor --setup
 
 Review hook trust in your client and start a fresh thread. [Confirm delivery or disconnect](docs/guide.md#host-integration) · [Optional Codex setup plugin](docs/guide.md#codex-setup-plugin) · [Import earlier DuckDB history](docs/guide.md#history-and-recovery)
 
-If you connected a client, disconnect before uninstalling with Homebrew. Review `umbra setup --remove`, then run `umbra setup --remove --apply`. Disconnecting leaves local history and test approvals in place.
+If you connected a client, disconnect before uninstalling with Homebrew. Review `umbra setup --remove`, then run `umbra setup --remove --apply`. If you changed client directories, restore the original environment variables and repeat removal for unresolved clients. Keep Umbra installed until removal confirms disconnection. Disconnecting leaves local history and test approvals in place.
 
 | Client | What to expect |
 | --- | --- |

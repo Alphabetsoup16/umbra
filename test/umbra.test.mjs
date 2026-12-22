@@ -1071,5 +1071,17 @@ test("setup discovers custom clients and configured Hermes profiles without gran
   assert.match(run("doctor","--setup").stdout,/Already current/);
   assert.equal(run("setup","--remove","--apply").status,0);
   assert.equal(readFileSync(config,"utf8"),settings);
+  assert.equal(run("setup","--apply").status,0);
+  rmSync(profile,{recursive:true});
+  assert.match(run("doctor","--setup").stdout,/Retire 3/);
+  delete env.CODEX_HOME;
+  const partial=run("setup","--remove","--apply");
+  assert.equal(partial.status,1);
+  assert.match(partial.stderr,/Partial disconnect/);
+  assert.ok(!existsSync(path.join(env.CLAUDE_CONFIG_DIR,"settings.json")));
+  assert.ok(existsSync(path.join(custom,"hooks.json")));
+  env.CODEX_HOME=custom;
+  assert.equal(run("setup","--remove","--apply").status,0);
+  assert.ok(!existsSync(path.join(custom,"hooks.json")));
   assert.ok(!existsSync(plugin));
 });

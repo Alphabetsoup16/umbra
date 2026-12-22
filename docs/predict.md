@@ -487,7 +487,7 @@ Only new, assigned direct requests count. Paused, excluded and linked observatio
 ## Source context
 
 Source context starts off. Upgrading preserves prior grants and never creates a new one. From a trusted
-managed project, run `umbra predict --context-on` once. Check `umbra status`.
+managed project, run `umbra predict --context-on`. Leaving managed mode revokes source access across that project’s worktrees. Switching back requires fresh consent. Check `umbra status`.
 Ask your connected agent something like “Compare src/fees.ts and src/tax.ts”.
 Use paths relative to the repository root. No special chat command is needed.
 

@@ -230,7 +230,7 @@ pub(super) fn launch() -> io::Result<i32> {
         ["symbol", opts @ ..] => Some(navigation::scan(opts, false)),
         ["search", opts @ ..] => Some(navigation::scan(opts, true)),
         ["mode", setting @ ("managed" | "advisory" | "off")] => {
-            Some(store::configure(&store, setting))
+            Some(predict::configure_project(&store, setting))
         }
         [cmd @ ("claim" | "guard" | "release" | "recover"), opts @ ..]
             if !words.contains(&"--") =>
@@ -243,8 +243,8 @@ pub(super) fn launch() -> io::Result<i32> {
             if request[0] == "status"
                 && let Ok(status) = &mut report
             {
-                status["assistance"] = if !store.join("predict/state.sqlite").try_exists()? {
-                    serde_json::json!({"state":"new"})
+                status["assistance"] = if status["mode"] == "off" || policy == "off" {
+                    serde_json::json!({"state":"off"})
                 } else {
                     match predict::inspect(&home, &store, policy, "--progress") {
                         Ok(p) if p["state"].is_string() => p,

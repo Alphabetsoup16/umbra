@@ -233,11 +233,17 @@ fn print_clients(help: &Value) {
         println!("Client activity · up to 128 recent events over 7 days");
     }
     for (client, signals) in help["recent"].as_object().into_iter().flatten() {
-        let observed = crate::predict::reports::delivery_label(
-            client,
-            signals["request"] == true,
-            signals["tool"] == true,
-        );
+        let observed = if signals["sample_full"] == true && signals["request"] != true {
+            "tools seen · no request in this sample"
+        } else if signals["sample_full"] == true && signals["tool"] != true {
+            "request seen · no tool in this sample"
+        } else {
+            crate::predict::reports::delivery_label(
+                client,
+                signals["request"] == true,
+                signals["tool"] == true,
+            )
+        };
         println!("  {client} · {observed}");
         if client == "hermes" {
             println!("    Pattern hints unavailable · only attributed Umbra tools count");

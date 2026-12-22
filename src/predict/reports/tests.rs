@@ -493,7 +493,14 @@ fn delivery_is_recent_project_local_and_separate_from_blind_scores() -> Result<(
     assert_eq!(recent(&db, b"q", 40)?, json!({}));
     assert_eq!(recent(&db, b"p", 42 + 7 * DAY)?, json!({}));
     assert_eq!(report(&db, b"p", 40, "--summary")?["eligible_events"], 0);
-    for _ in 0..128 {
+    db.execute("DELETE FROM episodes", [])?;
+    for i in 0..129 {
+        if i >= 127 {
+            assert_eq!(
+                recent(&db, b"p", 40)?["codex"]["sample_full"] == true,
+                i >= 128
+            );
+        }
         insert(
             &db,
             "codex",
@@ -502,7 +509,10 @@ fn delivery_is_recent_project_local_and_separate_from_blind_scores() -> Result<(
             false,
         )?;
     }
-    assert_eq!(recent(&db, b"p", 40)?, json!({"codex":{"request":true}}));
+    assert_eq!(
+        recent(&db, b"p", 40)?,
+        json!({"codex":{"request":true,"sample_full":true}})
+    );
     Ok(())
 }
 

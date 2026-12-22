@@ -293,17 +293,6 @@ pub fn sweep(home: &Path, apply: bool) -> Result<serde_json::Value> {
     Ok(serde_json::json!({"expired":expired,"removed":if apply{expired}else{0}}))
 }
 
-pub fn configure(home: &Path, setting: &str) -> Result<serde_json::Value> {
-    let s = Scope::at(Path::new("."))?;
-    let db = open(home, "live", uid())?;
-    // Mode changes revoke all test grants, including re-selecting the same mode.
-    db.execute(
-        "INSERT OR REPLACE INTO config VALUES(?,?,NULL)",
-        params![s.project, setting],
-    )?;
-    Ok(serde_json::json!({"mode":setting}))
-}
-
 /// Inspect an existing private store without creating it or running migrations.
 pub fn read_only(home: &Path, name: &str) -> Result<Option<Connection>> {
     let folder = home.join(name);

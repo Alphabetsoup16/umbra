@@ -298,6 +298,48 @@ fn client_home(home: &Path, var: &str, default: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+// Classify only former client files. A receipt never authorizes an old path for writes.
+enum FormerClient {
+    Missing,
+    Unresolved,
+}
+fn previous_client(home: &Path, path: &Path) -> Result<Option<FormerClient>> {
+    if !path.starts_with(home)
+        || path
+            .components()
+            .any(|p| p == std::path::Component::ParentDir)
+        || path.to_string_lossy().chars().any(char::is_control)
+    {
+        return Ok(None);
+    }
+    if ["hooks.json", "settings.json", "skills/umbra/SKILL.md"]
+        .iter()
+        .any(|suffix| path.ends_with(suffix))
+    {
+        return Ok(Some(FormerClient::Unresolved));
+    }
+    if !["__init__.py", "lessons.py", "plugin.yaml"]
+        .iter()
+        .any(|name| path.ends_with(Path::new("plugins/hermes-umbra").join(name)))
+    {
+        return Ok(None);
+    }
+    let Some(profile) = path.ancestors().nth(3) else {
+        return Ok(None);
+    };
+    let root = client_home(home, "HERMES_HOME", ".hermes")?;
+    let known = profile == root
+        || (profile.parent() == Some(root.join("profiles").as_path())
+            && profile
+                .file_name()
+                .is_some_and(|n| !n.to_string_lossy().starts_with('.')));
+    Ok(Some(if known && !directory(home, profile, false)? {
+        FormerClient::Missing
+    } else {
+        FormerClient::Unresolved
+    }))
+}
+
 fn hermes(home: &Path, remove: bool, out: &mut Vec<(PathBuf, Template)>) -> Result<()> {
     let root = client_home(home, "HERMES_HOME", ".hermes")?;
     if !directory(home, &root, false)? {
@@ -532,15 +574,23 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
     let installed = !prior_records.is_empty();
     let mut records = Vec::with_capacity(prior_records.len());
     let mut missing = Vec::new();
+    let mut unresolved = Vec::new();
     let mut legacy = None;
     let mut retired = false;
     let mut seen = std::collections::BTreeSet::new();
     for r in prior_records {
         let path = Path::new(r["file"].as_str().ok_or("Invalid installation record")?);
-        if !seen.insert(path.to_owned())
-            || !(absent.contains(path) || targets.iter().any(|(p, _)| p == path))
-        {
-            return Err("Unexpected installation entry. Review settings before continuing.".into());
+        let unexpected = "Unexpected installation entry. Review settings before continuing.";
+        if !seen.insert(path.to_owned()) {
+            return Err(unexpected.into());
+        }
+        if !absent.contains(path) && !targets.iter().any(|(p, _)| p == path) {
+            image(&r["before"])?;
+            match previous_client(home, path)?.ok_or(unexpected)? {
+                FormerClient::Missing => missing.push(r),
+                FormerClient::Unresolved => unresolved.push(r),
+            }
+            continue;
         }
         if let Some(link) = r["before"].get("link") {
             if path != home.join(BIN) || r["before"] != json!({"link":link}) {
@@ -566,6 +616,15 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
             return Err(format!("Changed since installation {}", path.display()).into());
         }
         records.push(r);
+    }
+    let partial = !unresolved.is_empty();
+    if partial {
+        eprintln!(
+            "Unresolved client settings. Restore the original CODEX_HOME, CLAUDE_CONFIG_DIR or HERMES_HOME and Hermes profile configuration, then repeat setup --remove --apply. Other verified clients can be disconnected separately."
+        );
+        if !remove {
+            return Ok(1);
+        }
     }
     let stale = !missing.is_empty();
     let bin = home.join(BIN);
@@ -603,6 +662,12 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
         let saved = records
             .iter_mut()
             .find(|r| r["file"].as_str() == path.to_str());
+        if partial && path == bin {
+            if let Some(r) = saved {
+                unresolved.push(r.clone());
+            }
+            continue;
+        }
         if remove && saved.is_none() {
             continue;
         }
@@ -694,6 +759,9 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
         );
     };
     if changes.is_empty() && !stale {
+        if partial {
+            return Ok(1);
+        }
         println!(
             "{}",
             if remove {
@@ -721,9 +789,12 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
             );
             guide();
         }
-        return Ok(if doctor { 1 } else { 0 });
+        return Ok(if doctor || partial { 1 } else { 0 });
     }
-    let after = if remove {
+    if partial {
+        records = unresolved;
+    }
+    let after = if remove && !partial {
         None
     } else {
         let text = serde_json::to_string(&records)?;
@@ -754,6 +825,10 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
             }
             return Err(err);
         }
+    }
+    if partial {
+        eprintln!("Partial disconnect. Unresolved receipts and launcher retained.");
+        return Ok(1);
     }
     println!("Done. History and test permissions are unchanged.");
     if remove {

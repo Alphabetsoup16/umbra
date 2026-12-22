@@ -60,6 +60,37 @@ pub(crate) fn intake(home: &Path, host: &str, reason: &'static str) -> Result<()
     Ok(())
 }
 
+pub(crate) fn configure_project(home: &Path, setting: &str) -> Result<serde_json::Value> {
+    let s = Scope::at(Path::new("."))?;
+    let mut live = open(home, "live", uid())?;
+    let db = live.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    // Grant creation takes the same lock first. Re-entry also clears dormant older grants.
+    if setting != "managed" || mode(&db, &s.project)? != "managed" {
+        revoke_project_context(home, &s.project)?;
+    }
+    // Mode changes revoke all test grants, including re-selecting the same mode.
+    db.execute(
+        "INSERT OR REPLACE INTO config VALUES(?,?,NULL)",
+        params![s.project, setting],
+    )?;
+    db.commit()?;
+    Ok(serde_json::json!({"mode":setting}))
+}
+
+fn revoke_project_context(home: &Path, project: &str) -> Result<()> {
+    if home.join("predict/state.sqlite").try_exists()? {
+        let db = open(home, "predict", uid())?;
+        if db.table_exists(None, "context_grants")? {
+            let salt: Vec<u8> = db.query_row("SELECT salt FROM meta", [], |r| r.get(0))?;
+            db.execute(
+                "DELETE FROM context_grants WHERE project=?",
+                [token(&salt, &[project])?],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn context_allowed(db: &rusqlite::Connection, project: &[u8]) -> Result<bool> {
     Ok(db.table_exists(None, "context_grants")?
         && db.query_row(
@@ -81,15 +112,22 @@ pub fn inspect(user: &Path, home: &Path, category: &str, view: &str) -> Result<V
         }
         return Ok(json!({"mode":"excluded","limit_bytes":CAP,"automatic_promotion":false}));
     }
+    if view == "--progress" && !home.join("predict/state.sqlite").try_exists()? {
+        return Ok(json!({"state":"new"}));
+    }
     let owner = uid();
     let live = open(home, "live", owner)?;
+    if view == "--context-on" {
+        live.execute_batch("BEGIN IMMEDIATE")?;
+    }
     let coordination = mode(&live, &s.project)?;
     let approved = if view == "--preferences" {
         crate::grants::profiles(&live, &s)?.1
     } else {
         vec![]
     };
-    drop(live);
+    // Hold the coordination lock through grant commit only. Closing releases it.
+    let _grant_guard = (view == "--context-on").then_some(live);
     let enabled = coordination != "off";
     let mut db = open(home, "predict", owner)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
