@@ -964,6 +964,9 @@ class Hooks(unittest.TestCase):
             self.assertIn(host+" · requests only",report)
         self.assertNotIn("CONFIDENTIAL",report)
         self.assertEqual(report.count("Per pattern"),1)
+        self.assertIn("requests 1 · tool events 0", report)
+        self.assertIn("comparable outcomes", report)
+        self.assertIn("first result sets a baseline", report)
         self.assertIn("approved alias",report)
         self.assertIn("weekly review",show("predict","--summary"))
         self.cli("predict","--shadow")
@@ -973,6 +976,18 @@ class Hooks(unittest.TestCase):
         self.assertNotIn("Per pattern",silent)
         self.cli("predict","--off")
         self.assertNotIn("requests only",show("status"))
+
+    def test_idle_sessions_are_grouped_and_capped_in_text_only(self):
+        for i in range(33):
+            args = ("--host","codex","--session",f"idle{i}")
+            self.event(session=f"idle{i}")
+            self.cli("event","Stop",*args)
+        cli=os.environ.get("UMBRA_TEST_CLI",str(Path.home()/".local/lib/umbra/umbra-native"))
+        text=subprocess.check_output([cli,"status"],cwd=self.cwd,env=self.env,text=True,timeout=10)
+        self.assertIn("32 (display limit)", text)
+        self.assertEqual(text.count("idle sessions"),1)
+        self.assertIn("idle sessions 32",text)
+        self.assertEqual(len(self.cli("status","--json")["activity"]),32)
 
     def test_personal_store_excludes_labs_and_aliases_but_allows_sandbox(self):
         user,db=self.personal()

@@ -268,6 +268,90 @@ fn merge(text: &str, template: &str, key: &str, bin: &str) -> Result<String> {
     })
 }
 
+// Only subtract exact groups that the receipt proves we added. Never
+// claim restored dotfiles or silently drop another tool's configuration.
+fn references(value: &V, bin: &str) -> bool {
+    match value {
+        V::Array(a) => a.iter().any(|v| references(v, bin)),
+        V::Object(o) => o.iter().any(|(k, v)| {
+            k == "command"
+                && v.as_str()
+                    .is_some_and(|c| c.contains(bin) || c.contains(".local/bin/umbra hook "))
+                || references(v, bin)
+        }),
+        _ => false,
+    }
+}
+
+fn disconnect_image(
+    current: &Image,
+    receipt: Option<&V>,
+    template: &str,
+    key: &str,
+    bin: &str,
+) -> Result<Image> {
+    let Some(file) = current else {
+        if receipt.is_some() {
+            return Err("Missing settings".into());
+        }
+        return Ok(None);
+    };
+    let Some(r) = receipt else {
+        if references(&serde_json::from_str(&file.text)?, bin) {
+            return Err("Unowned launcher reference".into());
+        }
+        return Ok(None);
+    };
+    let original = image(&r["before"])?;
+    let text = original.as_ref().map_or("{}", |v| v.text.as_str());
+    let prior: V = serde_json::from_str(text)?;
+    if references(&prior, bin) {
+        return Err("Original settings reference the launcher".into());
+    }
+    if hash(current) == r["hash"] {
+        return Ok(original);
+    }
+    let mut config: V = serde_json::from_str(&file.text)?;
+    let expected = State {
+        text: merge(text, template, key, bin)?,
+        mode: original.as_ref().map_or(0o600, |v| v.mode),
+    };
+    if hash(&Some(expected)) != r["hash"] {
+        return Err("Cannot verify installed groups".into());
+    }
+    let groups: V = serde_json::from_str(&merge("{}", template, key, bin)?)?;
+    let hooks = config
+        .get_mut(key)
+        .and_then(V::as_object_mut)
+        .ok_or("Missing hooks")?;
+    for (event, items) in groups[key].as_object().ok_or("Invalid template")? {
+        let list = hooks
+            .get_mut(event)
+            .and_then(V::as_array_mut)
+            .ok_or("Missing event")?;
+        for item in items.as_array().ok_or("Invalid group")? {
+            let index = list.iter().position(|v| v == item).ok_or("Changed group")?;
+            list.remove(index);
+        }
+        if list.is_empty() && prior[key].get(event).is_none() {
+            hooks.remove(event);
+        }
+    }
+    if hooks.is_empty() && prior.get(key).is_none() {
+        config.as_object_mut().unwrap().remove(key);
+    }
+    if references(&config, bin) {
+        return Err("Extra launcher reference".into());
+    }
+    if config == prior && original.as_ref().is_none_or(|v| v.mode == file.mode) {
+        return Ok(original);
+    }
+    Ok(Some(State {
+        text: serde_json::to_string_pretty(&config)? + "\n",
+        mode: file.mode,
+    }))
+}
+
 enum Template {
     Hooks(&'static str, &'static str),
     Text(String),
@@ -381,28 +465,43 @@ fn hermes(home: &Path, remove: bool, out: &mut Vec<(PathBuf, Template)>) -> Resu
                 );
                 continue;
             };
-            if settings.mode != 0o600
-                || settings.text.len() > 16384
-                || serde_json::from_str::<V>(&settings.text)?["repositories"]
-                    .as_object()
-                    .is_none_or(|r| {
-                        r.is_empty()
-                            || r.iter().any(|(alias, v)| {
-                                alias.is_empty()
-                                    || alias.len() > 64
-                                    || !alias
-                                        .bytes()
-                                        .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-                                    || alias.starts_with(['.', '-'])
-                                    || !v.as_str().is_some_and(|s| Path::new(s).is_absolute())
-                            })
-                    })
+            if settings.mode != 0o600 || settings.text.len() > 16384 {
+                return Err(format!(
+                    "Review private Hermes repository aliases in {}",
+                    config.display()
+                )
+                .into());
+            }
+            let aliases: V = serde_json::from_str(&settings.text)?;
+            let r = aliases["repositories"]
+                .as_object()
+                .ok_or("Expected Hermes repositories")?;
+            if r.is_empty()
+                || r.iter().any(|(alias, v)| {
+                    alias.is_empty()
+                        || alias.len() > 64
+                        || !alias
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+                        || alias.starts_with(['.', '-'])
+                        || !v.as_str().is_some_and(|s| Path::new(s).is_absolute())
+                })
             {
                 return Err(format!(
                     "Review private Hermes repository aliases in {}",
                     config.display()
                 )
                 .into());
+            }
+            for (name, value) in r {
+                let root = Path::new(value.as_str().unwrap());
+                let git = root.join(".git");
+                if root.canonicalize().as_deref().ok() != Some(root)
+                    || !git.exists()
+                    || git.is_symlink()
+                {
+                    println!("Hermes · unavailable checkout for alias {name} · check umbra.json");
+                }
             }
             println!(
                 "Detected Hermes {} · enable hermes-umbra in this profile after setup",
@@ -443,7 +542,7 @@ fn targets(home: &Path, remove: bool) -> Result<Targets> {
         &wheel
     } else {
         if !remove && (exe != local || !directory(home, local.parent().unwrap(), false)?) {
-            return Err("Install the executable in ~/.local/lib/umbra/umbra-native or use the reviewed Homebrew formula or dedicated PyPI environment first.".into());
+            return Err("Install the executable in ~/.local/lib/umbra/umbra-native or use the reviewed Homebrew formula or the dedicated PyPI path ~/.local/share/umbra-cli/bin/umbra first.".into());
         }
         &local
     };
@@ -531,6 +630,20 @@ fn targets(home: &Path, remove: bool) -> Result<Targets> {
     })
 }
 
+fn interactive() -> bool {
+    std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+}
+fn confirm(question: &str) -> Result<bool> {
+    print!("{question} [y/N] ");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(matches!(
+        answer.trim().to_ascii_lowercase().as_str(),
+        "yes" | "y"
+    ))
+}
+
 fn project_choice(store: &Path, explicit: bool, apply: bool) -> Result<Option<String>> {
     use crate::store::{Scope, mode, read_only};
     let project = match Scope::at(Path::new(".")) {
@@ -564,19 +677,13 @@ fn project_choice(store: &Path, explicit: bool, apply: bool) -> Result<Option<St
     }
     println!("Optional managed mode · {root:?} and its linked worktrees
 Enables claim checks and allows qualified hints under your Predict settings. Changing mode clears existing test approvals. No source sharing or test permissions are granted.");
-    if !apply || !explicit && !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
+    if !apply || !explicit && !interactive() {
         println!("To include this project, use umbra setup --apply --managed.");
         return Ok(None);
     }
-    if !explicit {
-        print!("Enable managed mode for this project? [y/N] ");
-        std::io::stdout().flush()?;
-        let mut answer = String::new();
-        std::io::stdin().read_line(&mut answer)?;
-        if !matches!(answer.trim().to_ascii_lowercase().as_str(), "yes" | "y") {
-            println!("Project stays advisory.");
-            return Ok(None);
-        }
+    if !explicit && !confirm("Enable managed mode for this project?")? {
+        println!("Project stays advisory.");
+        return Ok(None);
     }
     Ok(Some(project.project))
 }
@@ -602,10 +709,11 @@ pub fn run(home: &Path, store: &Path, args: &[&str]) -> Result<i32> {
     {
         return Err("Use a private, absolute home directory".into());
     }
-    let project = if remove || doctor {
-        None
+    // Explicit project selection must fail before creating even the lock directory.
+    let selected = if explicit {
+        project_choice(store, true, apply)?
     } else {
-        project_choice(store, explicit, apply)?
+        None
     };
     let ledger = home.join(LEDGER);
     let dir = ledger.parent().unwrap();
@@ -625,10 +733,43 @@ pub fn run(home: &Path, store: &Path, args: &[&str]) -> Result<i32> {
         Vec::new()
     };
     let Targets {
-        active: targets,
+        active: mut targets,
         absent,
         clients,
     } = targets(home, remove)?;
+    let bin = home.join(BIN);
+    let quoted = quote(bin.to_str().ok_or("Unknown launcher")?);
+    let mut verified = std::collections::BTreeMap::new();
+    let mut blocked = std::collections::BTreeSet::new();
+    for (path, template) in &targets {
+        let Template::Hooks(t, key) = template else {
+            continue;
+        };
+        let receipt = prior_records
+            .iter()
+            .find(|r| r["file"].as_str() == path.to_str());
+        let current = read(home, path)?;
+        match disconnect_image(&current, receipt, t, key, &quoted) {
+            Ok(after) => {
+                verified.insert(path.clone(), (current, after));
+            }
+            Err(e) => {
+                let issue = if receipt.is_some() {
+                    "Changed since installation"
+                } else {
+                    "Unverified settings"
+                };
+                eprintln!(
+                    "{issue} {} · {e}. Review the client's Umbra callbacks and original installation record before uninstalling.",
+                    path.display()
+                );
+                if !remove {
+                    return Ok(1);
+                }
+                blocked.insert(path.parent().ok_or("Missing parent")?.to_owned());
+            }
+        }
+    }
     let installed = !prior_records.is_empty();
     let mut records = Vec::with_capacity(prior_records.len());
     let mut missing = Vec::new();
@@ -670,13 +811,17 @@ pub fn run(home: &Path, store: &Path, args: &[&str]) -> Result<i32> {
             missing.push(r);
             continue;
         }
-        if r["hash"] != hash(&read(home, path)?) {
+        if blocked.iter().any(|dir| path.starts_with(dir)) {
+            unresolved.push(r);
+            continue;
+        }
+        if !verified.contains_key(path) && r["hash"] != hash(&read(home, path)?) {
             return Err(format!("Changed since installation {}", path.display()).into());
         }
         records.push(r);
     }
-    let partial = !unresolved.is_empty();
-    if partial {
+    let partial = !unresolved.is_empty() || !blocked.is_empty();
+    if partial && blocked.is_empty() {
         eprintln!(
             "Unresolved client settings. Restore the original CODEX_HOME, CLAUDE_CONFIG_DIR or HERMES_HOME and Hermes profile configuration, then repeat setup --remove --apply. Other verified clients can be disconnected separately."
         );
@@ -685,8 +830,6 @@ pub fn run(home: &Path, store: &Path, args: &[&str]) -> Result<i32> {
         }
     }
     let stale = !missing.is_empty();
-    let bin = home.join(BIN);
-    let quoted = quote(bin.to_str().ok_or("Unknown launcher")?);
     let mut changes = vec![];
     if stale {
         println!("Retire {} entries for missing clients", missing.len());
@@ -716,6 +859,11 @@ pub fn run(home: &Path, store: &Path, args: &[&str]) -> Result<i32> {
             "Account-wide hooks can retain prompt excerpts, paths and untracked files in Git snapshots. New projects start advisory. Use umbra predict --shadow for silent collection."
         )
     }
+    // Connect the launcher first, disconnect it last. Even during rollback
+    // no installed client should point at a launcher we have just removed.
+    if remove {
+        targets.reverse();
+    }
     for (path, template) in targets {
         let saved = records
             .iter_mut()
@@ -729,7 +877,10 @@ pub fn run(home: &Path, store: &Path, args: &[&str]) -> Result<i32> {
         if remove && saved.is_none() {
             continue;
         }
-        let before = read(home, &path)?;
+        let (before, restore) = match verified.remove(&path) {
+            Some(pair) => pair,
+            None => (read(home, &path)?, None),
+        };
         let restore_link = if remove && path == bin {
             legacy.take()
         } else {
@@ -738,7 +889,11 @@ pub fn run(home: &Path, store: &Path, args: &[&str]) -> Result<i32> {
         let after = if restore_link.is_some() || (remove && retired && path == bin) {
             None
         } else if remove {
-            image(&saved.unwrap()["before"])?
+            if matches!(template, Template::Hooks(..)) {
+                restore
+            } else {
+                image(&saved.unwrap()["before"])?
+            }
         } else {
             let text = match template {
                 Template::Hooks(template, key) => merge(
@@ -793,6 +948,27 @@ pub fn run(home: &Path, store: &Path, args: &[&str]) -> Result<i32> {
             after,
         });
     }
+    if doctor && clients.is_empty() {
+        println!("No client configured · launcher check only");
+    }
+    if !remove
+        && apply
+        && !changes.is_empty()
+        && !clients.is_empty()
+        && interactive()
+        && !confirm(&format!(
+            "Apply the listed account-wide changes for {}?",
+            clients.join(", ")
+        ))?
+    {
+        println!("Cancelled. No client or project changes.");
+        return Ok(0);
+    }
+    let project = if remove || doctor || explicit {
+        selected
+    } else {
+        project_choice(store, explicit, apply)?
+    };
     let enable = || -> Result<()> {
         if let Some(id) = &project {
             crate::predict::configure_project(store, "managed", Some(id))?;
@@ -832,7 +1008,7 @@ pub fn run(home: &Path, store: &Path, args: &[&str]) -> Result<i32> {
             if remove {
                 "Nothing to remove"
             } else {
-                "Already current · installed files match. Client delivery is checked separately."
+                "Already current · installed files match. Client delivery is checked separately with umbra status."
             }
         );
         enable()?;

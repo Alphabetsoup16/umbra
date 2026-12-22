@@ -36,23 +36,29 @@ def check(binary, root):
         def setup(*args, **kw):
             return run(native, "setup", *args, **kw)
 
-        def answer(value):
+        def answer(*values, account=False):
             master, slave = pty.openpty()
             try:
                 with subprocess.Popen([cli, "setup", "--apply"], cwd=home, env=env,
                                       stdin=slave, stdout=slave, stderr=subprocess.PIPE) as proc:
                     try:
                         output = bytearray()
-                        sent = False
+                        sent = 0
                         deadline = time.monotonic()+12
                         while proc.poll() is None:
                             assert time.monotonic()<deadline,output
                             if select.select([master],[],[],0.1)[0]:
                                 output.extend(os.read(master,4096))
-                                if not sent and b"[y/N]" in output:
-                                    os.write(master, value+b"\n")
-                                    sent = True
-                        assert sent and proc.returncode==0,output
+                                if b"[y/N]" in output:
+                                    assert sent < len(values),output
+                                    if account and sent == 0:
+                                        assert b"Account-wide hooks" in output and b"Apply the listed" in output
+                                    else:
+                                        assert b"Enable managed mode" in output
+                                    os.write(master, values[sent]+b"\n")
+                                    sent += 1
+                                    output.clear()
+                        assert sent == len(values) and proc.returncode==0,output
                     finally:
                         if proc.poll() is None:
                             proc.kill()
@@ -74,7 +80,8 @@ def check(binary, root):
         setup()
         assert not cli.exists() and not ledger.parent.exists()
         setup("--apply")
-        assert "No supported hooks selected" in run(cli, "doctor", "--setup")
+        empty = run(cli, "doctor", "--setup")
+        assert "No client configured" in empty and "No supported hooks selected" in empty
         assert not config.parent.exists() and not plugin.exists()
         run("git", "init", "-q")
         assert "first commit" in run(cli, "predict", "--stats", "--json", code=2)
@@ -103,7 +110,9 @@ def check(binary, root):
         plugin.symlink_to(config.parent)
         setup("--apply", code=1)
         plugin.unlink()
-        setup("--apply")
+        answer(b"", account=True)
+        assert config.read_text() == prior and not claude.exists() and ledger.read_bytes() == original
+        answer(b"yes", b"n", account=True)
         state = json.loads(config.read_text())
         assert state["custom"] == "Résumé" and state["hooks"]["Stop"][0]["command"] == "echo keep"
         assert len(state["hooks"]["Stop"]) == 2 and (plugin / "plugin.json").is_file()
@@ -136,13 +145,40 @@ def check(binary, root):
         shutil.copy2(native, replacement)
         os.replace(replacement, native)
         assert "Already current" in setup("--apply")
-        original = ledger.read_bytes()
         installed = config.read_bytes()
+        # A restored dotfile is not proof of ownership. Never delete its launcher.
+        original = ledger.read_bytes()
+        ledger.unlink()
+        run(cli, "doctor", "--setup", code=1)
+        setup("--remove", "--apply", code=1)
+        assert cli.exists() and config.read_bytes() == installed and not ledger.exists()
+        ledger.write_bytes(original)
+        ledger.chmod(0o600)
+        # Changing unrelated preferences is safe. Edited groups remain unresolved.
+        settings = json.loads(claude.read_text())
+        settings["theme"] = "dark"
+        settings["hooks"]["Other"] = [{"command": "echo unrelated"}]
+        claude.write_text(json.dumps(settings))
+        run(cli, "doctor", "--setup")
+        setup("--apply")
+        assert json.loads(claude.read_text()) == settings
+        setup("--remove", "--apply")
+        assert json.loads(claude.read_text()) == {"theme":"dark","hooks":{"Other":[{"command":"echo unrelated"}]}}
+        claude.unlink()
+        config.write_bytes(installed)
+        setup("--apply", code=1)
+        assert not cli.exists() and config.read_bytes() == installed
+        config.write_text(prior)
+        setup("--apply")
+        original = ledger.read_bytes()
         config.write_text("{}")
         setup("--remove", "--apply", code=1)
         setup("--apply", code=1)
         run(cli, "doctor", "--setup", code=1)
-        assert ledger.read_bytes() == original and cli.exists() and config.read_text() == "{}"
+        assert cli.exists() and config.read_text() == "{}" and not claude.exists() and not (plugin/"plugin.json").exists()
+        retained = json.loads(ledger.read_text())
+        expected = [r for r in json.loads(original) if r["file"] == str(cli) or Path(r["file"]).is_relative_to(config.parent)]
+        assert sorted(retained, key=lambda r:r["file"]) == sorted(expected, key=lambda r:r["file"])
         config.write_bytes(installed)
         setup("--remove")
         assert config.read_bytes() == installed

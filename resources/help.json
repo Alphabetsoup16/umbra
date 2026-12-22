@@ -638,7 +638,7 @@
       "summary": "Preview, connect or remove account-wide agent hooks",
       "usage": "umbra setup [--managed | --remove] [--apply]",
       "details": [
-        "Interactive --apply offers managed mode for the current Git project and linked worktrees. --managed selects it explicitly. Changing mode enables claim checks and clears test approvals. Existing managed or disabled projects are preserved.",
+        "Interactive --apply confirms listed account changes first. Enter cancels those changes. A separate question offers managed mode for the current Git project and linked worktrees. --managed selects it explicitly. Changing mode enables claim checks and clears test approvals. Existing managed or disabled projects are preserved.",
         "Preview is read-only. Review every client before using --apply. Run umbra doctor --setup to check installed files, then umbra status in a project to verify activity."
       ]
     }

@@ -90,8 +90,8 @@ pub fn report(
         let mut stmt=tx.prepare("SELECT s.host,s.tree,s.state,s.seen,s.base,l.gen IS NOT NULL
           FROM sessions s LEFT JOIN leases l ON l.project=s.project AND l.tree=s.tree AND l.owner=s.owner
           WHERE s.project=? AND (s.seen>? OR l.gen IS NOT NULL)
-          ORDER BY (l.gen IS NOT NULL) DESC,(s.tree=?) DESC,s.seen DESC LIMIT 32")?;
-        let mut rows = stmt.query(params![project, at - 86400., tree])?;
+          ORDER BY (l.gen IS NOT NULL) DESC,(s.tree=?) DESC,s.seen DESC LIMIT ?")?;
+        let mut rows = stmt.query(params![project, at - 86400., tree, SESSION_LIMIT as i64])?;
         while let Some(row) = rows.next()? {
             let host: String = row.get(0)?;
             let checkout: String = row.get(1)?;
@@ -244,7 +244,11 @@ fn print_clients(help: &Value) {
                 signals["tool"] == true,
             )
         };
-        println!("  {client} · {observed}");
+        println!(
+            "  {client} · {observed} · requests {} · tool events {}",
+            signals["requests"].as_u64().unwrap_or(0),
+            signals["tools"].as_u64().unwrap_or(0)
+        );
         if client == "hermes" {
             println!("    Pattern hints unavailable · only attributed Umbra tools count");
         }
@@ -268,32 +272,35 @@ fn print_clients(help: &Value) {
             Some("unsupported") => "no hint for this action",
             _ => "gathering evidence",
         };
-        if g["scored"] == 0 {
-            println!("  {host} · {goal} · waiting for the first comparison");
-        } else {
-            println!(
-                "  {host} · {goal} · scored {} · active days {} · {reason}",
-                g["scored"], g["active_days"]
-            );
-        }
+        println!(
+            "  {host} · {goal} · {} comparable outcomes from {} requests · {} active days · {reason}",
+            g["scored"], g["requests"], g["active_days"]
+        );
         if g["state"] == "learning" {
             minimum = Some(g);
         }
     }
     if let Some(g) = minimum {
         println!(
-            "  Per pattern · at least {} comparisons across {} days, then quality checks",
+            "  Per pattern · {} comparisons across {} days in the last week, then quality checks\n  The first result sets a baseline. Simultaneous, overlapping and excess results (over 16 per day) do not count.",
             g["required"], g["required_days"]
         );
     }
 }
 
+const SESSION_LIMIT: usize = 32;
+
 pub fn print_status(reply: &Value) {
     let field = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let sessions = reply["activity"].as_array().map_or(0, Vec::len);
     println!(
-        "Umbra {} · recent sessions {}",
+        "Umbra {} · recent sessions {sessions}{}",
         field(&reply["mode"]),
-        reply["activity"].as_array().map_or(0, Vec::len)
+        if sessions == SESSION_LIMIT {
+            " (display limit)"
+        } else {
+            ""
+        }
     );
     let help = &reply["assistance"];
     if let Some(state) = help["state"].as_str() {
@@ -358,7 +365,21 @@ pub fn print_status(reply: &Value) {
             field(&reply["checkpoint"]["next"])
         )
     }
+    let mut idle = std::collections::BTreeMap::new();
     for row in reply["activity"].as_array().into_iter().flatten() {
+        if row["writer"] != true && row["state"] == "idle" {
+            *idle
+                .entry((
+                    field(&row["host"]),
+                    if row["here"] == true {
+                        "here".to_owned()
+                    } else {
+                        field(&row["checkout"])
+                    },
+                ))
+                .or_insert(0usize) += 1;
+            continue;
+        }
         println!(
             "{} {} {} {} {}",
             field(&row["host"]),
@@ -375,6 +396,9 @@ pub fn print_status(reply: &Value) {
             },
             field(&row["base"])
         );
+    }
+    for ((host, checkout), count) in idle {
+        println!("{host} · {checkout} · idle sessions {count}");
     }
     let num = |n: &Value| {
         if n.is_null() {

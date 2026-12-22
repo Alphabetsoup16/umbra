@@ -488,7 +488,7 @@ fn delivery_is_recent_project_local_and_separate_from_blind_scores() -> Result<(
     }
     assert_eq!(
         recent(&db, b"p", 40)?,
-        json!({"codex":{"tool":true},"hermes":{"request":true},"antigravity":{"tool":true}})
+        json!({"codex":{"tool":true,"tools":1},"hermes":{"request":true,"requests":1},"antigravity":{"tool":true,"tools":1}})
     );
     assert_eq!(recent(&db, b"q", 40)?, json!({}));
     assert_eq!(recent(&db, b"p", 42 + 7 * DAY)?, json!({}));
@@ -511,7 +511,7 @@ fn delivery_is_recent_project_local_and_separate_from_blind_scores() -> Result<(
     }
     assert_eq!(
         recent(&db, b"p", 40)?,
-        json!({"codex":{"request":true,"sample_full":true}})
+        json!({"codex":{"request":true,"requests":128,"sample_full":true}})
     );
     Ok(())
 }

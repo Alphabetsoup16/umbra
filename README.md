@@ -4,11 +4,11 @@
 
 When a test fails, will your agent inspect a caller, edit the code or run another check? Umbra learns from the steps it can observe in your Git projects, predicts what comes next and checks its forecast against what happens.
 
-**[v3.4.0](https://github.com/Alphabetsoup16/umbra/releases/tag/v3.4.0) · Apple Silicon macOS · Apache 2.0**
+**[Latest release](https://github.com/Alphabetsoup16/umbra/releases/latest) · Apple Silicon macOS · Apache 2.0**
 
 **Start using Umbra today.** [Find a symbol](#locate-a-symbol-without-connecting-an-agent) immediately. For personalized hints, [connect your agent](#connect-your-agent) and choose managed mode in each trusted project. Once a pattern qualifies, Umbra offers hints automatically. You can check progress at any time with `umbra status`.
 
-**New in 3.4.0** · Setup offers managed mode in the current Git project. You can also [compare decision timing](docs/predict.md#direction-changes) with and without local tool outcomes. These comparisons run in shadow and never change live hints.
+**New in 3.5.0** · Preview which clients will connect, verify your first request and file read, and disconnect without losing unrelated settings.
 
 [Public roadmap](ROADMAP.md) · [First-week feedback](https://github.com/Alphabetsoup16/umbra/issues/new?template=feedback.yml)
 
@@ -64,7 +64,7 @@ umbra --version
 
 If Homebrew reports an **untrusted tap**, review the [formula](https://github.com/Alphabetsoup16/homebrew-tap/blob/main/Formula/umbra.rb). If you trust it, run `brew trust --formula alphabetsoup16/tap/umbra` and repeat the install. This limits trust to Umbra.
 
-Check the formula version before installing. Homebrew can lag behind PyPI. To build version 3.4.0 yourself, use the [source ZIP and checksum](https://github.com/Alphabetsoup16/umbra/releases/tag/v3.4.0). The [Compact model card](MODEL_CARD.md) covers the embedded weights, limits and evaluation. [Shadow comparisons](docs/predict.md#frozen-public-gru) measure predictions without sending experimental suggestions. [Task context replay](docs/predict.md#does-task-context-help) compares personalized rankings with the same model on fresh sessions.
+Check the formula version before installing. Homebrew can lag behind PyPI. To build a published version yourself, use the [source ZIP and checksum](https://github.com/Alphabetsoup16/umbra/releases/latest). The [Compact model card](MODEL_CARD.md) covers the embedded weights, limits and evaluation. [Shadow comparisons](docs/predict.md#frozen-public-gru) measure predictions without sending experimental suggestions. [Task context replay](docs/predict.md#does-task-context-help) compares personalized rankings with the same model on fresh sessions.
 
 ### Upgrade an existing installation
 
@@ -115,7 +115,10 @@ From a trusted Git checkout with at least one commit, preview which clients and 
 umbra setup
 ```
 
-Only if you want hooks for **every listed client**, apply the preview. In a terminal, answer **yes** to enable managed mode for this project and its linked worktrees. Press Enter to keep it advisory.
+Apply only if you want hooks for **every listed client**. In a terminal, setup asks two separate questions when connecting a new client in an advisory checkout.
+
+1. **Apply account-wide changes?** Check the client list. Enter cancels. Answer yes to connect.
+2. **Enable managed mode here?** Answer yes for project coordination and qualified hints. Enter keeps this project advisory while installing the hooks.
 
 ```sh
 umbra setup --apply
@@ -137,7 +140,7 @@ If you connected a client, disconnect before uninstalling with Homebrew. Review 
 
 #### Enable automatic hints in a trusted project
 
-If you answered yes during setup, you’re done. Managed mode enables claim checks and allows qualified hints. Switching from advisory clears existing test approvals. Source sharing and test execution require separate permission.
+If you chose managed mode, you’re done. Managed mode enables claim checks and allows qualified hints. Switching from advisory clears existing test approvals. Source sharing and test execution require separate permission.
 
 Already connected? Run `umbra setup --apply` in another trusted project to get the same choice. In scripts, use `umbra setup --managed` to preview and `umbra setup --managed --apply` to opt in. Setup preserves existing managed approvals and leaves disabled projects off.
 
@@ -145,9 +148,9 @@ New installations already have automatic hints enabled. If status says **shadow*
 
 ### Verify your first session
 
-1. Look for **Already current** in `umbra doctor --setup`. This checks the installed files.
+1. Run `umbra doctor --setup`. Look for your client and **Already current**. If no client is configured, open it once and repeat setup.
 2. Open a trusted Git checkout with a commit in your client. Start a fresh conversation and ask a normal question that requires reading a file.
-3. In the same checkout, run `umbra status` and `umbra predict --summary`. Look for recent activity and your client name. A recorded event is the first sign of success. Accuracy can still be unmeasured.
+3. Run `umbra status` in the same checkout. Find your client and **requests and tools observed**. This confirms activity reached Umbra. You can use it immediately, even while it learns. For a weekly review run `umbra predict --summary`.
 
 If you see zero sessions, check the checkout and [client trust](docs/guide.md#host-integration). If sessions appear but the summary is empty, check for paused collection or an excluded project. The JSON **shadow** label describes the evaluation. Use `umbra status` for the current hint setting. The weekly review separates verified checks, reused results and denied reservations from forecast accuracy. Context offers alone cannot prove savings. [First-week guide](docs/alpha.md)
 
@@ -163,7 +166,7 @@ Use `umbra status` to see what happens next. [Enable hints in your project](#ena
 | Shadow | Forecasts stay local. Use `umbra predict --auto` only if you want qualified hints. |
 | Off | Prediction is paused. Hook and checkpoint settings are separate. |
 
-New Predict stores use automatic mode. Each pattern needs at least 30 scored comparisons across three active days, plus [quality checks](docs/predict.md#automatic-hints). There’s no countdown. When evidence weakens, hints stop.
+New Predict stores use automatic mode. Each pattern needs at least 30 scored comparisons across three active days in a rolling week, plus [quality checks](docs/predict.md#automatic-hints). There’s no countdown. When evidence weakens, hints stop.
 
 > Example · In 32 of 36 similar requests here, the first observed step was code search.
 

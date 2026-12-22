@@ -552,6 +552,9 @@ def main():
         print("Temporary target bytes", sum(p.stat().st_size for p in target.rglob("*") if p.is_file()),
               "binary bytes", binary.stat().st_size)
         integration(binary, lab)
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import package_test
+        package_test.check(binary, lab)
         if args.install:
             publish(binary, Path.home().resolve())
             print("Preview with ~/.local/lib/umbra/umbra-native setup")

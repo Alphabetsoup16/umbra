@@ -13,6 +13,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import native
+import package_test
 import release
 
 TAG = "py3-none-macosx_13_0_arm64"
@@ -63,11 +64,12 @@ separate results for each and no source text in the reply.
 
 Run `umbra setup` to preview the changes for detected clients. Review the scope
 before running `umbra setup --apply` in a trusted Git project with a commit.
-Answer yes to enable managed claims and qualified hints for this project and
+Confirm the listed account changes in a terminal. Enter cancels. At the separate
+project prompt, answer yes for managed claims and qualified hints for this project and
 its linked worktrees. Enter keeps advisory mode. Changing mode clears test
 approvals. Scripts can opt in with `umbra setup --apply --managed`.
-Check the connection with
-`umbra doctor --setup`, then start a fresh agent session.
+Check installed files with `umbra doctor --setup`. In a fresh trusted agent
+session, ask about a file and verify requests and tools with `umbra status`.
 
 - **Predict locally.** In a Git project, use `umbra predict --shadow` to keep
   learning silent across managed projects in this data home.
@@ -148,6 +150,7 @@ def smoke(wheel, version, home):
     run(*install)
     if launcher.exists() or run(cli,"--version") != "umbra "+version:
         raise ValueError("Unexpected install state")
+    package_test.check(cli, home)
     wrong = home/"unexpected"
     shutil.copy(cli,wrong)
     run(wrong,"setup","--apply",reject=True)

@@ -1057,6 +1057,7 @@ test("setup discovers custom clients and configured Hermes profiles without gran
   const preview=run("setup");
   assert.equal(preview.status,0,preview.stderr);
   assert.match(preview.stdout,/existing host integration/);
+  assert.match(preview.stdout,/unavailable checkout for alias sample/);
   assert.match(preview.stdout,/First setup/);
   assert.match(preview.stdout,/hermes · enable hermes-umbra/);
   assert.doesNotMatch(preview.stdout,/antigravity · enable/);

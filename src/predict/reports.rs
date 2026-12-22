@@ -204,8 +204,14 @@ pub(super) fn recent(db: &Connection, project: &[u8], at: i64) -> Result<V> {
             continue;
         }
         match row.get_ref(1)?.as_str_or_null()? {
-            Some("request") => recent[host]["request"] = json!(true),
-            Some("tool") => recent[host]["tool"] = json!(true),
+            Some("request") => {
+                recent[host]["request"] = json!(true);
+                add(&mut recent[host], "requests", 1)
+            }
+            Some("tool") => {
+                recent[host]["tool"] = json!(true);
+                add(&mut recent[host], "tools", 1)
+            }
             _ => {}
         }
     }
