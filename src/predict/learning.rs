@@ -792,6 +792,18 @@ pub(crate) fn reuse(
     if passed + failed == 0 {
         return Ok(());
     }
+    counter(home, scope, &format!("reuse:{host}"), passed, failed)
+}
+
+// Only a concrete reservation denial qualifies. Never persist the denied path or reason.
+pub(crate) fn denied(home: &Path, user: &Path, policy: &str, scope: &Scope) -> Result<()> {
+    if crate::predict::excluded(home, user, policy, &scope.root) {
+        return Ok(());
+    }
+    counter(home, scope, "reservation:denied", 1, 0)
+}
+
+fn counter(home: &Path, scope: &Scope, key: &str, accepted: i64, rejected: i64) -> Result<()> {
     let mut conn = store::open(home, "predict", store::uid())?;
     let db = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let salt: Option<Vec<u8>> = db
@@ -801,10 +813,10 @@ pub(crate) fn reuse(
         bucket(
             &db,
             &token(&salt, &[&scope.project])?,
-            &format!("reuse:{host}"),
+            key,
             store::now()? as i64,
-            passed,
-            failed,
+            accepted,
+            rejected,
         )?;
     }
     db.commit()?;

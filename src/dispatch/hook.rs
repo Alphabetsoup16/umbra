@@ -26,7 +26,7 @@ pub(super) fn handle(
         return Ok(0);
     };
     if event == "PreToolUse" {
-        let reply = hooks::pre(store, host, &payload).unwrap_or_else(|_| {
+        let reply = hooks::pre(store, home, policy, host, &payload).unwrap_or_else(|_| {
             hooks::decision(
                 ag,
                 Some("Cannot safely claim these paths. Verify the checkout and file types."),

@@ -322,6 +322,9 @@ impl Event<'_> {
         }
         self.remember(&tx, &s, &owner, &data, &hints, at)?;
         tx.commit()?;
+        if blocked.is_some() {
+            let _ = crate::predict::learning::denied(home, user, policy, &s);
+        }
         if name != "PreToolUse"
             && let Ok(Some(hint)) = crate::predict::learning::observe(
                 home,

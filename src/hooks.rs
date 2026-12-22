@@ -16,7 +16,7 @@ pub fn decision(ag: bool, reason: Option<&str>) -> Value {
         _ => json!({}),
     }
 }
-pub fn pre(home: &Path, host: &str, v: &Value) -> Result<Value> {
+pub fn pre(home: &Path, user: &Path, policy: &str, host: &str, v: &Value) -> Result<Value> {
     let ag = host == "antigravity";
     let session = v[if ag { "conversationId" } else { "session_id" }]
         .as_str()
@@ -84,6 +84,8 @@ pub fn pre(home: &Path, host: &str, v: &Value) -> Result<Value> {
     for (s, keys, clean) in plans {
         let (reason, overlap) = crate::writer::reserve(&tx, &s, host, &owner, &keys, clean)?;
         if reason.is_some() {
+            drop(tx);
+            let _ = crate::predict::learning::denied(home, user, policy, &s);
             return Ok(decision(ag, reason));
         }
         overlaps |= overlap > 0;

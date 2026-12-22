@@ -149,9 +149,19 @@ fn delayed_links_and_batch_delivery_use_an_isolated_home() -> Result<()> {
        {"id":3,"source":"executed","state":"failed","exit":1,"profile":"node"},
        {"id":4,"source":"observed","state":"passed","exit":0,"tests":0,"skipped":0,"profile":"go"}]});
     for mode in ["off", "test"] {
+        denied(&home, &home, mode, &scope)?;
         reuse(&home, &home, mode, &scope, "codex", &mixed)?;
     }
     db.execute("UPDATE meta SET paused=1", [])?;
+    denied(&home, &home, "test", &scope)?;
+    assert_eq!(
+        db.query_row(
+            "SELECT sum(accepted) FROM delivery WHERE host='reservation:denied'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        1
+    );
     reuse(&home, &home, "test", &scope, "codex", &good)?;
     db.execute("UPDATE meta SET paused=0", [])?;
     assert_eq!(

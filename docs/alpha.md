@@ -17,7 +17,11 @@ Does the same predictor do better with a person’s permitted local history than
 
 ## Your local report
 
-In the Git project you used, run `umbra predict --summary`. The command prints a rolling seven-day summary and sends nothing. Add `--json` for the same information in a structured format. In 3.1 the weekly review counts eligible requests and tool events separately. Source offers include exposed requests outside the blind sample and cannot prove use or savings. The JSON field `mode` still identifies the shadow evaluation. Check `umbra status` for live hint readiness. A single session can confirm delivery before there is enough evidence to score a forecast.
+In the Git project you used, run `umbra predict --summary`. The command prints a rolling seven-day summary and sends nothing. Add `--json` for the same information in a structured format. The weekly review counts eligible requests and tool events separately. Source offers include exposed requests outside the blind sample and cannot prove use or savings. The JSON field `mode` still identifies the shadow evaluation. Check `umbra status` for live hint readiness. A single session can confirm delivery before there is enough evidence to score a forecast.
+
+The first line of counts separates reused test results from denied edit reservations. These are retained counters for the current UTC hour and the preceding 167 hours. Reuse counts a completed result received by a follower. A denial counts a hook or event reservation refused by the writer guard. Retries can count again. Neither proves time saved or a conflict prevented. Older versions did not count denials.
+
+Per client, verified checks count only eligible runner outcomes. Issued forecasts can exceed graded ones when there is no matching opportunity within 30 seconds. A recurring change is the most frequent switch between known operations within 30 seconds, seen at least three times across two or more sessions. The learning note identifies the first unmet evidence requirement.
 
 The summary shows the CLI version, eligible and excluded counts, and per-client collection status, events, contributing sessions, graded next actions, hits, accuracy, strongest simple baseline and coverage. Zero graded forecasts means accuracy is unknown. Zero hits on graded forecasts means none matched. An unavailable summary can mean collection is paused or this checkout is excluded. Check installation separately with `umbra doctor --setup`.
 

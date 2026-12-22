@@ -87,6 +87,10 @@ fn stats(db: &Connection, project: &[u8], at: i64) -> Result<V> {
                 r.get::<_, i64>(1)?,
                 r.get::<_, i64>(2)?,
             );
+            if host == "reservation:denied" {
+                result["denied_reservations"] = json!(ok);
+                continue;
+            }
             if let Some(agent) = host.strip_prefix("reuse:") {
                 result["shared_reuse"][agent] = json!({"passed":ok,"failed":no,"joined":ok+no});
                 continue;
@@ -248,7 +252,7 @@ struct Episode {
 
 fn snapshot(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<(V, Vec<Episode>)> {
     let tx = db.unchecked_transaction()?;
-    let mut out = if view == "--stats" {
+    let mut out = if matches!(view, "--stats" | "--summary") {
         stats(&tx, project, at)?
     } else {
         json!({})
@@ -654,12 +658,60 @@ fn next_score(seq: &Series) -> V {
     timelines::score(seq, name, steps, seconds, target, "forecast")
 }
 
+fn checked(seq: &Series) -> V {
+    let (mut passed, mut failed) = (0, 0);
+    for e in &seq.events {
+        if e["origin"] == "runner" && e["action"] == "check" {
+            match s(&e["outcome"]) {
+                "passed" => passed += 1,
+                "failed" => failed += 1,
+                _ => {}
+            }
+        }
+    }
+    json!({"passed":passed,"failed":failed})
+}
+
+// A frequent change of operation, never a claim that the transition helped.
+fn recurring(seq: &Series) -> V {
+    use crate::predict::learning::TOOLS;
+    let mut pairs = std::collections::BTreeMap::new();
+    for (i, e) in seq.events.iter().enumerate() {
+        let Some(next) = seq.next(i, 1).next() else {
+            continue;
+        };
+        let (a, b) = (s(&e["action"]), s(&next["action"]));
+        if a != b
+            && TOOLS.contains(&a)
+            && TOOLS.contains(&b)
+            && !session(e).is_empty()
+            && (0..=NEXT.2).contains(&(n(&next["at"]) - n(&e["at"])))
+        {
+            let (count, first, multiple) = pairs.entry((a, b)).or_insert((0, session(e), false));
+            *count += 1;
+            *multiple |= *first != session(e);
+        }
+    }
+    pairs
+        .into_iter()
+        .filter(|(_, (n, _, many))| *many && *n >= 3)
+        .max_by_key(|(_, v)| v.0)
+        .map(|((a, b), (count, _, _))| json!({"from":a,"to":b,"count":count}))
+        .unwrap_or_default()
+}
+
 // Construct a fresh allowlist. Never forward raw host names, error messages or
 // arbitrary nested fields from the store into a potentially shared summary.
 fn summary(out: &V, events: &[V]) -> V {
     let mut result = json!({"version":env!("CARGO_PKG_VERSION"),"mode":"shadow",
         "window_days":out["window_days"],"eligible_events":out["eligible_events"],
         "excluded_events":out["excluded_events"],"by_host":{},"automatic_promotion":false});
+    let reused: i64 = HOSTS
+        .into_iter()
+        .chain(["human"])
+        .map(|host| n(&out["shared_reuse"][host]["joined"]))
+        .sum();
+    result["coordination"] = json!({"shared_results":reused,"denied_reservations":n(&out["denied_reservations"]),"hour_buckets":168});
     for host in HOSTS {
         let c = &out["collection"][host];
         if c.is_null() {
@@ -673,6 +725,8 @@ fn summary(out: &V, events: &[V]) -> V {
             .reduce(f64::max);
         result["by_host"][host] = json!({
             "events":seq.events.len(),"collection":c["coverage"],
+            "issued":score["issued"],"recurring":recurring(&seq),"learning":score["missing"],
+            "checks":checked(&seq),
             "requests":n(&c["request"]),"tools":n(&c["tool"]),
             "source_offers":n(&c["source_context"]["offered"]),
             "sessions":score["sessions"],"graded":score["evaluated"],"hits":score["hits"],
@@ -708,6 +762,11 @@ pub(crate) fn summary_text(v: &V) -> String {
         v["eligible_events"],
         v["excluded_events"]
     );
+    let _ = writeln!(
+        text,
+        "Shared results reused {} · reservations denied {} (retained hourly counts)",
+        v["coordination"]["shared_results"], v["coordination"]["denied_reservations"]
+    );
     for host in HOSTS {
         let h = &v["by_host"][host];
         if h.is_null() {
@@ -727,6 +786,33 @@ pub(crate) fn summary_text(v: &V) -> String {
             "{host} · {detail}\n  Eligible requests {} · tool events {} · graded sessions {}",
             h["requests"], h["tools"], h["sessions"]
         );
+        let _ = writeln!(
+            text,
+            "  Forecasts issued {} · verified checks {} passed, {} failed",
+            h["issued"], h["checks"]["passed"], h["checks"]["failed"]
+        );
+        let pattern = &h["recurring"];
+        if !pattern.is_null() {
+            let _ = writeln!(
+                text,
+                "  Recurring change · {} → {} ({} times)",
+                s(&pattern["from"]),
+                s(&pattern["to"]),
+                pattern["count"]
+            );
+        }
+        if let Some(reason) = list(&h["learning"]).first() {
+            let need = match s(reason) {
+                "events" => "more eligible events",
+                "scored" => "more graded forecasts",
+                "sessions" => "more independent sessions",
+                "coverage" => "broader forecast coverage",
+                "accuracy" => "more correct forecasts",
+                "lead_time" => "more lead time",
+                _ => "a consistent advantage over simple baselines",
+            };
+            let _ = writeln!(text, "  Still learning · needs {need}");
+        }
         if n(&h["source_offers"]) > 0 {
             let _ = writeln!(
                 text,

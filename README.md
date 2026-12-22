@@ -4,7 +4,7 @@
 
 When a test fails, will your agent inspect a caller, edit the code or run another check? Umbra learns from the steps it can observe in your Git projects, predicts what comes next and checks its forecast against what happens.
 
-**[v3.1.1](https://github.com/Alphabetsoup16/umbra/releases/tag/v3.1.1) · Apple Silicon macOS · Apache 2.0**
+**[v3.2.0](https://github.com/Alphabetsoup16/umbra/releases/tag/v3.2.0) · Apple Silicon macOS · Apache 2.0**
 
 **New in 3.1** · Setup now explains what to do for each detected client. Run `umbra status` after a real task to see recorded activity and hint progress.
 
@@ -66,7 +66,7 @@ umbra --version
 
 If Homebrew reports an **untrusted tap**, review the [formula](https://github.com/Alphabetsoup16/homebrew-tap/blob/main/Formula/umbra.rb). If you trust it, run `brew trust --formula alphabetsoup16/tap/umbra` and repeat the install. This limits trust to Umbra.
 
-Check the formula version before installing. Homebrew can lag behind PyPI. To build version 3.1.1 yourself, use the [source ZIP and checksum](https://github.com/Alphabetsoup16/umbra/releases/tag/v3.1.1). The [Compact model card](MODEL_CARD.md) covers the embedded weights, limits and evaluation. [Shadow comparisons](docs/predict.md#frozen-public-gru) measure predictions without sending experimental suggestions.
+Check the formula version before installing. Homebrew can lag behind PyPI. To build version 3.2.0 yourself, use the [source ZIP and checksum](https://github.com/Alphabetsoup16/umbra/releases/tag/v3.2.0). The [Compact model card](MODEL_CARD.md) covers the embedded weights, limits and evaluation. [Shadow comparisons](docs/predict.md#frozen-public-gru) measure predictions without sending experimental suggestions.
 
 ### Upgrade an existing installation
 
@@ -143,7 +143,7 @@ If you connected a client, disconnect before uninstalling with Homebrew. Review 
 2. Open a trusted Git checkout with a commit in your client. Start a fresh conversation and ask a normal question that requires reading a file.
 3. In the same checkout, run `umbra status` and `umbra predict --summary`. Look for recent activity and your client name. A recorded event is the first sign of success. Accuracy can still be unmeasured.
 
-If you see zero sessions, check the checkout and [client trust](docs/guide.md#host-integration). If sessions appear but the summary is empty, check for paused collection or an excluded project. The 3.0 summary’s **shadow** label describes the evaluation. Use `umbra status` for the current hint setting. The 3.1 weekly review labels the evaluation separately and counts context offers without claiming savings. [First-week guide](docs/alpha.md)
+If you see zero sessions, check the checkout and [client trust](docs/guide.md#host-integration). If sessions appear but the summary is empty, check for paused collection or an excluded project. The JSON **shadow** label describes the evaluation. Use `umbra status` for the current hint setting. The weekly review separates verified checks, reused results and denied reservations from forecast accuracy. Context offers alone cannot prove savings. [First-week guide](docs/alpha.md)
 
 ### Let Umbra learn
 

@@ -532,3 +532,58 @@ fn weekly_context_offers_do_not_claim_savings() -> Result<()> {
     assert!(summary_text(&r).contains("savings unverified"));
     Ok(())
 }
+
+#[test]
+fn weekly_evidence_is_scoped_bounded_and_separate_from_forecasts() -> Result<()> {
+    let db = isolated_store()?;
+    db.execute_batch("CREATE TABLE delivery(project BLOB,host TEXT,hour INTEGER,accepted INTEGER,rejected INTEGER)")?;
+    for (project, host, hour) in [
+        (b"p", "reuse:human", 1),
+        (b"p", "reuse:codex", 168),
+        (b"p", "reuse:PRIVATE", 168),
+        (b"q", "reuse:codex", 168),
+        (b"p", "reuse:codex", 0),
+        (b"p", "reservation:denied", 168),
+    ] {
+        db.execute(
+            "INSERT INTO delivery VALUES(?,?,?,1,0)",
+            params![project, host, hour],
+        )?;
+    }
+    for i in 1..=3 {
+        for action in ["search", "inspect"] {
+            insert(
+                &db,
+                "codex",
+                i,
+                json!({"action":action,"sid":i.to_string(),"origin":"tool","assigned":true}),
+                false,
+            )?;
+        }
+        let r = report(&db, b"p", 168 * 3600, "--summary")?;
+        assert_eq!(r["by_host"]["codex"]["recurring"].is_object(), i == 3);
+    }
+    for (origin, exposed) in [("runner", false), ("runner", true), ("tool", false)] {
+        insert(
+            &db,
+            "codex",
+            8,
+            json!({"action":"check","sid":"a","origin":origin,"assigned":true}),
+            exposed,
+        )?;
+    }
+    db.execute(
+        "UPDATE episodes SET outcome='passed' WHERE action='check'",
+        [],
+    )?;
+    let r = report(&db, b"p", 168 * 3600, "--summary")?;
+    assert_eq!(r["coordination"]["shared_results"], 2);
+    assert_eq!(r["coordination"]["denied_reservations"], 1);
+    let h = &r["by_host"]["codex"];
+    assert_eq!(h["checks"], json!({"passed":1,"failed":0}));
+    assert_eq!(h["issued"], 0);
+    assert_eq!(h["recurring"]["count"], 3);
+    assert!(summary_text(&r).contains("search → inspect"));
+    assert!(!r.to_string().contains("PRIVATE"));
+    Ok(())
+}
