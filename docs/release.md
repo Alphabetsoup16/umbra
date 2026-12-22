@@ -4,16 +4,15 @@
 
 Umbra targets Apple Silicon Macs with Git. Keep candidates local until the owner approves the exact artifacts. Developers building a package need Node 22.13+, Python 3.11+ with SQLite, stable Rust with rustfmt and Clippy, and Apple command line tools. Optional adapters and test runners have additional dependencies. Only importing legacy history requires the DuckDB CLI. No account, agent, managed runner or model is required for the navigation example.
 
-## Version 1 compatibility
+## CLI compatibility
 
-Version 1 covers the documented commands, installation paths and existing single-symbol JSON fields. Additional JSON fields may appear. Use the command exit status and named fields instead of parsing terminal formatting. Experimental replay metrics and model weights can change as the evaluation improves. Run `umbra doctor --setup` after upgrading. Review any changes to the installed executable before renewing shared test approvals.
+When upgrading, verify the documented commands, installation paths and existing single-symbol JSON fields. Additional JSON fields may appear. Use the command exit status and named fields instead of parsing terminal formatting. Experimental replay metrics and model weights can change as the evaluation improves. Run `umbra doctor --setup` after upgrading. Review any changes to the installed executable before renewing shared test approvals.
 
-## What was checked
+## Source review
 
-- The preparation audit enumerated local branch, remote-tracking, tag and checkpoint histories separately. A pattern scan of reachable file contents and commit messages found personal paths in earlier versions. Checkpoint refs contain private work. Commit identities also deserve separate review. Do not publish this Git database or mirror its refs.
-- Current-tree matches included synthetic redaction data, placeholder paths and addresses, and a pinned package URL. Pattern checks can miss secrets, ownership issues and unsafe examples. Review the proposed file list and bytes independently before any release.
-- The [Apache license](../LICENSE) and [third-party notices](../THIRD_PARTY_NOTICES.md) are present. The standalone Hermes adapter remains optional. Review attribution, bundled text, any redistribution terms and the security contact before opening the repository.
-- A synthetic home and a separate Git checkout exercise the first-run commands and test suite without private configuration. Installer tests cover absent clients, adding clients later, changed files, existing hooks, repeat installation and rollback. This is weaker than a new OS account and real clients.
+- Review the release tree, author metadata, examples and issue forms for private data. Keep internal development history, model training artifacts and checkpoint refs out of the public repository.
+- Check the [license](../LICENSE), [third-party notices](../THIRD_PARTY_NOTICES.md), model redistribution terms and [disclosure route](../SECURITY.md#report-privately).
+- Exercise installation in a disposable home with missing clients, existing hooks and earlier versions. Verify upgrades, rollback and removal. Repeat on a separate account to catch dependencies on the developer's machine.
 
 ## Before inviting anyone
 
@@ -77,7 +76,7 @@ For manual upgrades, pause clients, preserve the last verified binary, install t
 
 ## Public release decision
 
-Start a new repository from the independently reviewed source export. Keep its Git history separate. Confirm redistribution terms, a private reporting route with a successful harmless test, and owner approval of the exact artifacts. Record a clean-account run, an actual upgrade and rollback, one real event per promoted client, and successful installation from the intended tap. Keep unsupported adapters experimental. Verify silent upgrades and automatic hints in a disposable managed checkout before publication.
+Keep public Git history separate from internal development. Review the source export against the intended public commit. Confirm redistribution terms, a private reporting route with a successful harmless test, and owner approval of the exact artifacts. Record a clean-account run, an actual upgrade and rollback, one real event per promoted client, and successful installation from the intended tap. Keep unsupported adapters experimental. Verify silent upgrades and automatic hints in a disposable managed checkout before publication.
 
 ### Repository settings for the clean export
 

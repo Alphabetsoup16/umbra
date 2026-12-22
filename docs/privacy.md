@@ -31,7 +31,7 @@ A local CLI cannot control what another agent sends to its provider. Context ret
 | Git checkpoints | New snapshots use random ref names, fixed messages and a generic Git identity. Trees may retain tracked and nonignored untracked contents. Parent history, file content and timestamps can still identify people. Avoid mirror pushes. [Review and prune](guide.md#history-and-recovery) per repository. Removing refs does not immediately erase Git objects or backups. |
 | Coordination and lessons | Local claims, receipts, grants and lessons have separate lifecycles. Review the [operator guide](guide.md#storage-and-privacy). |
 
-Predict computes forecasts without a remote model or network calls. Automatic assistance can add a category and aggregate counts to a managed agent conversation. That client may send them to its provider. Hints contain no paths, code or prompt text. Run `umbra predict --shadow` before connecting to keep forecasts silent. Explicit public paper searches and dependency advisory requests can send query terms or package information. Do not submit private names. Redaction is best effort.
+Predict computes forecasts without a remote model or network calls. Automatic assistance can add a category and aggregate counts to a managed agent conversation. That client may send them to its provider. Hints contain no paths, code or prompt text. Run `umbra predict --shadow` before connecting to keep forecasts silent. Switching to shadow or off also revokes source grants across this Umbra home. Explicit public paper searches and dependency advisory requests can send query terms or package information. Do not submit private names. Redaction is best effort.
 
 ## Older checkpoints
 

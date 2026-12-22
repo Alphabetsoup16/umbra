@@ -6,7 +6,7 @@ When a test fails, will your agent inspect a caller, edit the code or run anothe
 
 **[v3.0.0](https://github.com/Alphabetsoup16/umbra/releases/tag/v3.0.0) · Apple Silicon macOS · Apache 2.0**
 
-**New in 3.0** · When you name a function, Umbra can now check which helpers would fit alongside it. [See how often it finds the right code](docs/predict.md#helper-selection). These experiments stay local. [Source sharing](docs/predict.md#source-context) remains off by default.
+**New in 3.0** · In managed projects with source context enabled, Umbra can evaluate which helpers a named function needs. [See how often it finds the right code](docs/predict.md#helper-selection). Helper excerpts stay local. [Source sharing](docs/predict.md#source-context) remains off by default.
 
 Predict learns locally. In managed projects, it can share a short hint with your agent when a pattern consistently beats simpler guesses. It never runs a command or grants permission.
 
@@ -37,6 +37,8 @@ Umbra keeps these observations separate. It can also stay silent when the eviden
 
 ## Try it
 
+**First visit?** Pick one installer below. Run `umbra demo` to see a match, then `umbra demo --edit` to see a miss. Both use invented data. For a real result today, [locate a function in your project](#locate-a-symbol-without-connecting-an-agent). To try learning, [connect your agent](#connect-your-agent) and [check the first session](#verify-your-first-session).
+
 ### Install from PyPI
 
 The [umbra-cli wheel](https://pypi.org/project/umbra-cli/) contains the native executable for Apple Silicon Macs running macOS 13 or later. Use an arm64 Python and Git. Choose one installation method. Neither installer connects agents automatically.
@@ -49,7 +51,7 @@ umbra --version
 umbra demo
 ```
 
-The demo uses synthetic data. In a Git project, try `umbra symbol parseInvoice validateInvoice --json` with names from your code. [One scan can locate up to eight symbols](docs/guide.md#code-navigation). See [upgrades and removal](docs/release.md#python-installation).
+In a new terminal, reactivate with `source "$HOME/.local/share/umbra-cli/bin/activate"` or use `~/.local/share/umbra-cli/bin/umbra` directly. Agent hooks keep working after deactivation. [Upgrade or remove the Python installation](docs/release.md#python-installation).
 
 ### Install with Homebrew
 
@@ -133,15 +135,25 @@ If you connected a client, disconnect before uninstalling with Homebrew. Review 
 
 [Replay a three-agent handoff](docs/demo.md) in a disposable repository.
 
+### Verify your first session
+
+1. Look for **Already current** in `umbra doctor --setup`. This checks the installed files.
+2. Open a trusted Git checkout with a commit in your client. Start a fresh conversation and ask a normal question that requires reading a file.
+3. In the same checkout, run `umbra status` and `umbra predict --summary`. Look for recent activity and your client name. A recorded event is the first sign of success. Accuracy can still be unmeasured.
+
+If you see zero sessions, check the checkout and [client trust](docs/guide.md#host-integration). If sessions appear but the summary is empty, check for paused collection or an excluded project. The summary's **shadow** label describes the evaluation. For the current hint setting, see `assistance.state` in `umbra predict --stats`. [First-week guide](docs/alpha.md)
+
 ### Let Umbra learn
 
-New projects start in advisory mode. In a project where you want [managed coordination](docs/guide.md#coordination), run `umbra mode managed`. This also enables claim checks. It does not authorize tests.
+New projects start in advisory mode. In a project where you want [managed coordination](docs/guide.md#coordination), run `umbra mode managed`. This also enables claim checks. Changing project mode clears existing test trust. It never authorizes tests.
 
-| What you see in `umbra status` | What happens |
+| Hint state | What happens |
 | --- | --- |
+| Advisory | The project can record activity. Automatic hints require managed mode. |
 | Learning | Umbra scores first steps across real requests. One long conversation can count. |
 | Assisting | A reliable pattern can add a brief hint when the next similar request arrives. |
-| Shadow | Forecasts stay local. Run `umbra predict --auto` to enable automatic hints after upgrading. |
+| Shadow | Forecasts stay local. Use `umbra predict --auto` only if you want qualified hints. |
+| Off | Prediction is paused. Hook and checkpoint settings are separate. |
 
 New Predict stores use automatic mode. Each pattern needs at least 30 scored comparisons across three active days, plus [quality checks](docs/predict.md#automatic-hints). There’s no countdown. When evidence weakens, hints stop.
 
@@ -156,7 +168,7 @@ umbra predict --stats
 umbra predict --readiness
 ```
 
-For a seven-day overview, use `umbra predict --summary` with v0.15.0 or later. [See what the summary excludes](docs/alpha.md#your-local-report).
+For a seven-day overview, use `umbra predict --summary`. [See what the summary excludes](docs/alpha.md#your-local-report).
 
 Run `umbra predict --stats --json` to see [how the forecasts compare](docs/predict.md#adaptive-ranking). Under `adaptive`, compare `selected` with `repeat` and `common` on the same actions. Check `change_hits` to see whether Umbra anticipated a switch in activity. Under `different_file`, compare the shortlist with recently edited files. These scores appear as new outcomes arrive.
 

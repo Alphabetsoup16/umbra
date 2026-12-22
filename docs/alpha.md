@@ -12,12 +12,12 @@ Does the same predictor do better with a person’s permitted local history than
 
 1. Use a trusted macOS account and a non-sensitive Git project with a commit. Read the [data boundaries](privacy.md) before deciding whether to install account-wide hooks. If any project is unsuitable, use a separate account or skip hooks.
 2. Follow [setup](../README.md#try-it). Start inside the checkout. Work normally. Keep labs, generated scenarios and scripted replays away from the real store.
-3. Check `umbra predict --stats` for the expected host. If absent, review host permissions and start a new thread. A linked operation may carry context from outside Git but cannot establish who wrote it.
+3. Run `umbra status` and check `umbra predict --summary` for the expected host. If absent, review host permissions and start a new thread. A linked operation may carry context from outside Git but cannot establish who wrote it.
 4. Use the short report after seven days and again seven days later. Keep it private unless you deliberately share it. You may stop at any time. [Pause, forget or disconnect](privacy.md#how-to-leave).
 
 ## Your local report
 
-In the Git project you used, run `umbra predict --summary` with v0.15.0 or later. The command prints a rolling seven-day summary and sends nothing. Add `--json` for the same information in a structured format. For v0.14.0, use `umbra predict --readiness` locally and keep the full report private.
+In the Git project you used, run `umbra predict --summary`. The command prints a rolling seven-day summary and sends nothing. Add `--json` for the same information in a structured format. The shadow label refers to the evaluation. Check `assistance.state` in `umbra predict --stats` to see whether hints are enabled. A single session can confirm delivery before there is enough evidence to score a forecast.
 
 The summary shows the CLI version, eligible and excluded counts, and per-client collection status, events, contributing sessions, graded next actions, hits, accuracy, strongest simple baseline and coverage. Zero graded forecasts means accuracy is unknown. Zero hits on graded forecasts means none matched. An unavailable summary can mean collection is paused or this checkout is excluded. Check installation separately with `umbra doctor --setup`.
 

@@ -6,6 +6,7 @@
 
 | What you have | First step |
 | --- | --- |
+| Apple Silicon with arm64 Python on macOS 13+ | [Install the prebuilt wheel](../README.md#install-from-pypi) |
 | Homebrew on Apple Silicon | [Install from the source formula](../README.md#install-with-homebrew) |
 | A reviewed macOS binary ZIP | [Verify and install the package](release.md#try-the-private-package) |
 | A source checkout | [Build and test the executable](#rust-launcher) |

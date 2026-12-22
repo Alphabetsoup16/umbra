@@ -102,7 +102,7 @@ A leader needs three consecutive agreeing sessions and at least twice the opposi
 
 ## Automatic hints
 
-Run `umbra status` in a project. New Predict stores learn automatically. Earlier stores remain silent until you run `umbra predict --auto`. Projects default to advisory coordination. Hints require [managed mode](guide.md#coordination), which also checks write claims. Choose `umbra predict --shadow` for silent learning or `umbra predict --off` to pause. Neither changes hook permissions.
+Run `umbra status` in a project. New Predict stores learn automatically. Upgrades keep the existing setting. If automatic hints are disabled, `umbra predict --auto` enables them for eligible managed projects in this data home. Projects default to advisory coordination. Hints require [managed mode](guide.md#coordination), which also checks write claims. Choose `umbra predict --shadow` for silent learning or `umbra predict --off` to pause. Neither changes hook permissions.
 
 **What the agent receives.** A fixed sentence gives the observed frequency of code search, file inspection or a Go, Node or Python check. A check hint requires a request for verification. No prompt excerpts, commands, identifiers, code or paths enter the hint. Your client may send it to its provider. Other integration context has [separate privacy implications](privacy.md).
 
@@ -484,7 +484,7 @@ Only new, assigned direct requests count. Paused, excluded and linked observatio
 
 ## Source context
 
-Source context is off by default, including after upgrades. From a trusted
+Source context starts off. Upgrading preserves prior grants and never creates a new one. From a trusted
 managed project, run `umbra predict --context-on` once. Check `umbra status`.
 Ask your connected agent something like “Compare src/fees.ts and src/tax.ts”.
 Use paths relative to the repository root. No special chat command is needed.
