@@ -216,6 +216,10 @@ fn summary_filters_identifiers_and_matches_blind_readiness() -> Result<()> {
         assert_eq!(h[key], reference[key])
     }
     assert_eq!(h["graded"], 2);
+    assert_eq!(h["tools"], 3);
+    assert_eq!(h["requests"], 0);
+    assert!(summary_text(&r).contains("no direct requests"));
+    assert!(!summary_text(&r).contains("· shadow ·"));
     assert_eq!(h["accuracy"], 0.5);
     assert_eq!(r["by_host"]["hermes"]["accuracy"], V::Null);
     assert_eq!(r["by_host"]["hermes"]["coverage"], V::Null);
@@ -461,5 +465,60 @@ fn offers_are_counted_outside_blind_scoring() -> Result<()> {
         stats["collection"]["codex"]["source_context"],
         json!({"offered":5,"unobserved":4,"first_operation":{"inspect":1}})
     );
+    Ok(())
+}
+
+#[test]
+fn delivery_is_recent_project_local_and_separate_from_blind_scores() -> Result<()> {
+    let db = isolated_store()?;
+    for (host, origin, at) in [
+        ("codex", "tool", 20),
+        ("hermes", "request", 22),
+        ("antigravity", "tool", 23),
+        ("unknown-client", "tool", 30),
+        ("claude", "tool", 41),
+    ] {
+        insert(
+            &db,
+            host,
+            at,
+            json!({"origin":origin,"action":"search","assigned":true}),
+            true,
+        )?;
+    }
+    assert_eq!(
+        recent(&db, b"p", 40)?,
+        json!({"codex":{"tool":true},"hermes":{"request":true},"antigravity":{"tool":true}})
+    );
+    assert_eq!(recent(&db, b"q", 40)?, json!({}));
+    assert_eq!(recent(&db, b"p", 42 + 7 * DAY)?, json!({}));
+    assert_eq!(report(&db, b"p", 40, "--summary")?["eligible_events"], 0);
+    for _ in 0..128 {
+        insert(
+            &db,
+            "codex",
+            40,
+            json!({"origin":"request","action":"start"}),
+            false,
+        )?;
+    }
+    assert_eq!(recent(&db, b"p", 40)?, json!({"codex":{"request":true}}));
+    Ok(())
+}
+
+#[test]
+fn weekly_context_offers_do_not_claim_savings() -> Result<()> {
+    let db = isolated_store()?;
+    insert(
+        &db,
+        "codex",
+        5,
+        json!({"assigned":true,"origin":"request","context_sent":true,"sid":"private","action":"start"}),
+        true,
+    )?;
+    let r = report(&db, b"p", 10, "--summary")?;
+    assert_eq!(r["by_host"]["codex"]["source_offers"], 1);
+    assert_eq!(r["by_host"]["codex"]["requests"], 0);
+    assert!(summary_text(&r).contains("savings unverified"));
     Ok(())
 }

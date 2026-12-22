@@ -17,7 +17,7 @@ Does the same predictor do better with a person’s permitted local history than
 
 ## Your local report
 
-In the Git project you used, run `umbra predict --summary`. The command prints a rolling seven-day summary and sends nothing. Add `--json` for the same information in a structured format. The shadow label refers to the evaluation. Check `assistance.state` in `umbra predict --stats` to see whether hints are enabled. A single session can confirm delivery before there is enough evidence to score a forecast.
+In the Git project you used, run `umbra predict --summary`. The command prints a rolling seven-day summary and sends nothing. Add `--json` for the same information in a structured format. In 3.1 the weekly review counts eligible requests and tool events separately. Source offers include exposed requests outside the blind sample and cannot prove use or savings. The JSON field `mode` still identifies the shadow evaluation. Check `umbra status` for live hint readiness. A single session can confirm delivery before there is enough evidence to score a forecast.
 
 The summary shows the CLI version, eligible and excluded counts, and per-client collection status, events, contributing sessions, graded next actions, hits, accuracy, strongest simple baseline and coverage. Zero graded forecasts means accuracy is unknown. Zero hits on graded forecasts means none matched. An unavailable summary can mean collection is paused or this checkout is excluded. Check installation separately with `umbra doctor --setup`.
 

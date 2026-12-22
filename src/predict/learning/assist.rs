@@ -206,7 +206,7 @@ impl History {
         let mut result = json!({});
         for (goal, g) in &self.tracks {
             result[goal] = json!({
-                "state":g.gate(now),"active_days":g.days.len(),"scored":g.scored,"required":MIN,
+                "state":g.gate(now),"active_days":g.days.len(),"scored":g.scored,"required":MIN,"required_days":DAYS,
                 "hits":g.hits,"common_hits":g.common,"repeat_hits":g.repeat,
                 "requests":g.issued,"observed":g.observed,"shown":g.shown,"held":g.held,
                 "held_previewed":g.held_previewed,

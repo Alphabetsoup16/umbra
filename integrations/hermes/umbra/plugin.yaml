@@ -1,5 +1,5 @@
 name: umbra
-version: 3.0.0
+version: 3.1.0
 description: Review local checkpoints, checks and forecasts on demand.
 provides_tools: []
 provides_hooks: []

@@ -181,6 +181,31 @@ fn observed(result: &mut V, host: &str, action: &str, exposed: bool, scores: &V)
     }
 }
 
+// Limit decoding independently of history size. This reports delivery, including
+// exposed events, not the blind sample used to measure forecast quality.
+pub(super) fn recent(db: &Connection, project: &[u8], at: i64) -> Result<V> {
+    let mut q = db.prepare(
+        "SELECT host,json_extract(scores,'$.v3.origin') FROM episodes
+        WHERE project=? AND seen BETWEEN ? AND ? ORDER BY seen DESC,rowid DESC LIMIT 128",
+    )?;
+    let mut rows = q.query(params![project, at - 7 * DAY, at])?;
+    let mut recent = json!({});
+    while let Some(row) = rows.next()? {
+        let Some(host) = row.get_ref(0)?.as_str_or_null()? else {
+            continue;
+        };
+        if !HOSTS.contains(&host) {
+            continue;
+        }
+        match row.get_ref(1)?.as_str_or_null()? {
+            Some("request") => recent[host]["request"] = json!(true),
+            Some("tool") => recent[host]["tool"] = json!(true),
+            _ => {}
+        }
+    }
+    Ok(recent)
+}
+
 fn coverage(c: &mut V) {
     let eligible = n(&c["eligible"]);
     c["excluded"] = json!(n(&c["retained"]) - eligible);
@@ -641,12 +666,25 @@ fn summary(out: &V, events: &[V]) -> V {
             .reduce(f64::max);
         result["by_host"][host] = json!({
             "events":seq.events.len(),"collection":c["coverage"],
+            "requests":n(&c["request"]),"tools":n(&c["tool"]),
+            "source_offers":n(&c["source_context"]["offered"]),
             "sessions":score["sessions"],"graded":score["evaluated"],"hits":score["hits"],
             "accuracy":score["accuracy"],"baseline":best,
             "coverage":rate(n(&score["evaluated"]) as usize,n(&score["opportunities"]) as usize)
         });
     }
     result
+}
+
+pub(crate) fn delivery_label(host: &str, request: bool, tool: bool) -> &'static str {
+    match (request, tool) {
+        (true, true) => "requests and tools observed",
+        (true, false) if host == "hermes" => {
+            "requests only · use an Umbra tool with an approved alias"
+        }
+        (true, false) => "requests only · check tool hooks after a file read",
+        (false, _) => "no direct requests · start a thread in this checkout",
+    }
 }
 
 pub(crate) fn summary_text(v: &V) -> String {
@@ -657,7 +695,7 @@ pub(crate) fn summary_text(v: &V) -> String {
             .unwrap_or_else(|| "unmeasured".into())
     };
     let mut text = format!(
-        "Umbra {} · shadow · {} days\nEligible {} · excluded {}\n",
+        "Umbra {} · weekly review · {} days\nEligible {} · excluded {}\n",
         s(&v["version"]),
         v["window_days"],
         v["eligible_events"],
@@ -668,19 +706,29 @@ pub(crate) fn summary_text(v: &V) -> String {
         if h.is_null() {
             continue;
         }
+        let detail = match s(&h["collection"]) {
+            "no_operation" | "linked_only" | "boundary_only" | "no_request" => {
+                delivery_label(host, n(&h["requests"]) > 0, n(&h["tools"]) > 0)
+            }
+            "runner_only" => "test runner only",
+            "excluded_only" => "no events qualified for scoring",
+            "observed" => "request and operation activity",
+            _ => "delivery unknown",
+        };
         let _ = writeln!(
             text,
-            "{host} · {} · events {} · graded sessions {}",
-            s(&h["collection"]),
-            h["events"],
-            h["sessions"]
+            "{host} · {detail}\n  Eligible requests {} · tool events {} · graded sessions {}",
+            h["requests"], h["tools"], h["sessions"]
         );
-        if h["graded"] == 0 {
+        if n(&h["source_offers"]) > 0 {
             let _ = writeln!(
                 text,
-                "  Accuracy unmeasured · coverage {}",
-                percent(&h["coverage"])
+                "  Source offers {} · savings unverified",
+                h["source_offers"]
             );
+        }
+        if h["graded"] == 0 {
+            text.push_str("  No next actions scored yet.\n");
         } else {
             let _ = writeln!(
                 text,
@@ -694,7 +742,7 @@ pub(crate) fn summary_text(v: &V) -> String {
         }
     }
     if v["eligible_events"] == 0 {
-        text.push_str("No eligible events. Check client trust and hook delivery.\n");
+        text.push_str("No eligible events. Check umbra status, client trust and hook delivery.\n");
     }
     text.push_str("Review before sharing. Small counts may reveal activity. Nothing sent.");
     text

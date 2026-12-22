@@ -273,6 +273,7 @@ enum Template {
     Text(String),
 }
 struct Targets {
+    clients: Vec<&'static str>,
     active: Vec<(PathBuf, Template)>,
     absent: std::collections::BTreeSet<PathBuf>,
 }
@@ -387,6 +388,7 @@ fn hermes(home: &Path, remove: bool, out: &mut Vec<(PathBuf, Template)>) -> Resu
 }
 
 fn targets(home: &Path, remove: bool) -> Result<Targets> {
+    let mut clients = Vec::new();
     let mut absent = std::collections::BTreeSet::new();
     let mut out = Vec::new();
     let exe = std::env::current_exe()?.canonicalize()?;
@@ -442,6 +444,7 @@ fn targets(home: &Path, remove: bool) -> Result<Targets> {
         let present = directory(home, &config, false)?;
         let start = out.len();
         if present && !remove {
+            clients.push(host);
             println!("Detected {host} {}", config.display())
         }
         let ag = host == "antigravity";
@@ -470,7 +473,11 @@ fn targets(home: &Path, remove: bool) -> Result<Targets> {
             absent.extend(out.drain(start..).map(|(path, _)| path));
         }
     }
+    let before_hermes = out.len();
     hermes(home, remove, &mut out)?;
+    if !remove && before_hermes < out.len() {
+        clients.push("hermes");
+    }
     let mut unique = std::collections::BTreeSet::new();
     if out.iter().any(|(p, _)| !unique.insert(p)) {
         return Err("Overlapping client configuration paths".into());
@@ -478,6 +485,7 @@ fn targets(home: &Path, remove: bool) -> Result<Targets> {
     Ok(Targets {
         active: out,
         absent,
+        clients,
     })
 }
 
@@ -519,7 +527,9 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
     let Targets {
         active: targets,
         absent,
+        clients,
     } = targets(home, remove)?;
+    let installed = !prior_records.is_empty();
     let mut records = Vec::with_capacity(prior_records.len());
     let mut missing = Vec::new();
     let mut legacy = None;
@@ -660,19 +670,57 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
             after,
         });
     }
+    let guide = || {
+        if remove {
+            return;
+        }
+        if clients.is_empty() {
+            println!(
+                "No supported hooks selected · open a client once, then rerun umbra setup. Local navigation works now."
+            );
+            return;
+        }
+        for client in &clients {
+            let step = match *client {
+                "codex" => "review /hooks and trust the Umbra commands",
+                "antigravity" => "enable the Umbra plugin",
+                "hermes" => "enable hermes-umbra and use an approved repository alias",
+                _ => "review hooks in a fresh session (experimental)",
+            };
+            println!("  {client} · {step}");
+        }
+        println!(
+            "Verify delivery · start a new thread in a Git project, ask about a file, then run umbra status there."
+        );
+    };
     if changes.is_empty() && !stale {
         println!(
             "{}",
             if remove {
                 "Nothing to remove"
             } else {
-                "Already current"
+                "Already current · installed files match. Client delivery is checked separately."
             }
         );
+        guide();
         return Ok(0);
     }
     if !apply {
-        println!("Preview only. Review before adding --apply.");
+        if remove {
+            println!(
+                "Preview only. Disconnect before uninstalling with umbra setup --remove --apply. History and grants remain."
+            );
+        } else {
+            println!(
+                "{} · review account-wide changes before running umbra setup --apply.",
+                if installed {
+                    "Upgrade or repair"
+                } else {
+                    "First setup"
+                }
+            );
+            guide();
+        }
         return Ok(if doctor { 1 } else { 0 });
     }
     let after = if remove {
@@ -707,6 +755,10 @@ pub fn run(home: &Path, args: &[&str]) -> Result<i32> {
             return Err(err);
         }
     }
-    println!("Done. Review client trust separately. History and test permissions are unchanged.");
+    println!("Done. History and test permissions are unchanged.");
+    if remove {
+        println!("Disconnected · uninstall using your original installer when ready.");
+    }
+    guide();
     Ok(0)
 }

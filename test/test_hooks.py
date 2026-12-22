@@ -814,6 +814,31 @@ class Hooks(unittest.TestCase):
             self.env.pop(var,None)
         return fake,fake/".local/share/umbra/predict/state.sqlite"
 
+    def test_onboarding_reports_delivery_separately_from_hint_mode(self):
+        self.env["UMBRA_PREDICT"]="test"
+        cli=os.environ.get("UMBRA_TEST_CLI",str(Path.home()/".local/lib/umbra/umbra-native"))
+        def show(*args):
+            return subprocess.check_output([cli,*args],cwd=self.cwd,env=self.env,text=True,timeout=10)
+        self.assertIn("Explore now",show("status"))
+        self.assertFalse((self.home/"predict/state.sqlite").exists())
+        self.cli("mode","managed")
+        self.cli("hook","codex","UserPromptSubmit",payload=dict(cwd=str(self.cwd),session_id="c",prompt="Find double"))
+        self.cli("hook","antigravity","PreInvocation",payload=dict(workspacePaths=[str(self.cwd)],conversationId="a",lastUserInput="Find double",invocationNum=0))
+        self.event("hermes")
+        report=show("status")
+        for host in ("codex","antigravity","hermes"):
+            self.assertIn(host+" · requests only",report)
+        self.assertNotIn("CONFIDENTIAL",report)
+        self.assertEqual(report.count("Per pattern"),1)
+        self.assertIn("approved alias",report)
+        self.assertIn("weekly review",show("predict","--summary"))
+        self.cli("predict","--shadow")
+        silent=show("status")
+        self.assertIn("learning silently",silent)
+        self.assertNotIn("Per pattern",silent)
+        self.cli("predict","--off")
+        self.assertNotIn("requests only",show("status"))
+
     def test_personal_store_excludes_labs_and_aliases_but_allows_sandbox(self):
         user,db=self.personal()
         labs=user/"Repos/Example Workspace/labs"

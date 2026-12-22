@@ -599,6 +599,8 @@ test("installer preserves existing hooks, quotes paths and safely reverses a rep
   const env={HOME,UMBRA_LAB:HOME};
   const run = installFixture(HOME);
   const bin = path.join(HOME, ".local/bin/umbra");
+  assert.match(run("--dry-run").stdout,/No supported hooks selected/);
+  assert.ok(!existsSync(bin));
   const codex = path.join(HOME, ".codex/hooks.json");
   const ag = path.join(HOME, ".gemini/config/plugins/umbra/hooks.json");
   const prior = { hooks: { Stop: [{ hooks: [{ type: "command", command: "echo keep" }] }] }, unrelated: true };
@@ -612,6 +614,10 @@ test("installer preserves existing hooks, quotes paths and safely reverses a rep
   assert.ok(!existsSync(bin));
   const installed = run();
   assert.equal(installed.status, 0, installed.stderr);
+  assert.match(installed.stdout,/antigravity · enable/);
+  assert.match(installed.stdout,/codex · review/);
+  assert.match(installed.stdout,/Verify delivery/);
+  assert.doesNotMatch(installed.stdout,/hermes · enable/);
   assert.match(run().stdout, /Already current/);
   assert.equal(spawnSync(bin, ["--version"], { env: { HOME, PATH: "/usr/bin:/bin" } }).status, 0);
   const read = file => readFileSync(file, "utf8");
@@ -1051,6 +1057,9 @@ test("setup discovers custom clients and configured Hermes profiles without gran
   const preview=run("setup");
   assert.equal(preview.status,0,preview.stderr);
   assert.match(preview.stdout,/existing host integration/);
+  assert.match(preview.stdout,/First setup/);
+  assert.match(preview.stdout,/hermes · enable hermes-umbra/);
+  assert.doesNotMatch(preview.stdout,/antigravity · enable/);
   assert.ok(!existsSync(plugin));
   const apply=run("setup","--apply");
   assert.equal(apply.status,0,apply.stderr);

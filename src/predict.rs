@@ -219,7 +219,11 @@ pub fn inspect(user: &Path, home: &Path, category: &str, view: &str) -> Result<V
             result["mode"] = json!("assisting");
         }
         if view == "--progress" {
-            return Ok(result["assistance"].take());
+            let mut progress = result["assistance"].take();
+            if active {
+                progress["recent"] = reports::recent(&tx, &project, at)?;
+            }
+            return Ok(progress);
         }
     }
     if matches!(view, "--stats" | "--readiness" | "--replay" | "--research") {

@@ -43,13 +43,14 @@ def check(binary, root):
         setup()
         assert not cli.exists() and not ledger.parent.exists()
         setup("--apply")
-        run(cli, "doctor", "--setup")
+        assert "No supported hooks selected" in run(cli, "doctor", "--setup")
         assert not config.parent.exists() and not plugin.exists()
         run("git", "init", "-q")
         assert "first commit" in run(cli, "predict", "--stats", "--json", code=2)
         run("git", "-c", "user.name=Fixture", "-c", "user.email=f@example.invalid",
             "commit", "--allow-empty", "-qm", "initial")
         assert json.loads(run(cli, "predict", "--stats", "--json"))["mode"] == "shadow"
+        assert "Explore now" in run(cli,"status")
         assert "Eligible 0" in run(cli,"predict","--summary")
         assert json.loads(run(cli,"predict","--summary","--json"))["by_host"] == {}
         run(cli,"predict","--off")

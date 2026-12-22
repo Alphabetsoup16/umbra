@@ -10,6 +10,12 @@
       "command": "demo"
     },
     "",
+    "First session",
+    "  umbra map --limit 5         Explore a Git project without connecting an agent",
+    "  umbra setup                 Preview account-wide connections",
+    "  umbra status                Check for activity after your first agent turn",
+    "  umbra predict --summary     Review seven days of measured outcomes",
+    "",
     "Recommended Agent Workflow:",
     "  1. Pull context on demand:   umbra why <file>            (get pointer rows first)",
     "                               umbra transcript <path> --step <N>  (only if needed)",
@@ -533,10 +539,10 @@
       ]
     },
     "status": {
-      "summary": "See who is working in this checkout",
+      "summary": "Check client activity, hint readiness and shared work",
       "usage": "umbra status [--json]",
       "details": [
-        "See README for managed mode, trusted inputs and recovery."
+        "The client sample covers up to 128 events over seven days. Recent activity cannot prove a client is still running."
       ]
     },
     "doctor": {
@@ -632,7 +638,7 @@
       "summary": "Preview, connect or remove account-wide agent hooks",
       "usage": "umbra setup [--remove] [--apply]",
       "details": [
-        "Preview is read-only. Run umbra doctor --setup to check installed files without opening a project."
+        "Preview is read-only. Review every client before using --apply. Run umbra doctor --setup to check installed files, then umbra status in a project to verify activity."
       ]
     }
   }

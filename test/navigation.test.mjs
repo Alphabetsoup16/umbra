@@ -21,6 +21,10 @@ test("map and symbol use visible tracked working files without following links",
   execFileSync("git", ["add","."], {cwd});
   put("extra.cpp","probe();");
   assert.deepEqual(run("map").paths, ["lib/f.cpp","use.cpp"]);
+  const map = filter => execFileSync(cli,["map","--limit","1",...filter],{cwd,encoding:"utf8"});
+  assert.match(map([]),/2 eligible files[\s\S]*Sample only/);
+  assert.doesNotMatch(map([]),/secrets|credentials|link.cpp|extra.cpp/);
+  assert.match(map(["--path","missing"]),/No matching tracked files/);
   assert.deepEqual(run("map","--path","LIB").paths, ["lib/f.cpp"]);
   assert.deepEqual(run("symbol","probe").matches, [
     {kind:"definition",path:"lib/f.cpp",line:1}, {kind:"call",path:"use.cpp",line:4}]);

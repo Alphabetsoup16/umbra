@@ -102,6 +102,8 @@ A leader needs three consecutive agreeing sessions and at least twice the opposi
 
 ## Automatic hints
 
+In 3.1, `umbra status` shows one representative goal per client with evidence. It prioritizes qualified patterns, then the most scored comparisons. Active days and comparisons are minimums. A pattern can still be held back for poor coverage, recent misses, a stronger baseline or an unsupported action. The full breakdown remains in `umbra predict --stats --json` under `assistance.by_host`.
+
 Run `umbra status` in a project. New Predict stores learn automatically. Upgrades keep the existing setting. If automatic hints are disabled, `umbra predict --auto` enables them for eligible managed projects in this data home. Projects default to advisory coordination. Hints require [managed mode](guide.md#coordination), which also checks write claims. Choose `umbra predict --shadow` for silent learning or `umbra predict --off` to pause. Neither changes hook permissions.
 
 **What the agent receives.** A fixed sentence gives the observed frequency of code search, file inspection or a Go, Node or Python check. A check hint requires a request for verification. No prompt excerpts, commands, identifiers, code or paths enter the hint. Your client may send it to its provider. Other integration context has [separate privacy implications](privacy.md).

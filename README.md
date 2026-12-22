@@ -6,7 +6,9 @@ When a test fails, will your agent inspect a caller, edit the code or run anothe
 
 **[v3.0.0](https://github.com/Alphabetsoup16/umbra/releases/tag/v3.0.0) · Apple Silicon macOS · Apache 2.0**
 
-**New in 3.0** · In managed projects with source context enabled, Umbra can evaluate which helpers a named function needs. [See how often it finds the right code](docs/predict.md#helper-selection). Helper excerpts stay local. [Source sharing](docs/predict.md#source-context) remains off by default.
+**Development · 3.1.0** · Setup now explains what to do for each detected client. Run `umbra status` after a real task to see recorded activity and hint progress. The release link above tracks the published build.
+
+**In 3.0** · In managed projects with source context enabled, Umbra can evaluate which helpers a named function needs. [See how often it finds the right code](docs/predict.md#helper-selection). Helper excerpts stay local. [Source sharing](docs/predict.md#source-context) remains off by default.
 
 Predict learns locally. In managed projects, it can share a short hint with your agent when a pattern consistently beats simpler guesses. It never runs a command or grants permission.
 
@@ -141,7 +143,7 @@ If you connected a client, disconnect before uninstalling with Homebrew. Review 
 2. Open a trusted Git checkout with a commit in your client. Start a fresh conversation and ask a normal question that requires reading a file.
 3. In the same checkout, run `umbra status` and `umbra predict --summary`. Look for recent activity and your client name. A recorded event is the first sign of success. Accuracy can still be unmeasured.
 
-If you see zero sessions, check the checkout and [client trust](docs/guide.md#host-integration). If sessions appear but the summary is empty, check for paused collection or an excluded project. The summary's **shadow** label describes the evaluation. For the current hint setting, see `assistance.state` in `umbra predict --stats`. [First-week guide](docs/alpha.md)
+If you see zero sessions, check the checkout and [client trust](docs/guide.md#host-integration). If sessions appear but the summary is empty, check for paused collection or an excluded project. The 3.0 summary’s **shadow** label describes the evaluation. Use `umbra status` for the current hint setting. The 3.1 weekly review labels the evaluation separately and counts context offers without claiming savings. [First-week guide](docs/alpha.md)
 
 ### Let Umbra learn
 

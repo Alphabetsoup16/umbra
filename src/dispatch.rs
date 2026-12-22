@@ -124,7 +124,9 @@ pub(super) fn launch() -> io::Result<i32> {
                 return Ok(0);
             }
             _ => {
-                eprintln!("Summary unavailable. Use a Git project with shadow collection enabled.");
+                eprintln!(
+                    "Summary unavailable. Run umbra status in a Git checkout and check for paused or excluded collection."
+                );
                 return Ok(2);
             }
         }
@@ -239,12 +241,17 @@ pub(super) fn launch() -> io::Result<i32> {
         ["status" | "doctor", opts @ ..] => {
             let mut report = status::read(&store, request[0] == "doctor", opts);
             if request[0] == "status"
-                && store.join("predict/state.sqlite").is_file()
                 && let Ok(status) = &mut report
-                && let Ok(progress) = predict::inspect(&home, &store, policy, "--progress")
-                && progress["state"].is_string()
             {
-                status["assistance"] = progress;
+                status["assistance"] = if !store.join("predict/state.sqlite").try_exists()? {
+                    serde_json::json!({"state":"new"})
+                } else {
+                    match predict::inspect(&home, &store, policy, "--progress") {
+                        Ok(p) if p["state"].is_string() => p,
+                        Ok(p) if p["mode"] == "excluded" => serde_json::json!({"state":"excluded"}),
+                        _ => serde_json::json!({"state":"unavailable"}),
+                    }
+                };
             }
             Some(report)
         }
@@ -268,7 +275,13 @@ pub(super) fn launch() -> io::Result<i32> {
     let reply = match native {
         Some(Ok(reply)) => reply,
         Some(Err(e)) => {
-            println!("{}", json!({"unavailable":e.to_string()}));
+            if !compact && request.first() == Some(&"status") {
+                eprintln!(
+                    "Status unavailable · {e}\nRun umbra status in a Git checkout with a commit. Use umbra doctor --setup anywhere to check installation."
+                );
+            } else {
+                println!("{}", json!({"unavailable":e.to_string()}));
+            }
             return Ok(2);
         }
         None => {
@@ -279,6 +292,24 @@ pub(super) fn launch() -> io::Result<i32> {
     if reply.is_object() || reply.is_array() {
         if !compact && request.first() == Some(&"status") {
             status::print_status(&reply);
+        } else if !compact && request.first() == Some(&"map") {
+            println!(
+                "Project map · {} eligible files · {} tracked entries",
+                reply["eligible"], reply["tracked_entries"]
+            );
+            for path in reply["paths"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str())
+            {
+                println!("  {path}");
+            }
+            if reply["eligible"] == 0 {
+                println!("No matching tracked files. Check git ls-files and any --path filter.");
+            } else if reply["truncated"] == true {
+                println!("Sample only · narrow with umbra map --path <folder>");
+            }
         } else if !compact && request.first() == Some(&"search") {
             let mut out = io::stdout().lock();
             for row in reply["matches"].as_array().into_iter().flatten() {

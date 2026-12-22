@@ -228,22 +228,95 @@ fn prior(tx: &rusqlite::Transaction, s: &Scope, at: f64) -> Result<Option<Value>
         json!({"host":host,"goal":goal,"files":files,"candidates":candidates,"seen":seen,"next":next}),
     ))
 }
+fn print_clients(help: &Value) {
+    if help["recent"].as_object().is_some_and(|v| !v.is_empty()) {
+        println!("Client activity · up to 128 recent events over 7 days");
+    }
+    for (client, signals) in help["recent"].as_object().into_iter().flatten() {
+        let observed = crate::predict::reports::delivery_label(
+            client,
+            signals["request"] == true,
+            signals["tool"] == true,
+        );
+        println!("  {client} · {observed}");
+        if client == "hermes" {
+            println!("    Pattern hints unavailable · only attributed Umbra tools count");
+        }
+    }
+    if help["state"] != "learning" && help["state"] != "assisting" {
+        return;
+    }
+    let mut minimum = None;
+    for (host, goals) in help["by_host"].as_object().into_iter().flatten() {
+        let Some((goal, g)) = goals.as_object().and_then(|m| {
+            m.iter()
+                .max_by_key(|(_, g)| (g["state"] == "qualified", g["scored"].as_u64()))
+        }) else {
+            continue;
+        };
+        let reason = match g["state"].as_str() {
+            Some("qualified") => "eligible for hints",
+            Some("coverage") => "too few observed outcomes",
+            Some("baseline") => "simple guesses still competitive",
+            Some("cooling") => "recent results inconsistent",
+            Some("unsupported") => "no hint for this action",
+            _ => "gathering evidence",
+        };
+        if g["scored"] == 0 {
+            println!("  {host} · {goal} · waiting for the first comparison");
+        } else {
+            println!(
+                "  {host} · {goal} · scored {} · active days {} · {reason}",
+                g["scored"], g["active_days"]
+            );
+        }
+        if g["state"] == "learning" {
+            minimum = Some(g);
+        }
+    }
+    if let Some(g) = minimum {
+        println!(
+            "  Per pattern · at least {} comparisons across {} days, then quality checks",
+            g["required"], g["required_days"]
+        );
+    }
+}
+
 pub fn print_status(reply: &Value) {
     let field = |v: &Value| v.as_str().unwrap_or_default().to_string();
     println!(
-        "Umbra {} · {} recent sessions",
+        "Umbra {} · recent sessions {}",
         field(&reply["mode"]),
         reply["activity"].as_array().map_or(0, Vec::len)
     );
     let help = &reply["assistance"];
     if let Some(state) = help["state"].as_str() {
         let detail = match state {
+            "new" => " · no prediction store yet".to_owned(),
+            "excluded" => " · this checkout is outside collection".to_owned(),
+            "unavailable" => " · check umbra doctor and retry".to_owned(),
+            "off" => " · collection paused or project coordination off".to_owned(),
+            "shadow" => " · learning silently".to_owned(),
             "advisory" => " · hints require managed mode".to_owned(),
             "assisting" => format!(" · {} qualified patterns", help["qualified"]),
             "learning" => " · waiting for reliable patterns".to_owned(),
             _ => String::new(),
         };
         println!("Predict {state}{detail}");
+    }
+    print_clients(help);
+    if reply["activity"].as_array().is_some_and(Vec::is_empty)
+        && help["recent"].as_object().is_none_or(|r| r.is_empty())
+    {
+        println!("Explore now · umbra map --limit 5 · umbra symbol <name>");
+        if !matches!(
+            help["state"].as_str(),
+            Some("off" | "excluded" | "unavailable")
+        ) {
+            println!(
+                "No recent client activity · run umbra doctor --setup and start a fresh thread here"
+            );
+        }
     }
     if help["source_context"] == true {
         println!("Source context on · managed project · umbra predict --context-off to disable");
@@ -273,8 +346,10 @@ pub fn print_status(reply: &Value) {
     }
     if !reply["checkpoint"].is_null() {
         println!(
-            "Prior task {}",
-            crate::encoding::canonical(&reply["checkpoint"])
+            "Prior task · {} · {} · {}",
+            field(&reply["checkpoint"]["host"]),
+            field(&reply["checkpoint"]["goal"]),
+            field(&reply["checkpoint"]["next"])
         )
     }
     for row in reply["activity"].as_array().into_iter().flatten() {
