@@ -434,3 +434,32 @@ fn recovery_freezes_width_before_later_sessions_reverse_the_preference() {
     assert_eq!(width["holdout"], json!({"one":15,"lost":15}));
     assert_eq!(report["automatic_promotion"], false);
 }
+
+#[test]
+fn offers_are_counted_outside_blind_scoring() -> Result<()> {
+    let db = isolated_store()?;
+    let request = json!({"assigned":true,"session":"s","sid":"v1","origin":"request","action":"start","context_sent":true});
+    let op = json!({"assigned":true,"session":"s","sid":"v1","origin":"tool","action":"inspect"});
+    for (i, mut next) in [op.clone(), op.clone(), op.clone(), op.clone(), op.clone()]
+        .into_iter()
+        .enumerate()
+    {
+        let t = 1000 * i as i64 + 1;
+        insert(&db, "codex", t, request.clone(), true)?;
+        match i {
+            1 => next["sid"] = json!("v2"),
+            2 => next["linked"] = json!(true),
+            3 => next["reset"] = json!(true),
+            _ => {}
+        }
+        insert(&db, "codex", t + if i == 4 { 301 } else { 1 }, next, true)?;
+        insert(&db, "codex", t + 302, op.clone(), true)?;
+    }
+    let (stats, blind) = collect(&db, b"p", 5000, "--stats")?;
+    assert!(blind.is_empty());
+    assert_eq!(
+        stats["collection"]["codex"]["source_context"],
+        json!({"offered":5,"unobserved":4,"first_operation":{"inspect":1}})
+    );
+    Ok(())
+}

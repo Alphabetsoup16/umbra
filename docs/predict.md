@@ -53,6 +53,11 @@ For consecutive tracked single-file edits within five minutes, `different_file` 
 
 ### Training and scoring
 
+Live multi-step scores now require the full observation window, just like replay.
+An early hit retains its first lead time. If a turn ends before the window
+closes, neither an early hit nor a miss counts. Previously stored scores stay
+unchanged. Use replay for a consistent comparison across versions.
+
 `umbra predict --stats --json` reports `training` per host. The live learners can use more observations than the scoreboard.
 
 | Counter | What arrived | Effect |
@@ -490,7 +495,7 @@ Hermes across worktrees of this project in this Umbra home. Hermes still
 requires its existing repository allowlist. A short direct request must
 name two or three tracked Go, Rust or TypeScript files of the same language.
 The combined source and path labels must fit 1,536 bytes. File contents must
-be ASCII and match the commit. Umbra skips links, uncommitted content and
+be ASCII and match both the Git index and the commit. Umbra skips links, uncommitted content and
 recognized sensitive data. Filters can miss secrets. The client may retain
 context or read more files if a dependency is missing.
 
@@ -526,6 +531,35 @@ from the checkout to measure local hook latency. This independent
 microbenchmark runs two warmups and 12 measurements per condition in
 a disposable repository. It never contacts an agent or estimates tokens.
 
+### Measuring local overhead
+
+For a bounded test on a larger checkout, run
+`python3 -IB scripts/bench.py --files 1000 --cli /path/to/umbra`.
+Use the same file count and machine for both binaries. Compare the enabled
+and disabled median and p95 separately. An exact request such as
+“Compare fee.ts and total.ts” skips speculative search across unrelated files.
+Asking about their callers still allows a broader lookup. One Git batch
+checks the committed bytes for the whole set.
+
+#### Local candidate comparison
+
+We compared v2.0.0 with candidate `c70c646` on one Apple Silicon Mac.
+Both optimized binaries used isolated stores, the same managed synthetic
+checkout with 1,000 tracked TypeScript files, and source context enabled.
+After four warmups, we alternated which binary ran first for each of
+100 pairs per operation. Times include process startup and hook handling.
+
+| Codex hook | v2 median / p95 | Candidate median / p95 |
+| --- | ---: | ---: |
+| Compare two named files | 87.74 / 96.87 ms | 51.42 / 57.92 ms |
+| Record an ordinary read | 14.79 / 16.57 ms | 15.43 / 16.65 ms |
+
+The named request ran faster in 100 of 100 pairs. Ordinary reads ran faster
+in 36 of 100. The separate `--files` benchmark above runs one binary at a
+time, so compare paired runs under similar machine load. Both builds kept
+all 20 observations in the concurrent report check. The binary grew by
+16,800 bytes. No model ran in these measurements.
+
 ### Comparing delivery strategies
 
 Umbra records a second decision in each host’s
@@ -539,6 +573,12 @@ continue to describe the available evidence.
 | `complete` | Prepare the caller and all statically recognized helpers for a simple Python calculation. |
 | `partial` | For Codex only, consider the small caller with its import intact when a helper cannot be included. |
 | `listed` | Consider two or three explicitly named, tracked Go, Rust or TypeScript files in one language. This does not imply dependency coverage. |
+| `focused` | For “Review readItem in cache.go”, count a unique, bounded function excerpt in a tracked file up to 64 KiB. This lexical estimate stays local even with delivery enabled. A matching excerpt cannot establish dependency coverage. |
+| `with_constants` | The function, binding and up to three directly referenced integer constants fit together. This is a shadow estimate only. |
+| `with_helper` | The caller and one arithmetic helper fit alongside any directly referenced constants. Shadow only. |
+| `with_chain` | The helper calls one more arithmetic function in the same dependency file. Both definitions fit. Shadow only. |
+| `local_outline` | At least one helper only fits as a signature. Umbra marks the missing body and stops following that branch. This is a navigation lead only. Shadow only. |
+| `local_trace` | Up to three additional functions in the caller’s file fit. These are navigation leads and may omit dependencies. Shadow only. |
 | `location` | For a question like “Where is readItem defined in cache.go?”, look for one top-level Go, Rust or TypeScript function header in a tracked file up to 64 KiB. This lexical hint cannot establish what the function does. |
 | `ordinary` | Leave the task with the client. This includes unsupported requests and incomplete graphs on Hermes and Antigravity. |
 
@@ -547,7 +587,47 @@ separate words in a single-line ASCII request shorter than 240 bytes. One
 index check covers the set. Missing files, links and oversized packets
 fall back to ordinary handling.
 
-Dependency tracing covers a narrow Python subset. Each module has one unary
+A focused request can include a follow-up question, for example
+“Inspect price in billing.ts. What does price(8) return?” Umbra measures
+the original function lines, including the signature, against the same byte
+budget. With source context enabled it checks the entire enclosing file
+against the index and commit. A change outside the function can invalidate
+the selection. A second named source rules out this single-function path.
+Only the category is recorded. The normal hook never sends this excerpt.
+
+For eligible requests with source context enabled, Umbra can inspect one
+additional tracked file up to 4 KiB. For example, if `web/cart.ts` imports
+`./math/rates.ts`, the search starts under `web/`. Umbra never searches
+the repository for a matching filename. It recognizes TypeScript namespace
+imports, Rust sibling wildcard imports and two-file Go packages.
+
+The caller must have a single binding and a final function with one integer
+or number parameter. Umbra recognizes up to three direct references,
+including at most one call passing that parameter unchanged. A helper
+must return one arithmetic expression using its parameter and integer
+literals. It can span lines. It may pass that parameter unchanged
+to one more helper in the same file. That last helper cannot call another
+function. A missing leaf, a cycle or a captured value rules out the chain.
+
+When a typed equation is shorter, Umbra retains the name, parameter,
+numeric type and original expression. For example, the Go helper
+`func cost(q int) int { return (q + 4) / 5 }` becomes
+`cost(q: int) = (q + 4) / 5`. The expression keeps Go integer division.
+Umbra never substitutes values or simplifies the arithmetic. The caller,
+binding and constant declarations stay intact. This applies only to the
+restricted arithmetic grammar above. Same-file navigation stays separate.
+
+Both files must match the index and commit. The combined excerpt must fit
+the same 1,536 bytes. Missing, ambiguous or changed dependencies leave
+the caller in `focused` if the caller is still valid. These checks estimate
+available evidence without running code or proving module resolution.
+If the sibling check yields nothing, Umbra can follow unqualified calls
+inside the verified caller file. It checks up to 12 distinct names within
+two hops. It skips qualified methods and masks ordinary strings and comments.
+This lexical scan cannot resolve every local binding or dynamic call.
+Only the category survives. None of these paths sends an excerpt.
+
+Python dependency tracing covers a narrow subset. Each module has one unary
 function with a single arithmetic return and at most one explicit local
 import. The reader follows at most two import edges, rejects cycles and
 limits the combined source packet to 1,536 bytes. Complete means that the
@@ -558,3 +638,45 @@ The context report stores categories and a delivery flag. The v2
 `delivered` count records offers generated for a hook, not proof of
 consumption. Only `listed` is eligible for opt-in delivery. Offered
 turns are excluded from blind learning. Preview counts cannot establish savings.
+
+For actual offers, check `collection → <host> → source_context` in
+`umbra predict --stats --json`. This includes hosts with no blind examples.
+The report counts the first observed inspection, search, edit or check
+within five minutes in the same session and revision. A new request,
+reset or missing attribution breaks the comparison. `unobserved` includes
+offers with no qualifying follow-up. An inspection may concern another
+file. Neither silence nor a later action proves a tool call was saved.
+
+## Helper selection
+
+With managed source context enabled, Umbra can evaluate a function named
+in a request and up to three local helpers within two calls. It checks
+the tracked source against the current revision. An optional [ast-grep
+fallback](guide.md) can recover missed declarations. Candidate excerpts
+stay in shadow even when whole-file delivery is enabled. No new setup,
+index service or language server is required.
+
+In a local replay of 108 tasks across 40 cached Go projects, the fallback
+increased full helper matches from 57 to 89 out of 141. Complete sets rose
+from 34 to 42 out of 68. All 40 negative controls stayed empty. The labels
+come from Go syntax and same-file bindings. They cannot establish runtime
+dispatch. On one Apple Silicon Mac the extra parse took about 7 ms median
+and 17 ms at p95 when needed. These timings exclude Git and hook overhead.
+
+A separate pilot compared a caller alone with the caller and a verified
+helper on six synthetic two-number repairs in Go, Rust and TypeScript.
+Each proposed numeric repair was checked on 201 inputs. Only pairs with
+two correct repairs and two matching delivery receipts earn savings.
+
+| Client | Matched pairs | Tool attempts | Total tokens | Uncached tokens |
+| --- | ---: | ---: | ---: | ---: |
+| Codex | 6 of 6 | 16 → 0 | 413,481 → 86,362 | 90,437 → 29,530 |
+| Antigravity | 3 of 6 | 3 → 0 | 110,124 → 57,754 | 62,074 → 57,754 |
+| Hermes | 0 of 6 | — | — | — |
+
+Five Antigravity turns lacked delivery confirmation. Hermes returned no
+passing numeric repairs in the first run. A repeat with clearer instructions
+and reversed order lost one previously correct solution and increased
+uncached usage. These tasks measure the value of a correct helper, not
+the additional savings attributable to the parser. The results do not
+qualify automatic helper delivery.

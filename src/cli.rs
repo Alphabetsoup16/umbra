@@ -396,10 +396,7 @@ pub fn usage_error(words: &[&str]) -> Option<String> {
 
 /// Explicit opt-in adapters to the installed Hermes plugins. Never import from a checkout.
 pub fn plugin(home: &Path, cmd: &str, opts: &[&str]) -> Result<i32> {
-    use std::{
-        process::{Command, Stdio},
-        time::Duration,
-    };
+    use std::{process::Command, time::Duration};
     let tools = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin";
     let py = tools
         .split(':')
@@ -438,17 +435,11 @@ pub fn plugin(home: &Path, cmd: &str, opts: &[&str]) -> Result<i32> {
         _ => return Err("Use umbra verify --stdin < request.json".into()),
     }
     child.args(args);
-    let input = if cmd == "verify" {
-        Stdio::inherit()
+    let out = if cmd == "verify" {
+        crate::execute_stdin(child, Duration::from_secs(210), crate::LIMIT)?
     } else {
-        Stdio::null()
+        crate::execute(child, Duration::from_secs(180))?
     };
-    let out = crate::execute_input(
-        child,
-        Duration::from_secs(if cmd == "verify" { 210 } else { 180 }),
-        crate::LIMIT,
-        input,
-    )?;
     use std::io::Write;
     std::io::stdout().write_all(&out.stdout)?;
     std::io::stderr().write_all(&out.stderr)?;

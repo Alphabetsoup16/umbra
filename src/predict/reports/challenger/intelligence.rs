@@ -3,6 +3,21 @@
 use super::{ACTIONS, Action, Dist, N, Prediction, Score, Set, V, json, n, s, winner};
 use crate::predict::reports::{profile, rate};
 
+// Append only. Episodes store one-based plan codes.
+const PLAN_FIELDS: [&str; 12] = [
+    "direct",
+    "complete",
+    "partial",
+    "ordinary",
+    "listed",
+    "location",
+    "focused",
+    "with_constants",
+    "with_helper",
+    "with_chain",
+    "local_trace",
+    "local_outline",
+];
 const MODELS: [&str; 5] = ["frequency", "repeat", "bayes", "linear", "grounded"];
 const K: usize = MODELS.len();
 
@@ -214,8 +229,7 @@ impl<'a> Windows<'a> {
 #[derive(Default)]
 struct Collection<'a> {
     context: [usize; 3],
-    plans: [usize; 6],
-    delivered: usize,
+    plans: [usize; PLAN_FIELDS.len()],
     windows: Windows<'a>,
     pending: super::Map<&'a str, (&'a str, i64, bool)>,
     sessions: super::Map<&'a str, (usize, u16)>,
@@ -249,10 +263,10 @@ impl<'a> Collection<'a> {
             self.context[code as usize - 1] += 1;
         }
         if e["origin"] == "request"
-            && let Some(code @ 1..=6) = e["context_v2"].as_u64()
+            && let Some(code) = e["context_v2"].as_u64()
+            && (1..=PLAN_FIELDS.len() as u64).contains(&code)
         {
             self.plans[code as usize - 1] += 1;
-            self.delivered += usize::from(e["context_sent"] == true);
         }
         let route = s(&e["route"]);
         if matches!(
@@ -319,7 +333,7 @@ impl<'a> Collection<'a> {
             missing += usize::from(count == 0);
         }
         json!({"operation_sessions":{"single_kind":single,"mixed":mixed,"edit_only":edits_only,"without_direct_request":missing},
-            "context_v2":{"direct":self.plans[0],"complete":self.plans[1],"partial":self.plans[2],"ordinary":self.plans[3],"listed":self.plans[4],"location":self.plans[5],"delivered":self.delivered},
+            "context_v2":PLAN_FIELDS.into_iter().zip(self.plans).collect::<std::collections::BTreeMap<_,_>>(),
             "context_v1":{"source_fact":self.context[0],"prepared":self.context[1],"ordinary":self.context[2],"delivered":0},
             "task_windows":self.windows.report(),"routes":self.routes,"requests_without_route":self.incomplete,
             "request_sessions":self.sessions.values().filter(|(count,_)|*count>0).count(),"multi_request_sessions":self.sessions.values().filter(|(count,_)|*count>1).count(),

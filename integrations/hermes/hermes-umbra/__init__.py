@@ -232,7 +232,9 @@ def register(ctx):
         if not isinstance(user_message,str) or len(user_message)>8000 or re.search(
                 r"(?i)\b(?:no tools|no execution|do not run|plan only)\b",user_message):
             return
-        hits=[name for name in roots if re.search(r"(?i)(?<![\w.-])"+re.escape(name)+r"(?![\w-])",user_message)]
+        # A filename, path component or email is not an explicit checkout alias.
+        hits=[name for name in roots if re.search(
+            r"(?i)(?<![\w.@/\\-])"+re.escape(name)+r"(?![\w@/\\-]|\.[\w.-])",user_message)]
         if len(hits)!=1:
             return
         alias=hits[0]

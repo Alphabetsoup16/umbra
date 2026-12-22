@@ -13,6 +13,7 @@ use std::{
 };
 pub(crate) mod assist;
 mod context;
+pub(crate) use context::fully_named;
 mod decision;
 pub(crate) mod engine;
 mod forecast;

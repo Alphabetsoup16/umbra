@@ -63,7 +63,9 @@ with tempfile.TemporaryDirectory() as tmp:
     start=ctx.hooks["pre_llm_call"]
     stop=ctx.hooks["post_llm_call"]
     with patch("subprocess.Popen",side_effect=AssertionError):
-        for q in ["demo and second","Not a repo","demo no tools"]:
+        for q in ["demo and second","Not a repo","demo no tools",
+                  "compare demo.ts and fees.ts","inspect lib/demo","inspect demo/index.ts",
+                  "see demo@example.test","look in demo.other"]:
             assert not start("s","t",1,q)
         for args in [dict(repo="other"),dict(query="--all"),dict(mode="history",query="x"),
                      dict(mode="evidence",query="x"),dict(mode="trust"),dict(limit=True),dict(command="check"),dict(query="compute_total",UMBRA_HOME=str(home))]:
@@ -73,6 +75,10 @@ with tempfile.TemporaryDirectory() as tmp:
         with patch.dict(os.environ,{"UMBRA_COORD":"off"}):
             assert not start("s","t",1,"find compute_total in demo")
             assert call("umbra_status")=={"mode":"off"}
+    with patch.object(mod.Client, "activity", return_value="hint") as activity:
+        assert start("s","t",7,"Compare demo.ts and fees.ts in second.") == {"context":"hint"}
+        assert activity.call_args.args[0]=="second"
+        stop("s","t",7)
     for marker in ("UMBRA_HOME","AGENT_MEMORY_HOME"):
         custom=home/marker
         with patch.dict(os.environ,{marker:str(custom)}):

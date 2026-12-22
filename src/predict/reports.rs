@@ -253,6 +253,9 @@ fn collect(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<(V, V
     let mut gaps = Map::<String, usize>::new();
     let mut previous = Map::new();
     let mut collection = json!({});
+    // One pending offer per client/session. A revision change invalidates the
+    // comparison. Never pass an exposed row to the blind prediction engine.
+    let mut offers = Map::<(String, String), (String, i64)>::new();
     let (mut retained, mut eligible, mut transitions) = (0, 0, 0);
     records.sort_unstable_by_key(|r| r.id);
     for Episode {
@@ -284,6 +287,32 @@ fn collect(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<(V, V
             "eligible"
         };
         inc(c, reason);
+        if !offers.is_empty() || e["context_sent"] == true {
+            let sid = s(&e["sid"]);
+            let session = session(&e);
+            if session.is_empty() || sid.is_empty() || e["assigned"] != true {
+                offers.retain(|(client, _), _| client != &host);
+            } else {
+                let key = (host.clone(), session.to_owned());
+                let prior = offers.remove(&key);
+                if exposed && e["origin"] == "request" && e["context_sent"] == true {
+                    inc(&mut c["source_context"], "offered");
+                    inc(&mut c["source_context"], "unobserved");
+                    offers.insert(key, (sid.to_owned(), seen));
+                } else if exposed
+                    && e["linked"] != true
+                    && e["reset"] != true
+                    && matches!(s(&e["origin"]), "tool" | "runner")
+                    && matches!(action.as_str(), "inspect" | "search" | "edit" | "check")
+                    && let Some((scope, start)) = prior
+                    && scope == sid
+                    && (0..=300).contains(&seen.saturating_sub(start))
+                {
+                    add(&mut c["source_context"], "unobserved", -1);
+                    inc(&mut c["source_context"]["first_operation"], &action);
+                }
+            }
+        }
         if reason != "eligible" {
             *gaps.entry(host).or_default() += 1;
             continue;
@@ -464,6 +493,8 @@ pub fn report(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<V>
         if replay {
             summary["workflow_shadow"] = workflow(&seq.events);
             summary["challengers"] = challenger::run(&seq);
+            summary["challengers"]["intelligence"]["collection"]["context_v2"]["delivered"] =
+                json!(n(&out["collection"][host]["source_context"]["offered"]));
             summary["recovery"] = recovery::summary(&seq)
         }
         for (name, steps, seconds, target) in WINDOWS

@@ -113,7 +113,7 @@ re!(
     RUST_MASK,
     r#""(?:\\.|[^"\\\n])*"|'(?:[^'\\\n]|\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.))'|//[^\n]*|/\*[\s\S]*?(?:\*/|\z)"#
 );
-fn mask(path: &str, text: &str) -> String {
+pub(crate) fn mask(path: &str, text: &str) -> String {
     let re = if path.ends_with(".rs") {
         &RUST_MASK
     } else if matches!(path.rsplit('.').next(), Some("py" | "pyi" | "sh" | "rb")) {
@@ -134,29 +134,78 @@ fn mask(path: &str, text: &str) -> String {
 }
 // A lexical location is a navigation lead, never a verified dependency graph.
 pub(crate) fn unique_function(path: &str, text: &str, name: &str) -> Option<usize> {
-    let code = mask(path, text);
-    let mut found = None;
-    for (index, line) in code.lines().enumerate() {
-        let Some(captures) = HEADER.captures(line) else {
-            continue;
+    Functions::new(path, text).line(name)
+}
+
+// Index each masked header once, keeping ambiguous names unresolved.
+pub(crate) struct Functions<'a> {
+    text: &'a str,
+    code: String,
+    rows: BTreeMap<String, Option<usize>>,
+}
+
+impl<'a> Functions<'a> {
+    pub(crate) fn new(path: &str, text: &'a str) -> Self {
+        let code = mask(path, text);
+        let kind = match path.rsplit('.').next() {
+            Some("go") => "func",
+            Some("ts") => "function",
+            Some("rs") => "fn",
+            _ => "",
         };
-        let kind = captures.get(1)?.as_str();
-        if captures.get(2)?.as_str() != name
-            || !matches!(
-                (path.rsplit_once('.')?.1, kind),
-                ("go", "func") | ("ts", "function") | ("rs", "fn")
-            )
-        {
-            continue;
+        let mut rows = BTreeMap::new();
+        for (i, line) in code.lines().enumerate() {
+            let Some(cap) = HEADER.captures(line) else {
+                continue;
+            };
+            if &cap[1] != kind {
+                continue;
+            }
+            let tail = &line[cap.get(2).unwrap().end()..];
+            let valid = tail.trim_start().starts_with('(') && tail.contains('{');
+            rows.entry(cap[2].to_owned())
+                .and_modify(|row| *row = None)
+                .or_insert(valid.then_some(i + 1));
         }
-        // Ignore overload signatures, methods, macros and declarations without bodies.
-        let tail = &line[captures.get(2)?.end()..];
-        if !tail.trim_start().starts_with('(') || !tail.contains('{') || found.is_some() {
+        Self { text, code, rows }
+    }
+
+    fn line(&self, name: &str) -> Option<usize> {
+        *self.rows.get(name)?
+    }
+
+    // Masking preserves rows, not offsets. Return only whole original lines.
+    pub(crate) fn window(&self, name: &str) -> Option<&'a str> {
+        let start = self.line(name)? - 1;
+        let code = &self.code;
+        let text = self.text;
+        let mut lines = code.lines().skip(start);
+        let header = lines.next()?;
+        let (signature, body) = header.split_once('{')?;
+        if !signature.contains(')') || signature.contains([';', '=']) {
             return None;
         }
-        found = Some(index + 1);
+        let mut depth = 1usize;
+        for (row, line) in std::iter::once(body).chain(lines).enumerate() {
+            for (col, byte) in line.bytes().enumerate() {
+                match byte {
+                    b'{' => depth += 1,
+                    b'}' => depth -= 1,
+                    _ => continue,
+                }
+                if depth == 0 {
+                    if !line[col + 1..].trim().is_empty() {
+                        return None;
+                    }
+                    let mut original = text.split_inclusive('\n');
+                    let offset: usize = original.by_ref().take(start).map(str::len).sum();
+                    let len: usize = original.take(row + 1).map(str::len).sum();
+                    return text.get(offset..offset + len);
+                }
+            }
+        }
+        None
     }
-    found
 }
 
 fn classify(before: &str, after: &str) -> usize {

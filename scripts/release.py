@@ -11,7 +11,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 # Commit the new digest only after reviewing the path diff (docs/release.md).
-MANIFEST = "862adb9999b9945842996c8dc641b4c848082cbc75df6a4fd5f717e55a48a112"
+MANIFEST = "04d9ad4fb12a32eed5259bf57f3aea17c2ed6518d01519e6e0350844b7f41359"
 
 
 ENGINE = "src/predict/learning/engine/"
@@ -33,8 +33,25 @@ def distribution(tree):
     return tree
 
 
-def git(*args):
-    return subprocess.check_output(["git", "--no-replace-objects", *args], cwd=ROOT)
+def git(*args, input=None):
+    return subprocess.check_output(["git", "--no-replace-objects", *args], cwd=ROOT, input=input)
+
+
+def blobs(entries):
+    # Keep the original sorted ZIP order and verify every response against the pinned tree.
+    request = "".join(blob + "\n" for _, (_, blob) in entries)
+    stream = io.BytesIO(git("cat-file", "--batch", input=request.encode("ascii")))
+    for name, (mode, blob) in entries:
+        header = stream.readline().split()
+        if len(header) != 3 or header[:2] != [blob.encode(), b"blob"] or not header[2].isdigit():
+            raise SystemExit(f"Unexpected Git object for {name}")
+        size = int(header[2])
+        data = stream.read(size)
+        if len(data) != size or stream.read(1) != b"\n":
+            raise SystemExit(f"Incomplete Git object for {name}")
+        yield name, mode, data
+    if stream.read(1):
+        raise SystemExit("Unexpected extra Git output")
 
 
 def inspect(name, data):
@@ -58,7 +75,9 @@ def version(files):
         or [p["version"] for p in locked if p["name"] == crate["name"]] != [v]
         or any(json.loads(files[name])["version"] != v for name in
                ("package.json", "integrations/antigravity/plugin.json", "plugins/umbra/plugin.json"))
-        or f"version: {v}".encode() not in files["integrations/hermes/hermes-umbra/plugin.yaml"].splitlines()):
+        or any([line for line in files[f"integrations/hermes/{plugin}/plugin.yaml"].splitlines()
+                if line.startswith(b"version:")] != [f"version: {v}".encode()]
+               for plugin in ("hermes-umbra", "umbra"))):
         raise SystemExit("Review release version mismatch")
     plugin = json.loads(files["plugins/umbra/plugin.json"])
     catalog = json.loads(files[".agents/plugins/marketplace.json"])
@@ -88,8 +107,7 @@ def build():
         records[name] = mode, blob
     files = {}
     with zipfile.ZipFile(output, "w") as archive:
-        for name, (mode, blob) in sorted(distribution(records).items()):
-            data = git("cat-file", "blob", blob)
+        for name, mode, data in blobs(sorted(distribution(records).items())):
             data.decode("utf-8")
             if b"\0" in data:
                 raise SystemExit(f"Review binary content in {name}")

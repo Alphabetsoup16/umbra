@@ -4,9 +4,9 @@
 
 When a test fails, will your agent inspect a caller, edit the code or run another check? Umbra learns from the steps it can observe in your Git projects, predicts what comes next and checks its forecast against what happens.
 
-**[v2.0.0](https://github.com/Alphabetsoup16/umbra/releases/tag/v2.0.0) · Apple Silicon macOS · Apache 2.0**
+**[v3.0.0](https://github.com/Alphabetsoup16/umbra/releases/tag/v3.0.0) · Apple Silicon macOS · Apache 2.0**
 
-**New in 2.0** · [Optional source context](docs/predict.md#source-context) can save a round of file reads when you name small files together. [See the benchmark and its limits](docs/predict.md#context-benchmark).
+**New in 3.0** · When you name a function, Umbra can now check which helpers would fit alongside it. [See how often it finds the right code](docs/predict.md#helper-selection). These experiments stay local. [Source sharing](docs/predict.md#source-context) remains off by default.
 
 Predict learns locally. In managed projects, it can share a short hint with your agent when a pattern consistently beats simpler guesses. It never runs a command or grants permission.
 
@@ -62,7 +62,7 @@ umbra --version
 
 If Homebrew reports an **untrusted tap**, review the [formula](https://github.com/Alphabetsoup16/homebrew-tap/blob/main/Formula/umbra.rb). If you trust it, run `brew trust --formula alphabetsoup16/tap/umbra` and repeat the install. This limits trust to Umbra.
 
-Check the formula version before installing. Homebrew can lag behind PyPI. To build version 2.0.0 yourself, use the [source ZIP and checksum](https://github.com/Alphabetsoup16/umbra/releases/tag/v2.0.0). The [Compact model card](MODEL_CARD.md) covers the embedded weights, limits and evaluation. [Shadow comparisons](docs/predict.md#frozen-public-gru) measure predictions without sending experimental suggestions.
+Check the formula version before installing. Homebrew can lag behind PyPI. To build version 3.0.0 yourself, use the [source ZIP and checksum](https://github.com/Alphabetsoup16/umbra/releases/tag/v3.0.0). The [Compact model card](MODEL_CARD.md) covers the embedded weights, limits and evaluation. [Shadow comparisons](docs/predict.md#frozen-public-gru) measure predictions without sending experimental suggestions.
 
 ### Upgrade an existing installation
 

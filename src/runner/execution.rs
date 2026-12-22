@@ -1,6 +1,6 @@
 //! Run approved tools without inheriting client environment or forwarding test text.
 use super::*;
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{Pid, Signal, WaitIdOptions, kill_process_group, waitid};
 use std::{
     collections::{BTreeMap, BTreeSet},
     os::unix::process::CommandExt,
@@ -61,8 +61,11 @@ pub(super) fn supervised(
                 }
             }
             if data.is_some() {
-                if let Some(status) = child.try_wait()? {
-                    return Ok((status.code().unwrap_or(2), data.take().unwrap()));
+                // Leave the leader waitable until group cleanup. Reaping it first
+                // allows the numeric group id to be reused by an unrelated process.
+                let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+                if let Some(status) = waitid(rustix::process::WaitId::Pid(group), options)? {
+                    return Ok((status.exit_status().unwrap_or(2), data.take().unwrap()));
                 }
                 thread::sleep(Duration::from_millis(20))
             }
@@ -74,9 +77,7 @@ pub(super) fn supervised(
     if suite || result.is_err() {
         let _ = kill_process_group(group, Signal::KILL);
     }
-    if result.is_err() {
-        let _ = child.wait();
-    }
+    child.wait()?;
     result
 }
 
@@ -384,6 +385,16 @@ fn nested_go_counts() {
 }
 
 #[test]
+fn closed_stdout_does_not_imply_completion() -> Result<()> {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", "exec >&-; sleep 0.1; exit 7"]);
+    let (code, out) = supervised(cmd, true, Duration::from_secs(3), 128, &|| Ok(()))?;
+    assert_eq!(code, 7);
+    assert!(out.is_empty());
+    Ok(())
+}
+
+#[test]
 fn completed_suite_reaps_same_group_helpers() -> Result<()> {
     for exit in [0, 1] {
         let mut cmd = Command::new("/bin/sh");
@@ -392,24 +403,7 @@ fn completed_suite_reaps_same_group_helpers() -> Result<()> {
         let (code, out) = supervised(cmd, true, Duration::from_secs(3), 128, &|| Ok(()))?;
         assert_eq!(code, exit);
         let pid = String::from_utf8(out)?.trim().to_owned();
-        for _ in 0..50 {
-            if !Command::new("/bin/kill")
-                .args(["-0", &pid])
-                .stderr(Stdio::null())
-                .status()?
-                .success()
-            {
-                break;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        assert!(
-            !Command::new("/bin/kill")
-                .args(["-0", &pid])
-                .stderr(Stdio::null())
-                .status()?
-                .success()
-        );
+        crate::subprocess::tests::assert_helper_stopped(&pid)?;
     }
     Ok(())
 }

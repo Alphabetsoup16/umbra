@@ -65,7 +65,7 @@ def stress(cli, repo, data, env):
     return result
 
 
-def bench(home,cli=CLI,full=False):
+def bench(home,cli=CLI,full=False,files=0):
     repo = home / "sample"
     repo.mkdir()
     data = home / "state"
@@ -101,6 +101,12 @@ def bench(home,cli=CLI,full=False):
     # Interleave the same requests with delivery enabled and disabled.
     (repo/"fee.ts").write_text("export const serviceFee = 37;\n")
     (repo/"total.ts").write_text("import {serviceFee} from './fee.ts'; export const total=serviceFee+1;\n")
+    if files:
+        noise = repo / "other"
+        noise.mkdir()
+        for i in range(files):
+            (noise/f"unit{i}.ts").write_text(f"export const other{i} = {i};\n")
+        run("git", "add", "other")
     run("git","add","fee.ts","total.ts")
     run("git","-c","user.name=Fixture","-c","user.email=test@example.invalid","commit","-qm","context")
     timings = {"enabled": [], "disabled": []}
@@ -119,7 +125,7 @@ def bench(home,cli=CLI,full=False):
                        p95_ms=round(quantiles(times,n=100,method="inclusive")[94],2))
                for key,times in timings.items()}
     peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-    return dict(samples=len(samples), context=context, stress=extra, binary_bytes=cli.stat().st_size,
+    return dict(extra_files=files, samples=len(samples), context=context, stress=extra, binary_bytes=cli.stat().st_size,
                 p95_ms=round(quantiles(samples, n=100, method="inclusive")[94], 2),
                 ordinary_bytes=ordinary, median_ms=round(median(samples), 2),
                 peak_child_kib=peak // 1024 if sys.platform == "darwin" else peak,
@@ -128,7 +134,7 @@ def bench(home,cli=CLI,full=False):
 
 def compare(before, after):
     """Timing is advisory. Check size on identical workloads and fail on lost writes."""
-    if before["samples"] != after["samples"] or before["stress"].keys() != after["stress"].keys():
+    if before.get("extra_files",0) != after.get("extra_files",0) or before["samples"] != after["samples"] or before["stress"].keys() != after["stress"].keys():
         raise ValueError("Different benchmark workloads")
     for key in ("binary_bytes", "ordinary_bytes", "store_bytes", "peak_child_kib", "median_ms", "p95_ms"):
         ratio = after[key] / max(1, before[key])
@@ -142,9 +148,12 @@ if __name__ == "__main__":
     parser.add_argument("--stress",action="store_true",help="Check concurrent reports against 15,900 synthetic events")
     parser.add_argument("--cli",type=Path,default=CLI,help="Reviewed Umbra executable")
     parser.add_argument("--baseline", type=Path, help="Compare with a JSON run on the same machine")
+    parser.add_argument("--files",type=int,default=0,help="Extra tracked TypeScript files for named request timing (0–5000)")
     args = parser.parse_args()
+    if not 0 <= args.files <= 5000:
+        parser.error("--files must be between 0 and 5000")
     with tempfile.TemporaryDirectory(prefix="umbra-bench-") as tmp:
-        result = bench(Path(tmp).resolve(), args.cli.resolve(strict=True), args.stress)
+        result = bench(Path(tmp).resolve(), args.cli.resolve(strict=True), args.stress, args.files)
         print(json.dumps(result))
         if args.baseline:
             compare(json.loads(args.baseline.read_text()), result)

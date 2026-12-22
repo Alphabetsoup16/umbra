@@ -32,17 +32,24 @@ pub(super) fn settle(pending: &V, action: &str, edits: &V, t: i64) -> Result<(V,
         let base = i64::from(old["base"] == action);
         let picks = old["picks"].as_object_mut().ok_or("missing picks")?;
         for (name, count, seconds) in WINDOWS {
-            if let Some(pick) = picks.get(name) {
+            if let Some(pick) = picks.get_mut(name) {
                 if !(0..=seconds).contains(&elapsed) {
                     picks.remove(name);
-                } else if pick == action || steps >= count as i64 {
+                } else if steps < count as i64 {
+                    // Replace a matched label with its first lead. Like replay, grade
+                    // both hits and misses only when the full window is observable.
+                    if pick == action {
+                        *pick = json!(elapsed);
+                    }
+                } else {
+                    let first = pick.as_i64();
                     if scores[name].is_null() {
                         scores[name] = json!([]);
                     }
                     scores[name].as_array_mut().ok_or("score")?.push(json!([
-                        i64::from(pick == action),
+                        i64::from(first.is_some() || pick == action),
                         base,
-                        elapsed
+                        first.unwrap_or(elapsed)
                     ]));
                     picks.remove(name);
                 }
@@ -302,4 +309,34 @@ impl Frame<'_> {
         }
         Ok((picks, why))
     }
+}
+
+#[test]
+fn early_matches_need_a_complete_window_and_keep_first_lead() -> Result<()> {
+    for (name, count, seconds) in WINDOWS {
+        let start = json!([{"at":10,"steps":0,"base":"inspect","picks":{(name):"edit"}}]);
+        for hit in [true, false] {
+            let mut pending = start.clone();
+            for step in 1..=count {
+                let action = if hit { "edit" } else { "inspect" };
+                let (score, remaining) = settle(&pending, action, &V::Null, 10 + step as i64)?;
+                if step < count {
+                    assert_eq!(score, json!({}), "{name} step {step}");
+                } else {
+                    assert_eq!(
+                        score[name],
+                        json!([[i64::from(hit), i64::from(!hit), if hit { 1 } else { step }]])
+                    );
+                    assert!(remaining.is_empty());
+                }
+                pending = V::Array(remaining);
+                if step < count {
+                    let (expired, left) = settle(&pending, action, &V::Null, 11 + seconds)?;
+                    assert_eq!(expired, json!({}));
+                    assert!(left.is_empty());
+                }
+            }
+        }
+    }
+    Ok(())
 }

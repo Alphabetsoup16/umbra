@@ -12,13 +12,13 @@ Use the existing Umbra CLI from Hermes. No background worker or model is require
 {"repositories":{"demo":"/absolute/path/to/checkout"}}
 ```
 
-No configuration means no registered tools. The adapter registers `umbra_search` (code, similar and failed-check evidence), `repo_map`, `repo_symbol` and `umbra_status`. Single-repository turns can supply local task hints and reader presence. The status and event commands use Umbra's local coordination database. Disable event reporting with `UMBRA_COORD=off`. This does not disable explicit code lookups. The configured CLI and checkout must be trusted. Agents cannot set either through a tool call.
+No configuration means no registered tools. The adapter registers `umbra_search` (code, similar and failed-check evidence), `repo_map`, `repo_symbol` and `umbra_status`. Name exactly one checkout alias as a separate word for automatic hints and reader presence. If you enable source context for that managed project, eligible requests can send file contents to your model provider. The status and event commands use Umbra's local coordination database. Disable event reporting with `UMBRA_COORD=off`. This does not disable explicit code lookups. The configured CLI and checkout must be trusted. Agents cannot set either through a tool call.
 
 ## Embedded
 
 Hosts that already own workflow and approval hooks should load this package once, create a `Client` from their private alias-to-Path mapping and register its `tools()` descriptors through their existing handlers. Forward SessionStart and Stop through `activity()` once. Do not enable standalone registration alongside the embedded integration. A host can supply its own scoped history and why callbacks. The `lessons` module provides bounded local storage for host-approved corrections. It registers no note-writing tool. Keep note policy, credentials, reviewer selection, verification and human approvals in the host.
 
-Treat locations and checkpoints as local observations. Never send them automatically. No tool grants test trust, runs tests, applies edits or approves a review.
+Keep checkpoints and local activity out of external reviews. No tool grants test trust, runs tests, applies edits or approves a review.
 
 ## Desktop review panel
 
@@ -26,7 +26,6 @@ The optional [Umbra panel](umbra/) works without the agent tools. It has no mode
 
 1. Check that `umbra predict --dashboard --json` returns schema 1. Use the native binary from the same reviewed source revision. An older release may not support this command.
 2. Copy the entire `integrations/hermes/umbra` directory into the local profile's `plugins` directory. Enable the `umbra` plugin in that profile and restart its gateway and Desktop.
-2. Run `umbra setup` to review the detected locations. Use `umbra setup --apply` to install the adapter in configured profiles. Setup skips profiles with an embedded `workspace-evidence` integration and never creates repository aliases.
 3. Enable Umbra under Capabilities → Plugins. Select **Open Umbra** in the command palette. Use **Refresh** for a new snapshot. A cold start with no history needs no setup beyond connecting an agent.
 
 The backend supports a standalone native installation and the standard Homebrew prefixes. It deliberately ignores workspace executables and custom data homes. It uses only the local Hermes runtime and CLI. To remove the panel, disable both halves and remove the profile's `plugins/umbra` directory. The separately installed `hermes-umbra` tool adapter and Umbra data remain in place.

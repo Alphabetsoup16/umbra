@@ -48,6 +48,9 @@ fn suggest(root: &Path, prompt: &str) -> Result<Value> {
     {
         return Ok(json!([]));
     }
+    if crate::predict::learning::fully_named(prompt) {
+        return Ok(json!([]));
+    }
     let query = prompt
         .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '$'))
         .filter(|w| {

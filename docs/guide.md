@@ -134,12 +134,16 @@ one scope without opening the provenance database, touching Git refs or draining
 
 ## Shared agent commands
 
-Learning and recall work with the bundled adapter. Structure and verification require a separately configured workspace-evidence plugin. Paper search requires public-web and its Hermes runtime. These optional integrations expect the account's Hermes mac profile. A standalone installation reports unavailable capabilities without installing anything.
+When managed source context is enabled, Umbra can evaluate same-file helpers for a named Go, Rust, TypeScript or Python function in shadow mode. It tries the optional ast-grep executable only when native lookup leaves a possible dependency unresolved. The parser receives the verified file on standard input, up to 64 KiB. Umbra never sends these candidate excerpts to a model. The existing whole-file delivery setting is separate.
+
+This fallback looks for ast-grep in `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin`. It needs no Hermes profile, language server or background index. If the executable is absent, fails or takes longer than 75 ms, Umbra keeps the native result.
+
+Learning and recall work with the bundled adapter. The explicit structure command and verification require a separately configured workspace-evidence plugin. Paper search requires public-web and its Hermes runtime. These optional integrations expect the account's Hermes mac profile. A standalone installation reports unavailable capabilities without installing anything.
 
 Codex and Antigravity use the existing SessionStart hook. In an unambiguous Git project they receive up to three fixed verification tips from recent project evidence. No transcript or user prose is included. Use `umbra recall` after switching projects. The legacy `lessons` and transcript commands can expose private text and are separate from automatic recall.
 
 - `umbra learn concurrency` records a fixed tip in the existing 90-day project store. Hermes can retrieve the tip in approved projects. A replicated property failure records a replay pointer automatically. No external model receives the raw replay record from the hook.
-- `umbra structure python 'return $A // $B' --path batches.py` searches an Umbra sample of tracked files. Narrow the path when results are partial.
+- `umbra structure python 'return $A // $B' --path batches.py` uses the optional Hermes workspace-evidence plugin and ast-grep to search a bounded sample of tracked files. Narrow the path when results are partial. A syntax match can refer to a locally shadowed name. Check the binding before editing.
 - `umbra verify --stdin` accepts a JSON test request for an existing Hermes verifier target. It uses the isolated trial runner. It never applies a candidate, calls a reviewer or provides an approval token. Exit 0 means the requested checks passed, 1 means failed or blocked, 2 indicates an invalid or unavailable request.
 - `umbra papers search 'public topic'` sends that exact public topic to Crossref and OpenAlex. `umbra papers read https://arxiv.org/abs/1706.03762 2` reads physical page 2. These explicit network commands use the local Hermes libraries. No model, account credentials, or gateway required.
 

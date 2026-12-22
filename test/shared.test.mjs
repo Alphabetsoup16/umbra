@@ -100,3 +100,28 @@ test("invalid CLI input cannot fall back to an unintended operation", t => {
     assert.notEqual(run(args).status, 0, args.join(" "));
   }
 });
+
+test("structure scopes the file reader and copied map to the same checkout",t=>{
+  const {root,home}=fixture(t);
+  const probe=`import pwd,runpy,sys,types
+from pathlib import Path
+pwd.getpwuid=lambda uid: types.SimpleNamespace(pw_dir=sys.argv[2])
+plugins=Path(sys.argv[2])/".hermes/profiles/mac/plugins/workspace-evidence"
+plugins.mkdir(parents=True)
+(plugins/"__init__.py").touch()
+command=runpy.run_path(sys.argv[1])["command"]
+class Client:
+    def __init__(self,roots):
+        self.roots=dict(roots)
+    def repo_map(self,key):
+        return self.roots[key]
+original=Client({"other":Path(sys.argv[2])})
+pkg=types.SimpleNamespace(REPOS={},adapter=types.SimpleNamespace(Client=Client),repo_map=original.repo_map)
+pkg.structure=lambda key,*args: (pkg.REPOS[key][0],pkg.repo_map(key))
+command.__globals__["evidence"]=lambda:pkg
+assert command("structure",["go","run()"])==((Path.cwd(),Path.cwd()),0)
+assert set(original.roots)=={"other"}
+assert set(pkg.repo_map.__self__.roots)=={"current"}`;
+  const result=spawnSync(PYTHON,["-ISB","-c",probe,fileURLToPath(new URL("../resources/shared.py",import.meta.url)),home],{cwd:root,encoding:"utf8"});
+  assert.equal(result.status,0,result.stderr);
+});

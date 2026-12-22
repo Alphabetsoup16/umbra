@@ -29,7 +29,7 @@ function git(args, cwd) {
 }
 
 function setupTestEnv() {
-  const base = mkdtempSync(path.join(os.tmpdir(), "umbra-test-"));
+  const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), "umbra-test-")));
   const repo = path.join(base, "repo");
   const memHome = path.join(base, "mem");
   mkdirSync(repo, { recursive: true });

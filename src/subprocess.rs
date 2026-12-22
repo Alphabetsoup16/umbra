@@ -1,6 +1,8 @@
 //! Bound stdout, stderr and lifetime for child processes.
+use rustix::process::{Pid, Signal, kill_process_group};
 use std::{
     io::{self, Read},
+    os::unix::process::CommandExt,
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -37,13 +39,31 @@ pub(crate) fn execute_with_limit(
     execute_input(cmd, budget, limit, Stdio::null())
 }
 pub(crate) fn execute_input(
-    mut cmd: Command,
+    cmd: Command,
     budget: Duration,
     limit: usize,
     input: Stdio,
 ) -> io::Result<Output> {
+    run(cmd, budget, limit, Some(input))
+}
+pub(crate) fn execute_stdin(cmd: Command, budget: Duration, limit: usize) -> io::Result<Output> {
+    use std::io::IsTerminal;
+    let pipe = (!io::stdin().is_terminal()).then(Stdio::inherit);
+    run(cmd, budget, limit, pipe)
+}
+fn run(
+    mut cmd: Command,
+    budget: Duration,
+    limit: usize,
+    input: Option<Stdio>,
+) -> io::Result<Output> {
+    // An interactive verifier must stay in the foreground to read its terminal.
+    let private_group = input.is_some();
+    if private_group {
+        cmd.process_group(0);
+    }
     let mut child = cmd
-        .stdin(input)
+        .stdin(input.unwrap_or_else(Stdio::inherit))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
@@ -85,6 +105,11 @@ pub(crate) fn execute_input(
     };
     let result = run();
     if result.is_err() {
+        // Helpers can keep pipes and reader threads alive after their parent exits.
+        // Kill the private group before waiting so the leader PID is still pinned.
+        if private_group && let Some(group) = Pid::from_raw(child.id() as i32) {
+            let _ = kill_process_group(group, Signal::KILL);
+        }
         let _ = child.kill();
         let _ = child.wait();
     } else {
@@ -95,7 +120,7 @@ pub(crate) fn execute_input(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     #[test]
     fn bounded_output() {
@@ -112,5 +137,40 @@ mod tests {
                 .to_string(),
             "ETIMEDOUT"
         );
+    }
+    #[test]
+    fn output_limit_stops_same_group_helpers() -> crate::Result<()> {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = std::env::temp_dir().join(format!("umbra-helper-{}", std::process::id()));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let marker = dir.join("pid");
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args([
+            "-c",
+            r#"sleep 5 & echo $! > "$1"; printf overflow; wait"#,
+            "test",
+        ])
+        .arg(&marker);
+        let err = execute_with_limit(cmd, Duration::from_secs(3), 4).unwrap_err();
+        let pid = std::fs::read_to_string(&marker)?;
+        std::fs::remove_file(marker)?;
+        std::fs::remove_dir(dir)?;
+        assert_eq!(err.to_string(), "ENOBUFS");
+        assert_helper_stopped(pid.trim())
+    }
+
+    pub(crate) fn assert_helper_stopped(pid: &str) -> crate::Result<()> {
+        for _ in 0..50 {
+            if !Command::new("/bin/kill")
+                .args(["-0", pid])
+                .stderr(Stdio::null())
+                .status()?
+                .success()
+            {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        panic!("helper outlived its failed command");
     }
 }

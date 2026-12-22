@@ -419,14 +419,25 @@ fn preferences(db: &rusqlite::Connection, project: &[u8], at: i64) -> Result<Val
     let mut result = json!({"instruction_signals":{},"correction_signals":{},"linked_instruction_signals":{},"linked_correction_signals":{},"request_author":"unknown","inferred_candidates":{},"observed_sequences":{},"authority":"descriptive only"});
     let mut comparisons = crate::predict::preferences::Comparisons::default();
     let mut support: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut previous = HashMap::new();
+    let mut previous = HashMap::<String, HashMap<String, (i64, String)>>::new();
     let mut habits: HashMap<String, (usize, usize)> = HashMap::new();
-    let mut stmt=db.prepare("SELECT action,scores FROM episodes WHERE project=? AND seen BETWEEN ? AND ? AND NOT exposed AND host IS NOT NULL AND host!='' ORDER BY rowid")?;
+    let mut stmt = db.prepare(
+        "SELECT host,seen,action,CASE WHEN NOT exposed THEN scores END FROM episodes
+         WHERE project=? AND seen BETWEEN ? AND ? AND host IS NOT NULL AND host!='' ORDER BY rowid",
+    )?;
     let mut rows = stmt.query(params![project, at - 7 * 86400, at])?;
     while let Some(row) = rows.next()? {
-        let scores: Value = serde_json::from_str(row.get_ref(1)?.as_str()?)?;
+        // As in blind replay, a withheld operation can interrupt any stream on its host.
+        let streams = previous.entry(row.get(0)?).or_default();
+        let seen: i64 = row.get(1)?;
+        let Some(raw) = row.get_ref(3)?.as_str_or_null()? else {
+            streams.clear();
+            continue;
+        };
+        let scores: Value = serde_json::from_str(raw)?;
         let data = &scores["v3"];
         if data["assigned"] != true {
+            streams.clear();
             continue;
         }
         let sid = data["sid"].as_str().ok_or("missing scope")?;
@@ -454,8 +465,10 @@ fn preferences(db: &rusqlite::Connection, project: &[u8], at: i64) -> Result<Val
                 sessions.insert(session.to_owned());
             }
         }
-        let action: String = row.get(0)?;
-        if let Some(prev) = previous.insert(sid.to_owned(), action.clone())
+        let action: String = row.get(2)?;
+        if let Some((last, prev)) = streams.insert(sid.to_owned(), (seen, action.clone()))
+            && (0..=3600).contains(&seen.saturating_sub(last))
+            && data["resumed"] != true
             && data["reset"] == false
         {
             let index = habits.len();
@@ -510,5 +523,32 @@ fn comparison_replay_is_blind_recent_and_project_local() -> Result<()> {
     assert_eq!(pair["predictions"], 0);
     assert_eq!(report["inferred_candidates"], json!({}));
     assert!(!report.to_string().contains("test-"));
+    Ok(())
+}
+
+#[test]
+fn habits_require_uninterrupted_host_observations() -> Result<()> {
+    let db = reports::isolated_store()?;
+    for (host, action, at, exposed, assigned) in [
+        ("codex", "search", 1, false, true),
+        ("hermes", "inspect", 1, false, true),
+        ("codex", "edit", 2, true, true),
+        ("hermes", "edit", 3, false, true),
+        ("codex", "check", 3, false, true),
+        ("codex", "inspect", 4, false, false),
+        ("codex", "edit", 5, false, true),
+        ("codex", "search", 4, false, true),
+        ("codex", "edit", 4000, false, true),
+    ] {
+        let data = json!({"v3":{"assigned":assigned,"origin":"tool","reset":false,"preferences":[],"sid":host}});
+        db.execute(
+            "INSERT INTO episodes VALUES(?,?,'debug',?,'',?,?,?)",
+            params![b"p", host, action, at, data.to_string(), exposed],
+        )?;
+    }
+    assert_eq!(
+        preferences(&db, b"p", 4000)?["observed_sequences"],
+        json!({"inspect -> edit":1})
+    );
     Ok(())
 }

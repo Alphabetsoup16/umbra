@@ -117,6 +117,9 @@ def command(cmd,args):
     if cmd=="structure" and len(args) in (2,3):
         # A process-local alias only for read-only navigation. Never use for verification.
         pkg.REPOS["current"]=(ROOT,None,())
+        # The plugin binds repo_map to a copy of REPOS at import time.
+        # Give only navigation the same checkout as the source reader.
+        pkg.repo_map=pkg.adapter.Client({"current":ROOT}).repo_map
         return pkg.structure("current",*args),0
     raise ValueError("Check umbra "+cmd+" --help.")
 

@@ -429,15 +429,246 @@ class Hooks(unittest.TestCase):
             body = f"{decl} findItem() {{}}\n"
             path.write_text("// unique_source_marker\n"*90+body)
             self.assertEqual(planned(ask),6)
+            focused = f"Review findItem in a.{ext}"
+            self.assertEqual(planned(focused),7)
+            self.assertEqual(planned(focused+f". Also inspect b.{ext}."),4)
+            path.write_text(body.replace("{}", "{ /* " + "x"*1600 + " */ }"))
+            self.assertEqual(planned(focused),4)
+            path.write_text(body.replace("{}", "{ /* password */ }"))
+            self.assertEqual(planned(focused),4)
             for invalid in (body*2, "/*\n"+body+"*/", "// ignored\n"*6500+body):
                 path.write_text(invalid)
                 self.assertEqual(planned(ask),4)
             path.write_text(body)
+            self.assertEqual(planned(focused+f". Compare b.{ext}."),5)
         (self.cwd/"b.ts").write_text("a"*1536)
         self.assertEqual(planned("Read a.ts b.ts"),4)
         (self.cwd/"b.ts").unlink()
         (self.cwd/"b.ts").symlink_to("a.ts")
         self.assertEqual(planned("Inspect b.ts a.ts"),4)
+
+    def test_focused_context_is_verified_but_never_sent(self):
+        self.cli("mode","managed")
+        self.cli("predict","--context-on")
+        path = self.cwd/"billing.ts"
+        text = "// unrelated\n"*200+"export function price(n:number) { return n*7823; }\n"
+        path.write_text(text)
+        self.git("add", "billing.ts")
+        self.git("-c","user.name=test","-c","user.email=test@example.invalid","commit","-qm","focus")
+        def verify(session, plan):
+            prompt = "In billing, inspect price in billing.ts. What does price(8) return?"
+            reply = self.cli("hook","codex","UserPromptSubmit",
+                             payload=dict(session_id=session,cwd=str(self.cwd),prompt=prompt))
+            with storage.store(self.home) as db:
+                raw, = db.execute("SELECT scores FROM episodes ORDER BY rowid DESC LIMIT 1").fetchone()
+            self.assertNotIn("n*7823", raw+json.dumps(reply))
+            row = json.loads(raw)["v3"]
+            self.assertEqual(row["context_v2"],plan)
+            self.assertNotIn("context_sent",row)
+        verify("clean",7)
+        path.write_text(text+"// changed outside selection\n")
+        verify("dirty",4)
+        self.git("add","billing.ts")
+        path.write_text(text)
+        verify("staged",4)
+
+    def test_optional_syntax_never_sends_source(self):
+        if not any(Path(p,"ast-grep").is_file() for p in ("/opt/homebrew/bin","/usr/local/bin","/usr/bin")):
+            self.skipTest("optional syntax provider unavailable")
+        self.cli("mode","managed")
+        self.cli("predict","--context-on")
+        file=self.cwd/"calc.py"
+        file.write_text("def entry(): return local_only()\ndef local_only(): return 789132\n")
+        self.git("add","calc.py")
+        self.git("-c","user.name=test","-c","user.email=test@example.invalid","commit","-qm","syntax")
+        def check(label,expected):
+            reply=self.cli("hook","codex","UserPromptSubmit",
+                payload=dict(session_id=label,cwd=str(self.cwd),prompt="Review entry in calc.py"))
+            with storage.store(self.home) as db:
+                raw,=db.execute("SELECT scores FROM episodes ORDER BY rowid DESC LIMIT 1").fetchone()
+            row=json.loads(raw)["v3"]
+            self.assertEqual(row["context_v2"],expected)
+            self.assertNotIn("context_sent",row)
+            for marker in ("local_only","789132"):
+                self.assertNotIn(marker,raw+json.dumps(reply))
+        check("verified",11)
+        file.write_text(file.read_text()+"# change outside the selection\n")
+        check("dirty",4)
+        self.git("add","calc.py")
+        check("staged",4)
+
+    def test_dependent_context_stays_local_and_requires_clean_evidence(self):
+        self.cli("mode","managed")
+        self.cli("predict","--context-on")
+        def commit():
+            self.git("add",".")
+            self.git("-c","user.name=test","-c","user.email=test@example.invalid","commit","-qm","dependencies")
+        def observe(case, plan, prompt="Review charge in rate.go"):
+            reply=self.cli("hook","codex","UserPromptSubmit",
+                           payload=dict(session_id=case,cwd=str(self.cwd),prompt=prompt))
+            with storage.store(self.home) as db:
+                raw,=db.execute("SELECT scores FROM episodes ORDER BY rowid DESC LIMIT 1").fetchone()
+            row=json.loads(raw)["v3"]
+            self.assertEqual(row["context_v2"],plan,case)
+            self.assertNotIn("context_sent",row)
+            for token in ("const step","n/step","unusedValue","rates.fee","units * FEE","const tax","const TAX"):
+                self.assertNotIn(token,raw+json.dumps(reply))
+        entry=self.cwd/"rate.go"
+        table=self.cwd/"scale.go"
+        entry.write_text("package main\nfunc charge(n int) int { return n/step + base }\n")
+        original="package main\nconst step = 7\nconst base = 2\nconst unusedValue = 31\n"
+        table.write_text(original)
+        commit()
+        observe("joined",8)
+        observe("restricted",7,"Review charge in rate.go. Do not send code.")
+        extra=self.cwd/"more.go"
+        extra.write_text("package main\nconst step = 1\n")
+        observe("ambiguous",7)
+        extra.unlink()
+        table.write_text(original.replace("31","32"))
+        observe("unrelated-change",7)
+        self.git("add","scale.go")
+        table.write_text(original)
+        observe("index-only",7)
+        self.git("add","scale.go")
+        table.unlink()
+        table.symlink_to(entry)
+        observe("symlink",7)
+        table.unlink()
+        table.write_text("package main\nconst step = 7\n")
+        commit()
+        observe("incomplete",7)
+        table.write_text(original)
+        commit()
+        observe("recovered",8)
+        for language,binding,expression,constants in [
+            ("ts", "import * as rates from './prices.ts';",
+             "export function charge(x: number) { return x * rates.fee + rates.tax; }",
+             "export const fee = 4;\nexport const tax = 9;\n"),
+            ("rs", "use crate::prices::*;",
+             "pub fn charge(units: i32) -> i32 { units * FEE + TAX }",
+             "pub const FEE: i32 = 4;\npub const TAX: i32 = 9;\n"),
+        ]:
+            prompt=f"Debug charge in cart.{language}."
+            caller=self.cwd/f"cart.{language}"
+            dependency=self.cwd/f"prices.{language}"
+            caller.write_text(f"{binding}\n{expression}\n")
+            dependency.write_text(constants)
+            commit()
+            observe(language,8,prompt)
+            dependency.write_text(constants.replace("9","7"))
+            observe(language+"-dirty",7,prompt)
+            dependency.write_text(constants+constants)
+            commit()
+            observe(language+"-duplicate",7,prompt)
+            dependency.write_text(constants)
+            caller.write_text(f"{binding}\n{expression.replace('tax','missing').replace('TAX','MISSING')}\n")
+            commit()
+            observe(language+"-missing",7,prompt)
+
+    def test_nested_helper_scope_is_shadow_only(self):
+        self.cli("mode","managed")
+        self.cli("predict","--context-on")
+        def commit():
+            self.git("add",".")
+            self.git("-c","user.name=test","-c","user.email=test@example.invalid","commit","-qm","fixture")
+        def observe(path, case, plan):
+            reply=self.cli("hook","codex","UserPromptSubmit",
+                           payload=dict(session_id=case,cwd=str(self.cwd),prompt=f"Review charge in {path}"))
+            with storage.store(self.home) as db:
+                raw,=db.execute("SELECT scores FROM episodes ORDER BY rowid DESC LIMIT 1").fetchone()
+            row=json.loads(raw)["v3"]
+            self.assertEqual(row["context_v2"],plan,case)
+            self.assertNotIn("context_sent",row)
+            for text in ("scale(n)","x * 37","x * 99"):
+                self.assertNotIn(text,raw+json.dumps(reply))
+
+        for path,other,entry,helper in [
+            ("src/order.rs","src/rates.rs",
+             "use super::rates::*;\npub fn charge(n: i32) -> i32 { scale(n) + RATE }\n",
+             "pub const RATE: i32 = 7;\npub fn scale(x: i32) -> i32 {\n    x * 37\n}\n"),
+            ("lib/web/cart.ts","lib/web/math/rates.ts",
+             "import * as p from './math/rates.ts';\nexport function charge(n: number) { return p.scale(n); }\n",
+             "export function scale(x: number): number {\n  return x * 37;\n}\n"),
+            ("go/pkg/bill.go","go/pkg/rates.go",
+             "package bill\nfunc charge(n int) int { return scale(n) }\n",
+             "package bill\nfunc scale(x int) int {\n\treturn x * 37\n}\n"),
+        ]:
+            caller,dep=self.cwd/path,self.cwd/other
+            wrong=self.cwd/"unrelated"/dep.name
+            for f in (caller,dep,wrong):
+                f.parent.mkdir(parents=True,exist_ok=True)
+            caller.write_text(entry)
+            wrong.write_text(helper.replace("37","99"))
+            commit()
+            observe(path,path+"-wrong-package",7)
+            dep.write_text(helper)
+            commit()
+            observe(path,path+"-clean",9)
+            dep.write_text(helper.replace("37","38"))
+            observe(path,path+"-dirty",7)
+            dep.write_text(helper.replace("x * 37","nested(x)"))
+            commit()
+            observe(path,path+"-missing-leaf",7)
+            leaf=helper.split("\n",1)[-1] if not path.endswith(".ts") else helper
+            dep.write_text(dep.read_text()+leaf.replace("scale(","nested("))
+            commit()
+            observe(path,path+"-chain",10)
+            dep.write_text(dep.read_text().replace("x * 37","scale(x)"))
+            commit()
+            observe(path,path+"-cycle",7)
+            dep.write_text(helper)
+            caller.write_text(entry.replace("scale(n)","scale(n + 1)"))
+            commit()
+            observe(path,path+"-unsupported",7)
+
+            # A same-named sibling must not resolve an unqualified recursive call.
+            if path.endswith((".rs",".go")):
+                caller.write_text(entry.replace("scale(n)","charge(n)"))
+                dep.write_text(helper.replace("scale(","charge("))
+                commit()
+                observe(path,path+"-recursive",7)
+
+        path="src/pipeline.go"
+        caller=self.cwd/path
+        caller.write_text("package pipeline\nfunc charge(n int) int { return scale(n) }\n"
+                          "func scale(x int) int { return inner(x) }\nfunc inner(x int) int { return x * 99 }\n")
+        commit()
+        observe(path,"trace",11)
+        caller.write_text(caller.read_text().replace("return x * 99", "/*"+"z"*1600+"*/ return x * 99"))
+        commit()
+        observe(path,"outline",12)
+        caller.write_text(caller.read_text()+"// changed\n")
+        observe(path,"stale-trace",4)
+
+    def test_batch_delivery_requires_matching_index_head_and_worktree(self):
+        self.cli("mode", "managed")
+        self.cli("predict", "--context-on")
+        for name in ("a.rs", "b.rs", "c.rs"):
+            (self.cwd/name).write_text(f"// {name} fixture\nfn example() {{}}\n")
+        self.git("add", ".")
+        self.git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "three")
+        def sent(session, prompt="Compare c.rs, b.rs and a.rs"):
+            reply = self.cli("hook", "codex", "UserPromptSubmit",
+                             payload=dict(session_id=session, cwd=str(self.cwd), prompt=prompt))
+            return "fixture" in json.dumps(reply)
+        self.assertTrue(sent("clean"))
+        b = self.cwd/"b.rs"
+        original = b.read_bytes()
+        b.write_text("// staged alternative")
+        self.git("add", "b.rs")
+        b.write_bytes(original)
+        self.assertFalse(sent("index-only"))
+        self.git("add", "b.rs")
+        self.assertTrue(sent("restored"))
+        for i, ask in enumerate(("Read only a.rs and leave b.rs alone",
+                                 "Compare a.rs and b.rs but don't send source",
+                                 "Can you explain a.rs and b.rs locally only?",
+                                 "Compare a.rs and b.rs, no sharing",
+                                 "Compare a.rs and b.rs, omit b.rs",
+                                 "Compare a.rs and b.rs but do NOT include code")):
+            self.assertFalse(sent(f"limited-{i}", ask), ask)
+        self.assertTrue(sent("format", "Compare a.rs and b.rs. Return only a JSON integer."))
 
     def test_source_delivery_requires_project_consent_and_clean_snapshot(self):
         self.cli("mode","managed")
@@ -468,6 +699,13 @@ class Hooks(unittest.TestCase):
                 self.assertEqual(exposed,1)
                 self.assertTrue(json.loads(raw)["v3"]["context_sent"])
                 self.assertNotIn("unitPrice",raw)
+        self.cli("hook", "codex", "PostToolUse", payload=dict(session_id="active",
+                 cwd=str(self.cwd), tool_name="Read", tool_input={"file_path":str(a)}))
+        report = self.cli("predict", "--replay")
+        for host in ("codex", "antigravity", "hermes"):
+            self.assertEqual(report["collection"][host]["source_context"]["offered"], 1)
+        self.assertEqual(report["collection"]["codex"]["source_context"]["first_operation"], {"inspect":1})
+        self.assertEqual(report["by_host"]["codex"]["challengers"]["intelligence"]["collection"]["context_v2"]["delivered"], 1)
         for i,text in enumerate(("Do not read price.ts and tax.ts","Skip price.ts and compare tax.ts",
                                   "Mention price.ts and tax.ts","Compare price.ts and tax.ts without source")):
             self.assertNotIn("unitPrice",submit("denied"+str(i),text))
@@ -524,7 +762,7 @@ class Hooks(unittest.TestCase):
             self.assertEqual(counts,dict(source_fact=2,prepared=3,ordinary=1,delivered=0))
             current=report["by_host"][host]["challengers"]["intelligence"]["collection"]["context_v2"]
             partial=int(host=="codex")
-            self.assertEqual(current,dict(direct=1,complete=1,partial=partial,ordinary=4-partial,listed=0,location=0,delivered=0))
+            self.assertEqual(current,dict(direct=1,complete=1,partial=partial,ordinary=4-partial,listed=0,location=0,focused=0,with_constants=0,with_helper=0,with_chain=0,local_trace=0,local_outline=0,delivered=0))
         (self.cwd/"other.py").write_text("def double(): return 41\n")
         (self.cwd/"calc.py").unlink()
         (self.cwd/"calc.py").symlink_to("other.py")

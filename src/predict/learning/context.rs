@@ -1,6 +1,6 @@
 //! Request-local evidence. No project execution or source storage.
 use crate::{navigation, store};
-use std::{fs::File, path::Path, time::Duration};
+use std::{fs::File, io::Write, path::Path, time::Duration};
 
 #[derive(Debug, PartialEq)]
 enum Need {
@@ -24,6 +24,9 @@ macro_rules! pattern {
         &*R
     }};
 }
+
+mod constants;
+mod structure;
 
 fn parse(raw: &str) -> Option<Task> {
     if raw.len() >= 240 || !raw.is_ascii() || !raw.contains('.') || raw.contains(['@', '\n', '\r'])
@@ -110,7 +113,12 @@ fn parse(raw: &str) -> Option<Task> {
 }
 
 // Require one normal stage-zero index entry per requested path, in Git byte order.
-fn tracked(root: &Path, paths: &[&str]) -> Option<File> {
+struct Tracked {
+    dir: File,
+    blobs: Vec<String>,
+}
+
+fn tracked(root: &Path, paths: &[&str]) -> Option<Tracked> {
     let mut cmd = store::git_command(root);
     cmd.args(["--literal-pathspecs", "ls-files", "--stage", "-z", "--"])
         .args(paths);
@@ -121,6 +129,7 @@ fn tracked(root: &Path, paths: &[&str]) -> Option<File> {
     let mut rows = std::str::from_utf8(&out.stdout)
         .ok()?
         .split_terminator('\0');
+    let mut blobs = Vec::with_capacity(paths.len());
     for path in paths {
         let (meta, file) = rows.next()?.split_once('\t')?;
         if file != *path
@@ -129,15 +138,19 @@ fn tracked(root: &Path, paths: &[&str]) -> Option<File> {
         {
             return None;
         }
+        blobs.push(meta.split_once(' ')?.1.strip_suffix(" 0")?.to_owned());
     }
     if rows.next().is_some() {
         return None;
     }
-    File::open(root).ok()
+    Some(Tracked {
+        dir: File::open(root).ok()?,
+        blobs,
+    })
 }
 
 fn source(root: &Path, path: &str) -> Option<String> {
-    navigation::read_bounded(&tracked(root, &[path])?, path, 16384).ok()
+    navigation::read_bounded(&tracked(root, &[path])?.dir, path, 16384).ok()
 }
 
 // A deliberately small source grammar. Unsupported syntax stays with the agent.
@@ -262,7 +275,7 @@ fn evidence<'a>(task: &Task, src: &'a str) -> Option<Evidence<'a>> {
     has_body.then_some(Evidence::Excerpt(&src[start..end]))
 }
 
-// The experimental plan is ephemeral. Only its category crosses the hook boundary.
+// Only Listed can cross the hook boundary, after separate delivery checks.
 #[derive(Debug, PartialEq)]
 enum Plan {
     Direct(i64),
@@ -270,6 +283,12 @@ enum Plan {
     Partial(String),
     Listed(String),
     Location(usize),
+    Focused(String),
+    WithConstants(String),
+    WithHelper(String),
+    WithChain(String),
+    LocalTrace(String),
+    LocalOutline(String),
     Ordinary,
 }
 
@@ -282,6 +301,12 @@ impl Plan {
             Self::Ordinary => 4,
             Self::Listed(_) => 5,
             Self::Location(_) => 6,
+            Self::Focused(_) => 7,
+            Self::WithConstants(_) => 8,
+            Self::WithHelper(_) => 9,
+            Self::WithChain(_) => 10,
+            Self::LocalTrace(_) => 11,
+            Self::LocalOutline(_) => 12,
         }
     }
 }
@@ -370,18 +395,21 @@ fn bundle(task: &Task, src: &str, mut load: impl FnMut(&str) -> Option<String>) 
     }
 }
 
+fn path_word(word: &str) -> &str {
+    word.trim_end_matches(['`', ',', ':', '.', '?', ';'])
+        .trim_start_matches('`')
+}
+
 // A named file set is an observation, never proof of dependency closure.
 // Select only explicit, same-language paths. One index lookup covers the set.
-fn listed(root: &Path, prompt: &str, revision: Option<&str>) -> Option<String> {
+fn named_paths(prompt: &str) -> Option<Vec<&str>> {
     if prompt.len() >= 240 || !prompt.is_ascii() || prompt.contains(['\n', '\r']) {
         return None;
     }
     let mut paths = Vec::new();
     let mut language = None;
     for word in prompt.split_ascii_whitespace() {
-        let path = word
-            .trim_end_matches(['`', ',', ':', '.', '?', ';'])
-            .trim_start_matches('`');
+        let path = path_word(word);
         let Some((_, ext)) = path.rsplit_once('.') else {
             continue;
         };
@@ -406,11 +434,36 @@ fn listed(root: &Path, prompt: &str, revision: Option<&str>) -> Option<String> {
         return None;
     }
     paths.sort_unstable();
-    let dir = tracked(root, &paths)?;
+    Some(paths)
+}
+
+// Skip speculative repository-wide ranking only when the whole request
+// consists of a direct operation and explicit paths. Never infer consent.
+pub(crate) fn fully_named(prompt: &str) -> bool {
+    let Some(paths) = named_paths(prompt) else {
+        return false;
+    };
+    let mut words = prompt.split_ascii_whitespace();
+    let Some(verb) = words.next() else {
+        return false;
+    };
+    matches!(
+        verb.to_ascii_lowercase().as_str(),
+        "compare" | "review" | "inspect" | "check" | "debug" | "fix"
+    ) && words.all(|word| {
+        matches!(word, "and" | "vs" | "vs." | "with") || paths.contains(&path_word(word))
+    })
+}
+
+fn listed(root: &Path, prompt: &str, revision: Option<&str>) -> Option<String> {
+    let paths = named_paths(prompt)?;
+    let tracked = tracked(root, &paths)?;
+    let mut expected = Vec::new();
+    let mut queries = String::new();
     let mut packet = String::new();
-    for path in paths {
+    for (path, oid) in paths.into_iter().zip(tracked.blobs) {
         let room = PACKET.checked_sub(packet.len() + path.len() + 2)?;
-        let src = navigation::read_bounded(&dir, path, room as u64).ok()?;
+        let src = navigation::read_bounded(&tracked.dir, path, room as u64).ok()?;
         if src.trim().is_empty()
             || src
                 .bytes()
@@ -419,44 +472,200 @@ fn listed(root: &Path, prompt: &str, revision: Option<&str>) -> Option<String> {
             return None;
         }
         if let Some(head) = revision {
-            // Compare the exact bytes already read. No filters, project commands or lazy fetch.
-            let mut cmd = store::git_command(root);
-            cmd.env("GIT_NO_LAZY_FETCH", "1").args([
-                "--no-replace-objects",
-                "cat-file",
-                "blob",
-                &format!("{head}:{path}"),
-            ]);
-            let blob =
-                crate::subprocess::execute_with_limit(cmd, Duration::from_millis(100), PACKET)
-                    .ok()?;
-            if blob.code != 0 || blob.stdout != src.as_bytes() {
-                return None;
-            }
+            // Expected --batch frame uses the index ID and the exact bytes read.
+            // A staged-only change, missing blob or partial response fails closed.
+            writeln!(expected, "{oid} blob {}", src.len()).ok()?;
+            writeln!(expected, "{src}").ok()?;
+            queries.push_str(&format!("{head}:{path}\n"));
         }
         packet.push_str(path);
         packet.push('\n');
         packet.push_str(&src);
         packet.push('\n');
     }
+    verify_snapshot(root, &queries, &expected)?;
     Some(packet)
 }
 
-fn location(root: &Path, prompt: &str) -> Option<usize> {
+fn verify_snapshot(root: &Path, queries: &str, expected: &[u8]) -> Option<()> {
+    if !queries.is_empty() {
+        // At most three short ASCII queries, written before spawn. No disk or shell.
+        if queries.len() > 512 {
+            return None;
+        }
+        let (input, mut writer) = std::io::pipe().ok()?;
+        writer.write_all(queries.as_bytes()).ok()?;
+        drop(writer);
+        let mut cmd = store::git_command(root);
+        cmd.env("GIT_NO_LAZY_FETCH", "1")
+            .args(["--no-replace-objects", "cat-file", "--batch"]);
+        let out = crate::subprocess::execute_input(
+            cmd,
+            Duration::from_millis(100),
+            expected.len(),
+            input.into(),
+        )
+        .ok()?;
+        if out.code != 0 || out.stdout != expected {
+            return None;
+        }
+    }
+    Some(())
+}
+
+// Navigation leads only. A same-file match is not proof that all inputs
+// are known. Bound both failed lookups and the number of selected windows.
+fn local_trace(
+    path: &str,
+    functions: &navigation::Functions,
+    name: &str,
+    body: &str,
+) -> Option<Plan> {
+    let mut outlined = false;
+    let mut packet = format!("{path}\n{body}\n");
+    let mut queue = vec![(name.to_owned(), body, 0)];
+    let mut tried = std::collections::BTreeSet::new();
+    let mut i = 0;
+    while i < queue.len() {
+        let (_, current, depth) = queue[i];
+        i += 1;
+        if depth == 2 {
+            continue;
+        }
+        let masked = navigation::mask(path, current);
+        let (_, expr) = masked.split_once('{')?;
+        for cap in pattern!(r"\b([A-Za-z_]\w*)\s*\(").captures_iter(expr) {
+            let token = cap.get(1)?;
+            let key = token.as_str();
+            if expr[..token.start()].trim_end().ends_with(['.', ':', '$'])
+                || matches!(key, "if" | "for" | "while" | "switch" | "return" | "match")
+            {
+                continue;
+            }
+            if queue.iter().any(|(seen, _, d)| seen == key && *d <= depth) {
+                return None;
+            }
+            if !tried.insert(key.to_owned()) {
+                continue;
+            }
+            if tried.len() > 12 {
+                return None;
+            }
+            let Some(next) = functions.window(key) else {
+                continue;
+            };
+            if queue.len() >= 4
+                || masked[..masked.len() - expr.len() + token.start()]
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .any(|word| word == key)
+                || next
+                    .bytes()
+                    .any(|b| b.is_ascii_control() && !matches!(b, b'\n' | b'\r' | b'\t'))
+            {
+                return None;
+            }
+            // Never cut a body in half. Stop following this branch if
+            // only a declaration fits. Preserve space for later calls.
+            if packet.len() + next.len() + 1 > PACKET {
+                const OMITTED: &str = " [body omitted]\n";
+                let signature = next.lines().next()?.split_once('{')?.0.trim_end();
+                if !signature.contains(')')
+                    || signature.contains('/')
+                    || packet.len() + signature.len() + OMITTED.len() > PACKET
+                {
+                    return None;
+                }
+                packet.push_str(signature);
+                packet.push_str(OMITTED);
+                outlined = true;
+                queue.push((key.to_owned(), next, 2));
+                continue;
+            }
+            packet.push_str(next);
+            packet.push('\n');
+            queue.push((key.to_owned(), next, depth + 1));
+        }
+    }
+    if queue.len() == 1 || !safe(&packet) {
+        return None;
+    }
+    Some(if outlined {
+        Plan::LocalOutline(packet)
+    } else {
+        Plan::LocalTrace(packet)
+    })
+}
+
+// A single explicitly named function may fit even when its containing
+// file cannot. No additional source grant, model call or persistent excerpt.
+fn symbol_plan(root: &Path, prompt: &str, revision: Option<&str>) -> Option<Plan> {
     if prompt.len() >= 240 || !prompt.is_ascii() || prompt.contains(['\n', '\r']) {
         return None;
     }
+    // Parse the requested target, not mentions in the subsequent question.
+    let prompt = pattern!(r"(?i)^in [\w-]+, +").replace(prompt, "");
     let query = pattern!(
-        r"^(?:Where|where) is ([a-zA-Z_]\w*) defined in ",
-        r"([a-zA-Z0-9_][a-zA-Z0-9_./-]*\.(?:go|rs|ts))\?$",
+        r"(?i)^(where is|explain|review|inspect|debug|trace|fix) `?([a-z_]\w*)`?( defined)? in ",
+        r"`?([a-z0-9_][a-z0-9_./-]*\.(?:go|rs|ts|py))`?(?:[?.](?: +.*)?)?$",
     )
-    .captures(prompt)?;
-    let path = query.get(2)?.as_str();
-    if !super::input::eligible(path) {
+    .captures(&prompt)?;
+    let locate = query.get(1)?.as_str().eq_ignore_ascii_case("where is");
+    if locate != query.get(3).is_some() {
         return None;
     }
-    let data = navigation::read_bounded(&tracked(root, &[path])?, path, 65536).ok()?;
-    navigation::unique_function(path, &data, query.get(1)?.as_str())
+    let path = query.get(4)?.as_str();
+    let name = query.get(2)?.as_str();
+    if !super::input::eligible(path)
+        || prompt
+            .split_ascii_whitespace()
+            .map(path_word)
+            .any(|word| word != path && navigation::source(word))
+    {
+        return None;
+    }
+    let index = tracked(root, &[path])?;
+    let data = navigation::read_bounded(&index.dir, path, 65536).ok()?;
+    if locate {
+        return navigation::unique_function(path, &data, name).map(Plan::Location);
+    }
+    if !safe(path) {
+        return None;
+    }
+    let functions = navigation::Functions::new(path, &data);
+    let body = functions.window(name);
+    if let Some(body) = body
+        && (body.len() + path.len() + 2 > PACKET
+            || !safe(body)
+            || body
+                .bytes()
+                .any(|b| b.is_ascii_control() && !matches!(b, b'\n' | b'\t' | b'\r')))
+    {
+        return None;
+    }
+    if let Some(head) = revision {
+        if let Some(body) = body
+            && let Some(joined) =
+                constants::resolve(root, head, path, name, &data, body, index.blobs.first()?)
+        {
+            return Some(joined);
+        }
+        let expected = format!("{} blob {}\n{data}\n", index.blobs.first()?, data.len());
+        verify_snapshot(root, &format!("{head}:{path}\n"), expected.as_bytes())?;
+        if let Some(body) = body
+            && let Some(trace) = local_trace(path, &functions, name, body)
+        {
+            return Some(trace);
+        }
+        // Skip syntax parsing for known leaves. Unknown spans can still be recovered.
+        if body.is_none_or(|b| {
+            b.split_once('{')
+                .is_some_and(|(_, expr)| expr.contains('('))
+        }) && let Some(trace) = structure::trace(path, &data, name)
+        {
+            return Some(trace);
+        }
+    }
+    body.map(|body| Plan::Focused(format!("{path}\n{body}\n")))
 }
 
 fn plan(root: &Path, host: &str, prompt: &str, revision: Option<&str>) -> (u8, Plan) {
@@ -464,11 +673,13 @@ fn plan(root: &Path, host: &str, prompt: &str, revision: Option<&str>) -> (u8, P
     if !matches!(host, "codex" | "antigravity" | "hermes") {
         return ordinary;
     }
-    if let Some(line) = location(root, prompt) {
-        return (3, Plan::Location(line));
-    }
+    // Keep multi-file questions on the existing whole-file path. An
+    // excerpt from just the first file would hide an explicit dependency.
     if let Some(packet) = listed(root, prompt, revision) {
         return (3, Plan::Listed(packet));
+    }
+    if let Some(plan) = symbol_plan(root, prompt, revision) {
+        return (3, plan);
     }
     let Some(task) = parse(prompt) else {
         return ordinary;
@@ -508,15 +719,34 @@ fn plan(root: &Path, host: &str, prompt: &str, revision: Option<&str>) -> (u8, P
     }
 }
 
+fn requests_source(prompt: &str) -> bool {
+    // An operation word inside a path (e.g. review.ts) is not a request.
+    if prompt.len() >= 240 || !prompt.is_ascii() || prompt.bytes().any(|c| c.is_ascii_control()) {
+        return false;
+    }
+    let action = pattern!(
+        r"(?i)^(read|inspect|review|compare|explain|check|debug|trace|analyze|analyse|summarize|fix)$"
+    );
+    let restricted = pattern!(
+        r"(?i)\b(don't|dont|never|without|avoid|exclude|skip|except|omit|private|redacted|instead|ignore|not|",
+        r"no\s+(?:code|source|context|files?|reads?|access|tools|sharing|snippets?)|",
+        r"(?:read|inspect|use|review|locally|local)\s+only|only\s+(?:read|inspect|use|review)|leave\s+.+\s+alone)\b",
+    );
+    // A limit to the entire named set is compatible with delivering that set.
+    let scope = pattern!(r"(?i)\bread only these files\b").replace(prompt, "read these files");
+    prompt
+        .split_ascii_whitespace()
+        .any(|word| action.is_match(path_word(word)))
+        && !restricted.is_match(&scope)
+}
+
 pub(super) fn evaluate(
     scope: &store::Scope,
     host: &str,
     prompt: &str,
     send: bool,
 ) -> (u8, u8, Option<String>) {
-    let send = send && prompt.len()<240
-        && pattern!(r"(?i)\b(read|inspect|review|compare|explain|check|debug|trace|analyze|analyse|summarize|fix)\b").is_match(prompt)
-        && !pattern!(r"(?i)\b(don't|dont|do not|never|without|avoid|exclude|skip|except|private|redacted|instead|ignore|not|no (?:source|context|files|reads?|access|tools|sharing))\b").is_match(prompt);
+    let send = send && requests_source(prompt);
     let (prior, current) = plan(
         &scope.root,
         host,
@@ -542,6 +772,96 @@ fn safe(body: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_calls_are_partial_bounded_and_unqualified() {
+        fn trace(src: &str) -> Option<Plan> {
+            let f = navigation::Functions::new("a.go", src);
+            local_trace("a.go", &f, "entry", f.window("entry")?)
+        }
+        let src = "func entry() { first(); first() }\nfunc first() { second() }\nfunc second() { third() }\nfunc third() {}";
+        let Some(Plan::LocalTrace(packet)) = trace(src) else {
+            panic!()
+        };
+        assert_eq!(packet.matches("func ").count(), 3);
+        assert!(!packet.contains("func third"));
+        for body in [
+            "self.first()",
+            "first := other; first()",
+            "entry()",
+            "/* first() */",
+            r#"println("first()")"#,
+        ] {
+            assert!(trace(&src.replace("first(); first()", body)).is_none());
+        }
+        assert!(trace(&src.replace("entry()", "entry(first func())")).is_none());
+        assert!(trace(&src.replace("second()", "entry()")).is_none());
+        assert!(
+            trace(&src.replace("second() { third()", "second() { /* password */ third()"))
+                .is_none()
+        );
+        let Some(Plan::LocalOutline(outline)) = trace(&src.replace("third()", &"x".repeat(PACKET)))
+        else {
+            panic!()
+        };
+        assert!(outline.ends_with("func second() [body omitted]\n"));
+        assert!(outline.len() <= PACKET);
+        assert!(
+            trace(&src.replace(
+                "first() { second()",
+                &format!("first({}) {{ second()", "x".repeat(PACKET))
+            ))
+            .is_none()
+        );
+        assert!(trace(&format!("{src}\nfunc first() {{}}")).is_none());
+        assert!(
+            trace("func entry(){a();b();c();d()}\nfunc a(){}\nfunc b(){}\nfunc c(){}\nfunc d(){}")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn paths_cannot_supply_intent() {
+        assert!(!requests_source("Mention review.ts and debug.ts"));
+        assert!(!requests_source("Inspect a.go and b.go, no code please"));
+        assert!(requests_source("Please review debug.ts and index.ts"));
+        assert!(requests_source(
+            "a.go and b.go. Read only these files. No edits."
+        ));
+    }
+
+    #[test]
+    fn only_closed_requests_skip_broad_search() {
+        for prompt in ["Compare a.ts and b.ts", "Review `src/a.rs`, b.rs and c.rs."] {
+            assert!(fully_named(prompt));
+        }
+        for prompt in [
+            "Compare a.ts and b.ts callers",
+            "Find dependencies of a.rs and b.rs",
+            "Check a.ts and b.rs",
+            "Inspect a.ts and ../b.ts",
+            "Review a.ts",
+        ] {
+            assert!(!fully_named(prompt));
+        }
+    }
+
+    #[test]
+    fn window_preserves_original_lines_and_requires_a_unique_closed_body() {
+        let body = "pub fn cost() {\n  // }\n  if yes { emit(\"}\"); }\n}\n";
+        let src = format!("// lead\n{body}fn other() {{}}");
+        fn window(text: &str) -> Option<&str> {
+            navigation::Functions::new("a.rs", text).window("cost")
+        }
+        assert_eq!(window(&src), Some(body));
+        for bad in [
+            body.repeat(2),
+            "fn cost() {".to_owned(),
+            "fn cost() {} fn next() {}".to_owned(),
+        ] {
+            assert!(window(&bad).is_none());
+        }
+    }
+
     #[test]
     fn bounded_graph_is_all_or_nothing() {
         let task = parse("What does alpha.score(9) return? Return only a JSON integer.").unwrap();
