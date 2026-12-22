@@ -188,29 +188,69 @@ fn observed(result: &mut V, host: &str, action: &str, exposed: bool, scores: &V)
 // Limit decoding independently of history size. This reports delivery, including
 // exposed events, not the blind sample used to measure forecast quality.
 pub(super) fn recent(db: &Connection, project: &[u8], at: i64) -> Result<V> {
+    // Bound before sorting by insertion order. IDs stay in this scan only.
     let mut q = db.prepare(
-        "SELECT host,json_extract(scores,'$.v3.origin') FROM episodes
-        WHERE project=? AND seen BETWEEN ? AND ? ORDER BY seen DESC,rowid DESC LIMIT 128",
+        "SELECT host,seen,json_extract(scores,'$.v3.origin','$.v3.session','$.v3.sid',
+         '$.v3.assigned','$.v3.reset','$.v3.resumed','$.v3.linked','$.v3.boundary_only')
+         FROM (SELECT rowid AS id,host,seen,scores FROM episodes
+         WHERE project=? AND seen BETWEEN ? AND ? ORDER BY seen DESC,rowid DESC LIMIT 128)
+         ORDER BY id",
     )?;
     let mut rows = q.query(params![project, at - 7 * DAY, at])?;
     let mut recent = json!({});
+    let mut pending = Map::new();
     let mut count = 0;
     while let Some(row) = rows.next()? {
         count += 1;
-        let Some(host) = row.get_ref(0)?.as_str_or_null()? else {
-            continue;
-        };
-        if !HOSTS.contains(&host) {
+        let host: String = row.get(0)?;
+        if !HOSTS.contains(&host.as_str()) {
             continue;
         }
-        match row.get_ref(1)?.as_str_or_null()? {
-            Some("request") => {
-                recent[host]["request"] = json!(true);
-                add(&mut recent[host], "requests", 1)
+        let seen: i64 = row.get(1)?;
+        let [
+            origin,
+            session,
+            scope,
+            assigned,
+            reset,
+            resumed,
+            linked,
+            boundary,
+        ]: [V; 8] = serde_json::from_str(row.get_ref(2)?.as_str()?)?;
+        let key = (host.clone(), s(&session).to_owned());
+        let prior = pending.remove(&key);
+        let known = assigned == true && !key.1.is_empty() && !s(&scope).is_empty();
+        match s(&origin) {
+            "request" => {
+                recent[&host]["request"] = json!(true);
+                inc(&mut recent[&host], "requests");
+                if known {
+                    pending.insert(key, (scope, seen));
+                }
             }
-            Some("tool") => {
-                recent[host]["tool"] = json!(true);
-                add(&mut recent[host], "tools", 1)
+            "tool" => {
+                let row = &mut recent[&host];
+                row["tool"] = json!(true);
+                inc(row, "tools");
+                if linked == true {
+                    inc(
+                        row,
+                        if boundary == true {
+                            "boundaries"
+                        } else {
+                            "linked"
+                        },
+                    );
+                } else if known
+                    && boundary != true
+                    && reset == false
+                    && resumed != true
+                    && let Some((revision, start)) = prior
+                    && revision == scope
+                    && (0..=3600).contains(&seen.saturating_sub(start))
+                {
+                    inc(row, "matched_requests");
+                }
             }
             _ => {}
         }
@@ -297,7 +337,7 @@ fn collect(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<(V, V
     let mut collection = json!({});
     // One pending offer per client/session. A revision change invalidates the
     // comparison. Never pass an exposed row to the blind prediction engine.
-    let mut offers = Map::<(String, String), (String, i64)>::new();
+    let mut offers = Map::<(String, String), (String, i64, bool)>::new();
     let (mut retained, mut eligible, mut transitions) = (0, 0, 0);
     records.sort_unstable_by_key(|r| r.id);
     for Episode {
@@ -313,7 +353,7 @@ fn collect(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<(V, V
     {
         let mut scores: V = serde_json::from_str(&raw)?;
         if view == "--stats" {
-            observed(&mut out, &host, &action, exposed, &scores)
+            observed(&mut out, &host, &action, exposed, &scores);
         }
         let mut e = scores.get_mut("v3").map(V::take).unwrap_or_default();
         let c = &mut collection[if host.is_empty() { "unknown" } else { &host }];
@@ -340,18 +380,28 @@ fn collect(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<(V, V
                 if exposed && e["origin"] == "request" && e["context_sent"] == true {
                     inc(&mut c["source_context"], "offered");
                     inc(&mut c["source_context"], "unobserved");
-                    offers.insert(key, (sid.to_owned(), seen));
+                    if let Some(bytes @ 1..=65536) = e["context_bytes"].as_i64() {
+                        inc(&mut c["source_context"], "measured_packets");
+                        add(&mut c["source_context"], "bytes", bytes);
+                    }
+                    offers.insert(key, (sid.to_owned(), seen, false));
                 } else if exposed
                     && e["linked"] != true
                     && e["reset"] != true
                     && matches!(s(&e["origin"]), "tool" | "runner")
                     && matches!(action.as_str(), "inspect" | "search" | "edit" | "check")
-                    && let Some((scope, start)) = prior
+                    && let Some((scope, start, observed)) = prior
                     && scope == sid
                     && (0..=300).contains(&seen.saturating_sub(start))
                 {
-                    add(&mut c["source_context"], "unobserved", -1);
-                    inc(&mut c["source_context"]["first_operation"], &action);
+                    if !observed {
+                        add(&mut c["source_context"], "unobserved", -1);
+                        inc(&mut c["source_context"]["first_operation"], &action);
+                    }
+                    if e["origin"] == "tool" {
+                        inc(&mut c["source_context"]["observed_tools"], &action);
+                    }
+                    offers.insert(key, (scope, start, true));
                 }
             }
         }
@@ -363,6 +413,17 @@ fn collect(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<(V, V
         // each affected stream once, in memory only, before any consumer
         // can score across the gap or train cold replay on a false pair.
         let gap = gaps.get(&host).copied().unwrap_or_default();
+        if e["origin"] == "tool" {
+            let key = match s(&e["reply"]) {
+                _ if e["tool_ok"] == true => "success",
+                code @ ("missing" | "empty" | "text" | "other") => code,
+                _ => "unmeasured",
+            };
+            inc(&mut c["tool_replies"], key);
+            if e["after_tool_error"] == true {
+                inc(c, "after_tool_error");
+            }
+        }
         // Derive coverage during the existing scan. Storing a flag on
         // every tool observation can tip SQLite rows onto extra pages.
         let prior = previous

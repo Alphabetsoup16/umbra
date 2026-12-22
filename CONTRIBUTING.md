@@ -28,7 +28,7 @@ This is a fictional example. Include the version from `umbra --version` and your
 
 1. Agree on the smallest observable change. For prediction experiments, state the baseline, the outcome you can measure and what would count as a loss.
 2. Use a disposable Git checkout and isolated home. Keep fixtures away from personal history and [real prediction streams](docs/predict.md#collection-coverage). Never run an unfamiliar issue reproduction in a trusted project.
-3. Add a regression that fails before the fix. Run `python3 -IB docs/check.py` for documentation, `npm test` for integration checks against the installed CLI and `python3 -IB scripts/native.py --offline` for the full [local checks](docs/architecture.md) with cached crates. Use the [release checks](docs/release.md) for packaging.
+3. Add a regression that fails before the fix. Run `python3 -IB docs/check.py` for documentation, and `npm test` to build and run the full [local checks](docs/architecture.md) with cached crates. Use the [release checks](docs/release.md) for packaging.
 4. Open a focused PR. Include the result, limitations and any effect on permissions, storage, upgrades or rollback. Ask another maintainer to review sensitive changes. Automated checks are local.
 
 [Development guide](docs/guide.md#development) · [Design principles](DESIGN.md) · [License](LICENSE)

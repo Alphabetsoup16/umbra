@@ -211,6 +211,10 @@ impl Calibration {
 
 #[derive(Default)]
 struct Timing {
+    // Index by actual destination. A late or absent switch and a wrong
+    // destination are mutually exclusive errors.
+    misses: [[usize; 2]; N],
+    stages: [[usize; 2]; 2],
     coverage: [usize; Signal::NAMES.len()],
     loss: f64,
     detected: usize,
@@ -218,7 +222,15 @@ struct Timing {
     alarms: usize,
 }
 impl Timing {
-    fn score(&mut self, f: Forecast, changed: bool, label: usize) {
+    fn score(&mut self, f: Forecast, changed: bool, label: usize, continuation: Option<bool>) {
+        if changed && (f.adjusted <= 0.5 || f.destination != label) {
+            self.misses[label][usize::from(f.adjusted > 0.5)] += 1;
+        }
+        if let Some(repeat) = continuation {
+            let row = &mut self.stages[usize::from(repeat)];
+            row[0] += 1;
+            row[1] += usize::from(changed);
+        }
         if let Some(signal) = f.signal {
             self.coverage[signal as usize] += 1;
         }
@@ -235,7 +247,27 @@ impl Timing {
             .zip(self.coverage)
             .map(|(k, v)| (k.to_owned(), json!(v)))
             .collect();
-        json!({"coverage":coverage,"switch_brier":(n>0).then(||self.loss/n as f64),
+        let misses: V = TOOLS
+            .into_iter()
+            .zip(self.misses)
+            .map(|(tool, [timing, destination])| {
+                (
+                    tool.to_owned(),
+                    json!({"timing":timing,"destination":destination}),
+                )
+            })
+            .collect();
+        let stages: V = ["entry", "continuation"]
+            .into_iter()
+            .zip(self.stages)
+            .map(|(stage, [evaluated, changes])| {
+                (
+                    stage.to_owned(),
+                    json!({"evaluated":evaluated,"changes":changes}),
+                )
+            })
+            .collect();
+        json!({"misses_by_target":misses,"completion":stages,"coverage":coverage,"switch_brier":(n>0).then(||self.loss/n as f64),
                "detected":self.detected,"change_hits":self.exact,"false_alarms":self.alarms})
     }
 }
@@ -370,7 +402,7 @@ impl Comparison {
         let linear = t.votes[0][1];
         let f = t.direction;
         let switch = f.pick != t.x.action();
-        self.timing.score(f, changed, label);
+        self.timing.score(f, changed, label, t.continuation);
         self.cases += 1;
         self.changes += usize::from(changed);
         self.loss += (f.change - f64::from(changed)).powi(2);
@@ -398,6 +430,7 @@ impl Comparison {
 }
 
 struct Trial {
+    continuation: Option<bool>,
     direction: Forecast,
     public: Option<prior::Vote>,
     at: i64,
@@ -650,7 +683,13 @@ pub(crate) fn evaluate(events: &[V]) -> V {
         if stream.pending.len() == 3 {
             stream.pending.pop_front();
         }
+        let continuation = stream
+            .pending
+            .back()
+            .filter(|_| !session.is_empty())
+            .map(|v| v.x.action() == label);
         stream.pending.push_back(Trial {
+            continuation,
             direction,
             public,
             at,

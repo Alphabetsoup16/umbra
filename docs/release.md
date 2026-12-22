@@ -14,6 +14,10 @@ When upgrading, verify the documented commands, installation paths and existing 
 - Check the [license](../LICENSE), [third-party notices](../THIRD_PARTY_NOTICES.md), model redistribution terms and [disclosure route](../SECURITY.md#report-privately).
 - Exercise installation in a disposable home with missing clients, existing hooks and earlier versions. Verify upgrades, rollback and removal. Repeat on a separate account to catch dependencies on the developer's machine.
 
+### Comparing separate histories
+
+When maintaining a downstream checkout, set `UMBRA_RELEASE_PEER` to its root during source packaging. The exporter compares both committed trees before writing an archive. New, removed or edited differences block export. Review each difference locally and keep approved fingerprints one per line in the peer checkout’s private `.git/umbra-overlay` file. Never bulk-approve the output. Identical files need no entries. The package always comes from the release checkout. Single-checkout builds need no peer.
+
 ## Before inviting anyone
 
 1. Select an immutable reviewed revision. Inspect the manifest, permissions, hidden files, author metadata and test payloads. Export only approved files from that revision into an empty directory. Inspect the archive independently, including any generated metadata. Never include the original Git database, shadow refs, private reports or host settings.

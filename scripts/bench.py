@@ -152,6 +152,17 @@ def bench(home,cli=CLI,full=False,files=0):
                 store_bytes=sum(p.stat().st_size for p in data.rglob("*") if p.is_file()))
 
 
+def budget(result):
+    """Fixed release workload only. Retry noisy wall-clock failures once."""
+    limits = {"binary_bytes": 4 << 20, "ordinary_bytes": 192 << 10, "store_bytes": 10 << 20}
+    for key, limit in limits.items():
+        if result[key] > limit:
+            raise SystemExit(f"{key} exceeds {limit} bytes")
+    if not result["stress"] or result["samples"] != 12 or result["extra_files"]:
+        raise ValueError("Expected the standard stress benchmark")
+    return result["p95_ms"] <= 30 and result["context"]["enabled"]["p95_ms"] <= 90
+
+
 def compare(before, after):
     """Timing is advisory. Check size on identical workloads and fail on lost writes."""
     if before.get("extra_files",0) != after.get("extra_files",0) or before["samples"] != after["samples"] or before["stress"].keys() != after["stress"].keys():
@@ -165,6 +176,7 @@ def compare(before, after):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--gate",action="store_true",help="Enforce release budgets on the standard stress workload")
     parser.add_argument("--stress",action="store_true",help="Check concurrent reports against 15,900 synthetic events")
     parser.add_argument("--cli",type=Path,default=CLI,help="Reviewed Umbra executable")
     parser.add_argument("--baseline", type=Path, help="Compare with a JSON run on the same machine")
@@ -172,8 +184,17 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not 0 <= args.files <= 5000:
         parser.error("--files must be between 0 and 5000")
-    with tempfile.TemporaryDirectory(prefix="umbra-bench-") as tmp:
-        result = bench(Path(tmp).resolve(), args.cli.resolve(strict=True), args.stress, args.files)
-        print(json.dumps(result))
-        if args.baseline:
-            compare(json.loads(args.baseline.read_text()), result)
+    if args.gate and args.files:
+        parser.error("Use --gate without --files")
+    cli = args.cli.resolve(strict=True)
+    for _ in range(2):
+        with tempfile.TemporaryDirectory(prefix="umbra-bench-") as tmp:
+            result = bench(Path(tmp).resolve(), cli, args.stress or args.gate, args.files)
+        if not args.gate or budget(result):
+            break
+        print("Latency above budget, retrying", result, file=sys.stderr)
+    else:
+        raise SystemExit("Repeated p95 above 30 ms for reads or 90 ms with context")
+    print(json.dumps(result))
+    if args.baseline:
+        compare(json.loads(args.baseline.read_text()), result)

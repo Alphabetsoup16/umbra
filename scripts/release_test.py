@@ -1,6 +1,7 @@
 """Exercise the public input layout without reading a checkout or any model data."""
 from pathlib import Path
 import sys
+import os
 import subprocess
 import sqlite3
 from contextlib import closing
@@ -14,6 +15,36 @@ import bench
 
 
 class Verification(unittest.TestCase):
+    def test_release_budget(self):
+        run = dict(binary_bytes=4<<20,ordinary_bytes=192<<10,store_bytes=10<<20,
+                   samples=12,extra_files=0,stress={"control":{}},p95_ms=30,
+                   context={"enabled":{"p95_ms":90}})
+        self.assertTrue(bench.budget(run))
+        for key in ("binary_bytes","ordinary_bytes","store_bytes"):
+            with self.assertRaises(SystemExit):
+                bench.budget({**run,key:run[key]+1})
+        self.assertFalse(bench.budget(dict(run,p95_ms=31)))
+        self.assertFalse(bench.budget(dict(run,context={"enabled":{"p95_ms":91}})))
+        with self.assertRaises(ValueError):
+            bench.budget(dict(run,stress={}))
+
+    def test_overlay_requires_exact_review(self):
+        public={b"core":b"one",b"extension":b"stub"}
+        peer={**public,b"extension":b"model"}
+        approved={r.hashlib.sha256(b"extension\0stub\0model").hexdigest()}
+        r.check_overlay(public,peer,approved)
+        r.check_overlay(public,public,approved)
+        for drift in ({**peer,b"extension":b"new"},{**peer,b"private":b"new"},{b"core":b"one"}):
+            with patch("sys.stderr"),self.assertRaises(SystemExit):
+                r.check_overlay(public,drift,approved)
+
+    def test_candidate_required(self):
+        for value in ("","relative"):
+            result=subprocess.run(["node","test/isolated-git.mjs"],cwd=native.ROOT,
+                env={"PATH":os.environ["PATH"],"UMBRA_TEST_CLI":value},capture_output=True)
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn(b"UMBRA_TEST_CLI",result.stderr)
+
     def test_launcher_faults(self):
         def run(path, *args, **kwargs):
             error = {("status","--bad-flag"): b"--bad-flag", ("unknown",): b'Unknown command "unknown"'}.get(args)
@@ -67,10 +98,13 @@ class Distribution(unittest.TestCase):
     def test_both_hermes_plugins_must_match_once(self):
         files = {"Cargo.toml": b'[package]\nname="demo"\nversion="1.0.0"',
                  "Cargo.lock": b'[[package]]\nname="demo"\nversion="1.0.0"'}
-        for name in ("package.json", "integrations/antigravity/plugin.json", "plugins/umbra/plugin.json"):
+        for name in ("package.json", "integrations/antigravity/plugin.json", "plugins/umbra/plugin.json",
+                     "integrations/hermes/umbra/dashboard/manifest.json"):
             files[name] = b'{"version":"1.0.0"}'
         paths = ["integrations/hermes/" + plugin + "/plugin.yaml" for plugin in ("hermes-umbra", "umbra")]
         files.update(dict.fromkeys(paths, b"version: 1.0.0"))
+        with self.assertRaisesRegex(SystemExit, "version mismatch"):
+            r.version({**files, "integrations/hermes/umbra/dashboard/manifest.json": b'{"version":"0.0.1"}'})
         for path in paths:
             for value in (b"version: 1.0.1", b"version: 1.0.0\nversion: 0.1.0"):
                 with self.assertRaisesRegex(SystemExit, "version mismatch"):

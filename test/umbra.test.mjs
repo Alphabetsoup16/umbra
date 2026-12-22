@@ -516,6 +516,7 @@ test("rewind restores exact names, renames and directory transitions without cha
     rmSync(path.join(repo,"app.js"));
     mkdirSync(path.join(repo,"app.js"));
     writeFileSync(path.join(repo,"app.js","nested"),"nested");
+    assert.match(rewind().stdout, /Dry run/);
     assert.equal(rewind("--apply").status,0);
     assert.match(rewind().stdout,/already matches/);
     assert.equal(git(["write-tree"],repo),index);
@@ -859,11 +860,13 @@ test("linked Git worktrees share canonical repository provenance, stats, and wor
     const targetCp = cpRows[0].id;
     writeFileSync(path.join(wtDir, "app.js"), "console.log('wt-v2-dirty');\n");
     assert.match(runCli(["diff-turn", targetCp], { cwd: wtDir, env }).stdout, /wt-v2-dirty/);
+    assert.match(runCli(["rewind", targetCp], { cwd: base, env }).stdout, /Dry run/);
     const outside = runCli(["rewind", targetCp, "--apply"], { cwd: base, env });
     assert.notEqual(outside.status, 0);
     assert.match(outside.stderr, /--repo/);
     assert.notEqual(runCli(["prune", "--days", "0"], { cwd: wtDir, env }).status, 0);
     assert.match(runCli(["diff-turn", targetCp], { cwd: wtDir, env }).stdout, /wt-v2-dirty/);
+    assert.match(runCli(["rewind", targetCp], { cwd: wtDir, env }).stdout, /Dry run/);
     const rewindRes = runCli(["rewind", targetCp, "--apply"], { cwd: wtDir, env });
     assert.equal(rewindRes.status, 0, rewindRes.stderr);
     assert.equal(readFileSync(path.join(wtDir, "app.js"), "utf8"), "console.log('wt-v1');\n");

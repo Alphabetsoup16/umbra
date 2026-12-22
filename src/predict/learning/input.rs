@@ -639,8 +639,12 @@ fn record(
             }
             return Ok(None);
         }
-        if payload["shadow_managed"] == true && payload["tool_ok"] == true {
-            e["tool_ok"] = json!(true);
+        if payload["shadow_managed"] == true {
+            if payload["tool_ok"] == true {
+                e["tool_ok"] = json!(true);
+            } else if let code @ ("missing" | "empty" | "text" | "other") = s(&payload["reply"]) {
+                e["reply"] = json!(code);
+            }
         }
     }
     let mut accepted = 0;
@@ -748,6 +752,7 @@ fn record(
         // The grant can be revoked while the files are being verified.
         if crate::predict::context_allowed(&db, &project)? {
             e["context_sent"] = json!(true);
+            e["context_bytes"] = json!(packet.as_ref().map(String::len));
         } else {
             packet = None;
         }

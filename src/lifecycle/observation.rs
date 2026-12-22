@@ -38,6 +38,12 @@ struct Target {
     file: Option<String>,
     requested: Option<String>,
 }
+fn exit_codes(v: &Value) -> impl Iterator<Item = i64> {
+    [&v["exit_code"], &v["exitCode"]]
+        .into_iter()
+        .filter_map(Value::as_i64)
+}
+
 impl Turn<'_> {
     fn collectable(&self) -> bool {
         !self.disabled
@@ -90,6 +96,18 @@ impl Turn<'_> {
         };
         // A window with no workspace cannot supply a relative base. Require
         // a repository declaration or explicit home path and a matching root actor.
+        let repos = self.user.join("Repos");
+        let normalized;
+        let target_text = if let Some(base) = repos.to_str()
+            && let Some((verb, operand)) = target_text.split_once(' ')
+            && let Some(leaf) = operand.strip_prefix(base).and_then(|p| p.strip_prefix('/'))
+            && !leaf.contains(char::is_whitespace)
+        {
+            normalized = format!("{verb} ~/Repos/{leaf}");
+            &normalized
+        } else {
+            target_text
+        };
         let Some(name) = named_project(target_text, self.projectless()) else {
             return false;
         };
@@ -106,7 +124,6 @@ impl Turn<'_> {
         let mut target = None;
         // Fixed candidates only. Check managed identities before touching a
         // candidate directory. Never choose between two managed checkouts.
-        let repos = self.user.join("Repos");
         let bases = if self.projectless() || target_text.contains("~/Repos/") {
             BTreeSet::from([repos])
         } else if target_text.contains('/') {
@@ -115,7 +132,11 @@ impl Turn<'_> {
         } else {
             BTreeSet::from([cwd, repos])
         };
-        let leaves = BTreeSet::from([name, lower.as_str()]);
+        let leaves = if target_text.contains("~/Repos/") {
+            BTreeSet::from([name])
+        } else {
+            BTreeSet::from([name, lower.as_str()])
+        };
         for dir in bases
             .iter()
             .flat_map(|base| leaves.iter().map(move |leaf| base.join(leaf)))
@@ -247,7 +268,7 @@ impl Turn<'_> {
         if let Some(first) = leading_read
             && local_operand(&first.file, &dir)
         {
-            if self.payload["tool_response"]["exit_code"].as_i64() == Some(0) {
+            if exit_codes(&self.payload["tool_response"]).any(|code| code == 0) {
                 file = first.confirmed_on_success.as_ref().and_then(scoped);
             }
             if file.is_none() {
@@ -456,11 +477,15 @@ impl Turn<'_> {
                 ) {
                     return Ok(true);
                 }
-                let code = v["exit_code"].as_i64();
+                // Only typed envelope fields are status evidence. A conflicting
+                // nonzero exit always wins over a success flag.
+                for code in exit_codes(v) {
+                    failed |= code != 0;
+                    ok |= code == 0;
+                }
                 failed |= v["success"] == false
                     || v["is_error"] == true
                     || v["isError"] == true
-                    || code.is_some_and(|n| n != 0)
                     || v["status"] == "failed"
                     || match &v["error"] {
                         Value::Null | Value::Bool(false) => false,
@@ -468,7 +493,6 @@ impl Turn<'_> {
                         _ => true,
                     };
                 ok |= v["success"] == true
-                    || code == Some(0)
                     || v["status"] == "success"
                     || (ag && index == 0 && v["error"] == "");
             }
@@ -533,9 +557,6 @@ impl Turn<'_> {
                 return Ok(true);
             }
             let mut data = json!({});
-            if shadow && ok {
-                data["tool_ok"] = json!(true);
-            }
             if self
                 .take(
                     &actor,
@@ -555,6 +576,24 @@ impl Turn<'_> {
                 requested,
             }) = target
             {
+                if shadow && !self.multi() {
+                    if ok {
+                        data["tool_ok"] = json!(true);
+                    } else {
+                        // Record the form of a reply, never its content or length.
+                        let response = if ag {
+                            &p["toolResult"]
+                        } else {
+                            &p["tool_response"]
+                        };
+                        data["reply"] = json!(match response {
+                            Value::Null => "missing",
+                            Value::String(v) if v.is_empty() => "empty",
+                            Value::String(_) => "text",
+                            _ => "other",
+                        });
+                    }
+                }
                 data["signal"] = json!(signal);
                 data["shell_read"] = json!(kind == "shell");
                 if self.host == "codex"

@@ -10,30 +10,11 @@ Umbra observes selected events from connected clients, records a forecast and sc
 
 The immediate priorities are reliable setup, correct attribution across turns and honest handling of missing data. We want to know where a first session breaks and which features bring you back.
 
-## From 1.0 to 2.0
+## 3.6 · Verify the connection
 
-The goal is to save a useful step while preserving the user's decision. Experiments can overlap. Each milestone needs evidence before rollout. Dates and version numbers alone never enable advice.
+Check that a request reaches a tool in the same session. Separate failed attempts from verified reads and missed switches from wrong destinations. Keep activation tied to independent evidence.
 
-| Milestone | Question | Exit test |
-| --- | --- | --- |
-| 1.1 · Discover | Can one known symbol predict the next useful locations? | [Offline shadow trials](docs/predict.md#symbol-discovery) preserve the answer and count the cost of every miss. Keep the normal CLI unchanged. |
-| 1.2 · Verify | Is the proposed evidence sufficient on this revision? | Match each reference to a tracked file, a revision and a source range. Recheck changed inputs. Compare with reuse of already visible evidence and a batched lookup. |
-| 1.3 · Personalize | Does local history help beyond code structure alone? | Compare both approaches on later sessions, separately by client and project. Keep requests, agent actions, successful checks and explicit corrections distinct. |
-| 1.4 · Measure | Does a real agent finish the same work with fewer calls and tokens? | Pair fresh tasks across clients and languages. Include preparation, retries, verification, total model usage, disk reads and tail latency. Report skipped tasks. |
-| 1.5 · Pilot | Is the intervention useful enough to interrupt someone? | Run a reversible opt-in comparison against silence. Make the reason and the evidence easy to inspect. Test rollback, opt-out and deletion before widening access. |
-| 2.0 · Stabilize | Can the engine change without disrupting users? | Freeze the evidence and adapter contracts, migrate existing installations safely, and remove challengers that add cost without a measured benefit. |
-
-### 2.0 release
-
-[Source context](docs/predict.md#source-context) is an opt-in project feature.
-The [paired benchmark](docs/predict.md#context-benchmark) supports testing
-small named files. Wider delivery remains off. The next checks are independent
-repository tasks, hidden dependencies and reducing duplicate reads on Hermes.
-Symbol discovery and recovery ranking remain observational.
-
-## 3.0 · Measure useful context
-
-The [helper selector](docs/predict.md#helper-selection) now runs in shadow on eligible requests. Existing installs retain their permissions. Independent cross-turn evaluation and client qualification remain open before expanding delivery.
+[Source context](docs/predict.md#source-context) remains opt-in. The [paired benchmark](docs/predict.md#context-benchmark) covers small named files. The [helper selector](docs/predict.md#helper-selection) remains in shadow.
 
 ### What comes next
 

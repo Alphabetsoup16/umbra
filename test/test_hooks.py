@@ -103,7 +103,7 @@ class Hooks(unittest.TestCase):
 
     def test_contract_edit_stop(self):
         import fcntl,time
-        cli=os.environ.get("UMBRA_TEST_CLI",str(Path.home()/".local/lib/umbra/umbra-native"))
+        cli=os.environ["UMBRA_TEST_CLI"]
         m=dict(cwd=str(self.cwd),session_id="overlap")
         self.cli("hook","codex","UserPromptSubmit",payload=dict(m,prompt="Edit calc"))
         (self.cwd/"calc.py").write_text("changed\n")
@@ -136,7 +136,7 @@ class Hooks(unittest.TestCase):
         self.assertEqual(row["turnRepos"],[])
 
     def test_contract_rewind(self):
-        binary=os.environ.get("UMBRA_TEST_CLI",str(Path.home()/".local/lib/umbra/umbra-native"))
+        binary=os.environ["UMBRA_TEST_CLI"]
         def git(*args):
             return subprocess.check_output(["git",*args],cwd=self.cwd,env=self.env)
         def commit():
@@ -237,6 +237,28 @@ class Hooks(unittest.TestCase):
             self.assertTrue(v["tool_ok"])
             self.assertNotIn("after_tool_error",v)
 
+    def test_reply_shapes_never_infer_success_from_text(self):
+        self.cli("mode","managed")
+        for host in ("codex","antigravity"):
+            self.cli("event","SessionStart","--host",host,"--session",host,"--context",payload={"prompt":"find double"})
+            for i,result in enumerate((None,"", '{"exit_code":0,"output":"PRIVATE"}',
+                                      {"exitCode":"0"},{"success":True,"exitCode":1},{"exitCode":0})):
+                if host=="codex":
+                    payload=dict(cwd=str(self.cwd),session_id=host,tool_name="Grep" if i in (1,3) else "Read",
+                                 tool_input={"file_path":str(self.cwd/"calc.py")},tool_response=result)
+                else:
+                    payload=dict(workspacePaths=[str(self.cwd)],conversationId=host,
+                                 toolCall=dict(name="grep_search" if i in (1,3) else "view_file",
+                                               args={"AbsolutePath":str(self.cwd/"calc.py")}),toolResult=result)
+                self.cli("hook",host,"PostToolUse",payload=payload)
+            stats=self.cli("predict","--stats")["collection"][host]
+            self.assertEqual(stats["tool_replies"],dict(missing=1,empty=1,text=1,other=1,success=1))
+            self.assertEqual(stats["after_tool_error"],1)
+            with storage.store(self.home) as db:
+                for raw, in db.execute("SELECT scores FROM episodes WHERE host=?",(host,)):
+                    self.assertNotIn("PRIVATE",raw)
+                    self.assertNotIn("exit_code",raw)
+
     def test_shadow_tool_outcomes_are_scoped_and_never_reads(self):
         self.cli("mode","managed")
         for host in ("codex","antigravity"):
@@ -298,7 +320,7 @@ class Hooks(unittest.TestCase):
             reader.execute("BEGIN")
             count=reader.execute("SELECT count(*) FROM episodes").fetchone()[0]
             payload=dict(cwd=str(self.cwd),session_id="blocked",prompt="Locate sentinel-private-name")
-            result=subprocess.run([os.environ.get("UMBRA_TEST_CLI",str(Path.home()/".local/lib/umbra/umbra-native")),
+            result=subprocess.run([os.environ["UMBRA_TEST_CLI"],
                 "hook","codex","UserPromptSubmit"],env=self.env,cwd=self.cwd,input=json.dumps(payload),
                 timeout=5,capture_output=True,text=True,check=True)
             self.assertIsInstance(json.loads(result.stdout),dict)
@@ -530,6 +552,27 @@ class Hooks(unittest.TestCase):
         (self.cwd/"tests/cart.rs").write_text("fn changed() {}\n")
         self.assertEqual(self.cli("predict","--why")["prepared"],["alpha.rs"])
 
+    def test_desktop_absolute_operand_is_observation_only(self):
+        user=self.cwd.parent/"user"
+        (user/"Repos").mkdir(parents=True)
+        self.env["HOME"]=str(user)
+        self.cwd=self.cwd.rename(user/"Repos"/"sample")
+        self.cli("mode","managed")
+        for i,path in enumerate((self.cwd, self.cwd/".."/"other", user/"sample",str(self.cwd)+" and Other",self.cwd/"calc.py")):
+            actor=f"outside{i}"
+            prompt=f"Review {path}"
+            reply=self.cli("hook","codex","UserPromptSubmit",payload=dict(cwd=str(user),session_id=actor,prompt=prompt))
+            self.assertFalse(reply.get("hookSpecificOutput"))
+            reply=self.cli("hook","antigravity","PreInvocation",payload=dict(workspacePaths=[],invocationNum=0,
+                rootConversationId=actor,conversationId=actor,lastUserInput=prompt))
+            self.assertFalse(reply.get("injectSteps"))
+        dashboard=self.cli("predict","--dashboard","--json")
+        for host in ("codex","antigravity"):
+            row=dashboard["agents"][host]
+            self.assertEqual(row["request_routes"],{"named":1})
+            self.assertEqual(row["direct"],1)
+        self.assertNotIn(str(user),json.dumps(dashboard))
+
     def test_direct_versioned_target_outside_git_and_no_guessed_target(self):
         self.cwd=self.cwd.rename(self.cwd.with_name("sample"))
         self.cli("mode","managed")
@@ -581,6 +624,7 @@ class Hooks(unittest.TestCase):
             hook("PostToolUse",tool_name="Read",tool_input={"file_path":str(self.cwd/"calc.py")})
         stats=self.cli("predict","--stats")
         self.assertEqual(stats["collection"]["codex"]["linked"],2)
+        self.assertEqual(self.cli("status","--json")["assistance"]["recent"]["codex"]["linked"],2)
         self.assertEqual(stats["unbound_intake_global"]["codex"],dict(deferred=4,ambiguous_operation=2,unverified_origin=1))
 
     def test_advisory_boundary_does_not_supply_content_preferences_or_credit(self):
@@ -593,6 +637,8 @@ class Hooks(unittest.TestCase):
         stats=self.cli("predict","--stats")
         counts=stats["collection"]["antigravity"]
         self.assertEqual(counts["boundary_only"],2)
+        ag=self.cli("predict","--dashboard","--json")["agents"]["antigravity"]
+        self.assertEqual((ag["boundary_only"],ag["linked_context"],ag["direct"],ag["linked"]),(2,0,0,2))
         self.assertEqual(counts["coverage"],"boundary_only")
         self.assertEqual(stats["unbound_intake_global"]["antigravity"],dict(pre_invocation=2,already_seen=1))
         for key in ("request","paired","hint_channel","linked"):
@@ -1020,7 +1066,18 @@ class Hooks(unittest.TestCase):
         report = self.cli("predict", "--replay")
         for host in ("codex", "antigravity", "hermes"):
             self.assertEqual(report["collection"][host]["source_context"]["offered"], 1)
-        self.assertEqual(report["collection"]["codex"]["source_context"]["first_operation"], {"inspect":1})
+        ctx=report["collection"]["codex"]["source_context"]
+        self.assertEqual(ctx["first_operation"], {"inspect":1})
+        self.assertEqual(ctx["observed_tools"], {"inspect":1})
+        self.assertEqual(ctx["measured_packets"],1)
+        self.assertGreater(ctx["bytes"],0)
+        self.cli("hook","codex","PostToolUse",payload=dict(session_id="active",cwd=str(self.cwd),tool_name="Grep",tool_input={"pattern":"price"}))
+        later=self.cli("predict","--stats")["collection"]["codex"]["source_context"]
+        self.assertEqual(later["first_operation"],ctx["first_operation"])
+        self.assertEqual(later["observed_tools"],{"inspect":1,"search":1})
+        self.assertEqual(later["unobserved"],0)
+        codex=self.cli("predict","--dashboard","--json")["agents"]["codex"]
+        self.assertEqual(codex["exposed_requests"],1)
         self.assertEqual(report["by_host"]["codex"]["challengers"]["intelligence"]["collection"]["context_v2"]["delivered"], 1)
         for i,text in enumerate(("Do not read price.ts and tax.ts","Skip price.ts and compare tax.ts",
                                   "Mention price.ts and tax.ts","Compare price.ts and tax.ts without source")):
@@ -1101,6 +1158,8 @@ class Hooks(unittest.TestCase):
             self.assertEqual(before,db.execute("SELECT COUNT(*) FROM episodes").fetchone())
 
     def setUp(self):
+        if not Path(os.environ.get("UMBRA_TEST_CLI","")).is_absolute():
+            self.fail("Run npm test or set UMBRA_TEST_CLI to the absolute candidate path")
         base=Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.home=base/"local"
         self.cwd=base/"repo"
@@ -1120,7 +1179,7 @@ class Hooks(unittest.TestCase):
         subprocess.run(["/usr/bin/git",*args],cwd=self.cwd,env=self.env,check=True)
 
     def cli(self,*args,payload=None):
-        raw=subprocess.check_output([os.environ.get("UMBRA_TEST_CLI",str(Path.home()/".local/lib/umbra/umbra-native")),*args],env=self.env,cwd=self.cwd,
+        raw=subprocess.check_output([os.environ["UMBRA_TEST_CLI"],*args],env=self.env,cwd=self.cwd,
                                     input=json.dumps(payload or {}).encode(),timeout=10)
         return json.loads(raw)
 
@@ -1136,9 +1195,17 @@ class Hooks(unittest.TestCase):
             self.env.pop(var,None)
         return fake,fake/".local/share/umbra/predict/state.sqlite"
 
+    def test_connection_does_not_pair_across_sessions(self):
+        self.event(session="one")
+        for actor,expected in [("other","no confirmed pair"),("one","same session")]:
+            self.cli("hook","codex","PostToolUse",payload=dict(cwd=str(self.cwd),session_id=actor,
+                     tool_name="Read",tool_input={"file_path":str(self.cwd/"calc.py")}))
+            status=subprocess.check_output([os.environ["UMBRA_TEST_CLI"],"status"],cwd=self.cwd,env=self.env,text=True)
+            self.assertIn(expected,status)
+
     def test_onboarding_reports_delivery_separately_from_hint_mode(self):
         self.env["UMBRA_PREDICT"]="test"
-        cli=os.environ.get("UMBRA_TEST_CLI",str(Path.home()/".local/lib/umbra/umbra-native"))
+        cli=os.environ["UMBRA_TEST_CLI"]
         def show(*args):
             return subprocess.check_output([cli,*args],cwd=self.cwd,env=self.env,text=True,timeout=10)
         self.assertIn("Explore now",show("status"))
@@ -1176,7 +1243,7 @@ class Hooks(unittest.TestCase):
             args = ("--host","codex","--session",f"idle{i}")
             self.event(session=f"idle{i}")
             self.cli("event","Stop",*args)
-        cli=os.environ.get("UMBRA_TEST_CLI",str(Path.home()/".local/lib/umbra/umbra-native"))
+        cli=os.environ["UMBRA_TEST_CLI"]
         text=subprocess.check_output([cli,"status"],cwd=self.cwd,env=self.env,text=True,timeout=10)
         self.assertIn("32 (display limit)", text)
         self.assertEqual(text.count("idle sessions"),1)
@@ -1609,7 +1676,7 @@ class Hooks(unittest.TestCase):
         thread="bbbbbbbb-bbbb-4444-aaaa-000000000000"
         self.env.update(CODEX_THREAD_ID=thread,CODEX_SESSION_ID=thread)
         def check(*extra):
-            result=subprocess.run([os.environ.get("UMBRA_TEST_CLI",str(Path.home()/".local/lib/umbra/umbra-native")),"check","python","--fresh","--host","codex",*extra],
+            result=subprocess.run([os.environ["UMBRA_TEST_CLI"],"check","python","--fresh","--host","codex",*extra],
                                   cwd=self.cwd,env=self.env,capture_output=True,timeout=10)
             self.assertEqual(result.returncode,2)
             self.assertEqual(json.loads(result.stdout)["state"],"invalid")
@@ -1887,7 +1954,7 @@ class Hooks(unittest.TestCase):
         stats=self.cli("predict","--stats")
         self.assertEqual(set(stats["hosts"]),{"codex","antigravity","hermes"})
         # This fixture contains no unittest methods. A forecast cannot turn it into a pass.
-        r=subprocess.run([os.environ.get("UMBRA_TEST_CLI",str(Path.home()/".local/lib/umbra/umbra-native")),"check","python","--host","codex"],
+        r=subprocess.run([os.environ["UMBRA_TEST_CLI"],"check","python","--host","codex"],
                          cwd=self.cwd,env=self.env,capture_output=True,timeout=10)
         self.assertEqual(r.returncode,2)
         self.assertEqual(json.loads(r.stdout)["state"],"invalid")

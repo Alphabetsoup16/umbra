@@ -1,5 +1,8 @@
 # What can still happen after ownership changes?
 
+Set `UMBRA_TEST_CLI` to the absolute path of the reviewed executable for the CLI traces.
+
+
 [Operator guide](../docs/guide.md) · [Writer model](Writer.tla) · [Shared check model](Checks.tla)
 
 ![A writer can release or expire. A running check can pass or be abandoned.](../docs/lifecycle.svg)

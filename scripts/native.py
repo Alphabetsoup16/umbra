@@ -1,5 +1,6 @@
 """Test in a disposable Cargo home and publish only the verified executable."""
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -516,6 +517,12 @@ def integration(binary, lab):
     """Exercise the native executable with a disposable home."""
     if any((p/".git").exists() for p in (lab,*lab.parents)):
         raise RuntimeError("Choose TMPDIR outside Git for cross-repository hook tests")
+    version = json.loads((ROOT/"package.json").read_text())["version"]
+    if subprocess.check_output([binary, "--version"], text=True).strip() != f"umbra {version}":
+        raise RuntimeError("Candidate version mismatch")
+    with binary.open("rb") as source:
+        print("Integration candidate",version,hashlib.file_digest(source,"sha256").hexdigest(),flush=True)
+    subprocess.run([sys.executable,"-IB",ROOT/"scripts/bench.py","--cli",binary,"--gate"],check=True,timeout=120)
     home=lab/"isolated"
     tmp=home/"tmp"
     tmp.mkdir(parents=True)

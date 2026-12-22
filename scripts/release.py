@@ -1,6 +1,7 @@
 """Build a compact, reproducible ZIP from the reviewed HEAD, never the worktree."""
 import hashlib
 import io
+import os
 import json
 import tomllib
 from pathlib import Path
@@ -74,7 +75,8 @@ def version(files):
     if (not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", v)
         or [p["version"] for p in locked if p["name"] == crate["name"]] != [v]
         or any(json.loads(files[name])["version"] != v for name in
-               ("package.json", "integrations/antigravity/plugin.json", "plugins/umbra/plugin.json"))
+               ("package.json", "integrations/antigravity/plugin.json", "plugins/umbra/plugin.json",
+                            "integrations/hermes/umbra/dashboard/manifest.json"))
         or any([line for line in files[f"integrations/hermes/{plugin}/plugin.yaml"].splitlines()
                 if line.startswith(b"version:")] != [f"version: {v}".encode()]
                for plugin in ("hermes-umbra", "umbra"))):
@@ -93,11 +95,43 @@ def version(files):
     return v
 
 
+def inventory(root):
+    # Compare committed modes and object IDs only. Never copy peer files.
+    raw = subprocess.check_output(["git", "--no-replace-objects", "ls-tree", "-rz", "HEAD"],
+                                  cwd=root, env={k:v for k,v in os.environ.items() if not k.startswith("GIT_")})
+    return dict(entry.split(b"\t",1)[::-1] for entry in raw.split(b"\0") if entry)
+
+
+def check_overlay(public, peer, approved):
+    # A delta disappearing is safe. New or edited differences need review.
+    differences = {name for name in public.keys() | peer.keys() if public.get(name) != peer.get(name)}
+    def signature(name):
+        return hashlib.sha256(b"\0".join((name,public.get(name,b""),peer.get(name,b"")))).hexdigest()
+    changed = sorted(name for name in differences if signature(name) not in approved)
+    if changed:
+        for name in changed:
+            print(signature(name), repr(name) if name in public else "(peer-only)",file=sys.stderr)
+        raise SystemExit(f"Review {len(changed)} unapproved tree differences")
+
+
+def check_peer(public):
+    peer = os.environ.get("UMBRA_RELEASE_PEER")
+    if peer:
+        root = Path(peer).resolve(strict=True)
+        if root == ROOT or not (root/".git").exists():
+            raise SystemExit("Expected a separate peer checkout")
+        approved = (root/".git/umbra-overlay")
+        check_overlay(public, inventory(root),
+                      set(approved.read_text().split()) if approved.is_file() else set())
+
+
 def build():
     tree = git("rev-parse", "--verify", "HEAD^{tree}").strip().decode()
     output = io.BytesIO()
     records = {}
-    for record in git("ls-tree", "-rz", tree).rstrip(b"\0").split(b"\0"):
+    entries = git("ls-tree", "-rz", tree).rstrip(b"\0").split(b"\0")
+    check_peer(dict(entry.split(b"\t",1)[::-1] for entry in entries))
+    for record in entries:
         info, raw = record.split(b"\t", 1)
         mode, kind, blob = info.decode().split()
         name = raw.decode("ascii")

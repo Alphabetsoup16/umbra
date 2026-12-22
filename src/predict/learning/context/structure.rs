@@ -1,5 +1,5 @@
 //! Optional syntax fallback. Only the verified buffer enters the parser, never a project path.
-use super::{PACKET, Plan, safe};
+use super::{PACKET, Plan, plain_text, safe};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Write,
@@ -19,12 +19,7 @@ fn executable() -> Option<&'static str> {
 }
 
 pub(super) fn trace(path: &str, src: &str, target: &str) -> Option<Plan> {
-    if !src.contains(target)
-        || src.len() > 65536
-        || src
-            .bytes()
-            .any(|b| b.is_ascii_control() && !matches!(b, b'\t' | b'\n' | b'\r'))
-    {
+    if !src.contains(target) || src.len() > 65536 || !plain_text(src) {
         return None;
     }
     let exe = executable()?;

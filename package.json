@@ -1,12 +1,12 @@
 {
   "name": "umbra",
-  "version": "3.5.1",
+  "version": "3.6.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "Local prediction for coding agents. Compare forecasts with real work in shadow mode and inspect the evidence behind each change.",
   "type": "module",
   "scripts": {
-    "test": "python3 -IB docs/check.py && node --test test/*.test.mjs",
+    "test": "python3 -IB scripts/native.py --offline",
     "install:local": "bash scripts/install.sh"
   },
   "engines": {

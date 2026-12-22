@@ -463,7 +463,7 @@ fn offers_are_counted_outside_blind_scoring() -> Result<()> {
     assert!(blind.is_empty());
     assert_eq!(
         stats["collection"]["codex"]["source_context"],
-        json!({"offered":5,"unobserved":4,"first_operation":{"inspect":1}})
+        json!({"offered":5,"unobserved":4,"first_operation":{"inspect":1},"observed_tools":{"inspect":1}})
     );
     Ok(())
 }
@@ -585,5 +585,40 @@ fn weekly_evidence_is_scoped_bounded_and_separate_from_forecasts() -> Result<()>
     assert_eq!(h["recurring"]["count"], 3);
     assert!(summary_text(&r).contains("search → inspect"));
     assert!(!r.to_string().contains("PRIVATE"));
+    Ok(())
+}
+
+#[test]
+fn delivery_requires_ordered_evidence_in_one_stream() -> Result<()> {
+    for (session, scope, reset, linked, time, matched) in [
+        ("a", "rev", false, false, 11, true),
+        ("b", "rev", false, false, 11, false),
+        ("a", "other", false, false, 11, false),
+        ("a", "rev", true, false, 11, false),
+        ("a", "rev", false, true, 11, false),
+        ("a", "rev", false, false, 9, false),
+        ("a", "rev", false, false, 3611, false),
+    ] {
+        let db = isolated_store()?;
+        insert(
+            &db,
+            "codex",
+            10,
+            json!({"origin":"request","session":"a","sid":"rev","assigned":true}),
+            true,
+        )?;
+        for _ in 0..2 {
+            insert(
+                &db,
+                "codex",
+                time,
+                json!({"origin":"tool","session":session,"sid":scope,"assigned":true,"reset":reset,"linked":linked}),
+                true,
+            )?;
+        }
+        let report = recent(&db, b"p", 4000)?;
+        assert_eq!(n(&report["codex"]["matched_requests"]), i64::from(matched));
+        assert!(!report.to_string().contains("rev"));
+    }
     Ok(())
 }

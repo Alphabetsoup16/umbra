@@ -8,7 +8,7 @@ When a test fails, will your agent inspect a caller, edit the code or run anothe
 
 **Start using Umbra today.** [Find a symbol](#locate-a-symbol-without-connecting-an-agent) immediately. For personalized hints, [connect your agent](#connect-your-agent) and choose managed mode in each trusted project. Once a pattern qualifies, Umbra offers hints automatically. You can check progress at any time with `umbra status`.
 
-**New in 3.5.1** · Edit history handles interrupted writes and retries. Rewind checks ignore rules before writing, and replay flags out-of-order timestamps.
+**New in 3.6.0** · See whether a request led to a tool call in the same session. Umbra distinguishes direct requests, delayed context and turn boundaries.
 
 [Public roadmap](ROADMAP.md) · [First-week feedback](https://github.com/Alphabetsoup16/umbra/issues/new?template=feedback.yml)
 
@@ -150,7 +150,7 @@ New installations already have automatic hints enabled. If status says **shadow*
 
 1. Run `umbra doctor --setup`. Look for your client and **Already current**. If no client is configured, open it once and repeat setup.
 2. Open a trusted Git checkout with a commit in your client. Start a fresh conversation and ask a normal question that requires reading a file.
-3. Run `umbra status` in the same checkout. Find your client and **requests and tools observed**. This confirms activity reached Umbra. You can use it immediately, even while it learns. For a weekly review run `umbra predict --summary`.
+3. Run `umbra status` in the same checkout. Look for **request followed by a tool in the same session**. If you see separate traffic, start a new thread in this checkout and ask the agent to read one tracked file. You can use it immediately, even while it learns. For a weekly review run `umbra predict --summary`.
 
 If you see zero sessions, check the checkout and [client trust](docs/guide.md#host-integration). If sessions appear but the summary is empty, check for paused collection or an excluded project. The JSON **shadow** label describes the evaluation. Use `umbra status` for the current hint setting. The weekly review separates verified checks, reused results and denied reservations from forecast accuracy. Context offers alone cannot prove savings. [First-week guide](docs/alpha.md)
 

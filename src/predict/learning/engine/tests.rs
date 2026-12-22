@@ -676,6 +676,31 @@ fn timing_learns_delayed_outcome_effect_without_changing_baseline() {
         }
     }
     let before = timing_replay(&rows);
+    let timing = &before["timing"];
+    let misses = timing["misses_by_target"].as_object().unwrap();
+    let sum = |key: &str| {
+        misses
+            .values()
+            .map(|row| row[key].as_u64().unwrap())
+            .sum::<u64>()
+    };
+    let changes = before["changes"].as_u64().unwrap();
+    assert_eq!(
+        sum("timing") + timing["detected"].as_u64().unwrap(),
+        changes
+    );
+    assert_eq!(
+        sum("destination") + timing["change_hits"].as_u64().unwrap(),
+        timing["detected"].as_u64().unwrap()
+    );
+    let stages = &timing["completion"];
+    assert!(stages["entry"]["evaluated"].as_u64().unwrap() > 0);
+    assert_eq!(
+        stages["entry"]["evaluated"].as_u64().unwrap()
+            + stages["continuation"]["evaluated"].as_u64().unwrap()
+            + 1,
+        before["evaluated"].as_u64().unwrap()
+    );
     for e in &mut rows {
         e["profile"] = V::Null;
     }

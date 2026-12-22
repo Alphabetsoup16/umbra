@@ -125,6 +125,8 @@ def verify(args, work):
                 with (args.export / f"{name}-{fault}.json").open("x") as f:
                     json.dump(steps, f, indent=2)
 
+    binary = Path(os.environ.get("UMBRA_TEST_CLI",""))
+    require(binary.is_absolute() and binary.is_file(),"Set UMBRA_TEST_CLI to the absolute candidate path")
     # The same integration tests run in the ordinary suite without a solver.
     env = dict(os.environ, TMPDIR=str(work), UMBRA_LAB=str(work), UMBRA_MODEL_TRACE="1",
                UMBRA_PREDICT="off", UMBRA_HOME=str(work / "data"))
@@ -133,7 +135,6 @@ def verify(args, work):
                  "test/coord.test.mjs", env=env)
     sys.path.insert(0, str(ROOT/"scripts"))
     import native
-    binary = Path(os.environ.get("UMBRA_TEST_CLI", Path.home()/native.BINARY))
     output += "\n" + native.contracts(binary, work, trace=True)
     matched = Counter()
     for line in output.splitlines():

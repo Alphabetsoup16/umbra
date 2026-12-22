@@ -99,7 +99,7 @@ function Detail({row,tab,t,mode}) {
   if (!row.events) return note(t('emptyAgent'))
   if (tab==='learning') {
     const tags=Object.keys(row.signals)
-    return h('section',null,h('div',{style:grid},tile(t('direct'),row.direct),tile(t('linked'),row.linked)),
+    return h('section',null,h('div',{style:grid},tile(t('direct'),row.direct),tile(t('linked'),row.linked_context ?? Math.max(0,row.linked - (row.boundary_only || 0)))),
       note(t('learningNote')),tags.length ? tags.map(tag=>h('div',{key:tag,style:{...spread,borderTop:line,padding:'12px 0'}},
         h('strong',null,t(tag)),...['instruction','correction'].map(k=>h('span',{key:k},t(k)+' · '+(row.signals[tag][k]??0))))) : note(t('noSignals')))
   }

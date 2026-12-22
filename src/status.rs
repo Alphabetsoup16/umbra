@@ -233,7 +233,15 @@ fn print_clients(help: &Value) {
         println!("Client activity · up to 128 recent events over 7 days");
     }
     for (client, signals) in help["recent"].as_object().into_iter().flatten() {
-        let observed = if signals["sample_full"] == true && signals["request"] != true {
+        let observed = if signals["matched_requests"].is_number() {
+            "request followed by a tool in the same session"
+        } else if signals["request"] == true && signals["tool"] == true {
+            "requests and tools seen · no confirmed pair in this sample"
+        } else if signals["request"] != true && signals["linked"].is_number() {
+            "request linked after a tool · start in this checkout for direct attribution"
+        } else if signals["request"] != true && signals["boundaries"].is_number() {
+            "turn boundary only · start in this checkout for direct attribution"
+        } else if signals["sample_full"] == true && signals["request"] != true {
             "tools seen · no request in this sample"
         } else if signals["sample_full"] == true && signals["tool"] != true {
             "request seen · no tool in this sample"

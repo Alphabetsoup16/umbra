@@ -28,6 +28,23 @@ macro_rules! pattern {
 mod constants;
 mod structure;
 
+fn plain_text(text: &str) -> bool {
+    !text
+        .bytes()
+        .any(|b| b.is_ascii_control() && !matches!(b, b'\n' | b'\r' | b'\t'))
+}
+
+#[test]
+fn source_excerpts_allow_layout_but_reject_terminal_controls() {
+    assert!(plain_text("α\t= 1\r\n"));
+    for byte in 0..=127u8 {
+        assert_eq!(
+            plain_text(&char::from(byte).to_string()),
+            matches!(byte, 9 | 10 | 13 | 32..=126)
+        );
+    }
+}
+
 fn parse(raw: &str) -> Option<Task> {
     if raw.len() >= 240 || !raw.is_ascii() || !raw.contains('.') || raw.contains(['@', '\n', '\r'])
     {
@@ -464,11 +481,7 @@ fn listed(root: &Path, prompt: &str, revision: Option<&str>) -> Option<String> {
     for (path, oid) in paths.into_iter().zip(tracked.blobs) {
         let room = PACKET.checked_sub(packet.len() + path.len() + 2)?;
         let src = navigation::read_bounded(&tracked.dir, path, room as u64).ok()?;
-        if src.trim().is_empty()
-            || src
-                .bytes()
-                .any(|c| c.is_ascii_control() && !matches!(c, b'\n' | b'\r' | b'\t'))
-        {
+        if src.trim().is_empty() || !plain_text(&src) {
             return None;
         }
         if let Some(head) = revision {
@@ -558,9 +571,7 @@ fn local_trace(
                 || masked[..masked.len() - expr.len() + token.start()]
                     .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
                     .any(|word| word == key)
-                || next
-                    .bytes()
-                    .any(|b| b.is_ascii_control() && !matches!(b, b'\n' | b'\r' | b'\t'))
+                || !plain_text(next)
             {
                 return None;
             }
@@ -634,11 +645,7 @@ fn symbol_plan(root: &Path, prompt: &str, revision: Option<&str>) -> Option<Plan
     let functions = navigation::Functions::new(path, &data);
     let body = functions.window(name);
     if let Some(body) = body
-        && (body.len() + path.len() + 2 > PACKET
-            || !safe(body)
-            || body
-                .bytes()
-                .any(|b| b.is_ascii_control() && !matches!(b, b'\n' | b'\t' | b'\r')))
+        && (body.len() + path.len() + 2 > PACKET || !safe(body) || !plain_text(body))
     {
         return None;
     }

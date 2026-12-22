@@ -52,7 +52,7 @@ Exercise delayed outcomes, expired trials, recovery after a change of routine, c
 
 Use a trusted checkout and a temporary directory outside any Git worktree. With the locked crates already cached, run `python3 -IB scripts/native.py --offline`. This checks docs and layout, formatting, Clippy, Rust tests, release compilation, CLI behavior and the integration harness. Omit `--offline` for a temporary dependency cache. Installation requires `--install`.
 
-For a quick integration check, point `UMBRA_TEST_CLI` at an absolute binary path and run `npm test`. Confirm which binary ran. Python results nested inside Node tests are separate counts. Inspect skips. Live guests and [model checking](../formal/README.md) run separately.
+`npm test` runs the same offline build and prints the integration candidate's SHA-256. For individual Node or Python tests, set `UMBRA_TEST_CLI` to an absolute candidate path. Python results nested inside Node tests are separate counts. Inspect skips. Live guests and [model checking](../formal/README.md) run separately.
 
 Compare two reviewed builds on the same machine. Choose a temporary directory for the JSON output.
 
@@ -62,3 +62,7 @@ python3 -IB scripts/bench.py --stress --cli "$NEW" --baseline "$LAB/before.json"
 ```
 
 The benchmark checks every synthetic write and flags binary or store growth above 10%. Timing and peak child memory are diagnostic. Repeat alternating runs before attributing a slowdown to a change. The p95 estimate uses only twelve timed hooks.
+
+### Candidate budgets
+
+The release build runs the synthetic stress benchmark before integration. The standard workload allows 4 MiB for the native executable, 192 KiB after ordinary reads and 10 MiB for the stress store. It checks p95 across twelve samples per path, allowing 30 ms for a read and 90 ms for a request with context. A latency breach gets one fresh run. Lost writes or excessive size fail immediately. These are development budgets on the supported Mac, separate from the runtime retention limit.

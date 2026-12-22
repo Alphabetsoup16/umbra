@@ -17,7 +17,7 @@ const TAGS: [&str; 5] = [
 ];
 
 fn empty() -> V {
-    json!({"events":0,"latest":0,"actions":{},"direct":0,"linked":0,"boundary_only":0,"signals":{},
+    json!({"events":0,"latest":0,"actions":{},"direct":0,"linked":0,"linked_context":0,"boundary_only":0,"signals":{},
            "checks":{},"exposed":0,"graded":0,"changes":0,"change_hits":0,
            "hits":{},"horizons":{},"picks":{},"decisions":{},"turns":0})
 }
@@ -27,10 +27,15 @@ fn evidence(row: &mut V, data: &V) {
         return;
     }
     if data["linked"] == true {
-        inc(row, "linked");
-        if data["boundary_only"] == true {
-            inc(row, "boundary_only");
-        }
+        inc(row, "linked"); // Schema 1 includes boundary-only events.
+        inc(
+            row,
+            if data["boundary_only"] == true {
+                "boundary_only"
+            } else {
+                "linked_context"
+            },
+        );
         return;
     }
     if data["origin"] != "request" || !(data["linked"].is_null() || data["linked"] == false) {
@@ -158,9 +163,9 @@ fn predict(db: &Connection, out: &mut V, at: i64) -> Result<()> {
                     check["latest"] = json!(seen)
                 }
             }
-            if event.get::<_, bool>(3)? {
+            let exposed = event.get::<_, bool>(3)?;
+            if exposed {
                 inc(row, "exposed");
-                continue;
             }
             let Ok(scores) =
                 serde_json::from_str::<V>(event.get_ref(5)?.as_str().unwrap_or_default())
@@ -168,7 +173,23 @@ fn predict(db: &Connection, out: &mut V, at: i64) -> Result<()> {
                 inc(out, "skipped");
                 continue;
             };
-            evidence(row, &scores["v3"]);
+            let data = &scores["v3"];
+            if data["assigned"] == true && data["origin"] == "request" && data["linked"] != true {
+                let route = match s(&data["route"]) {
+                    "named" => "named",
+                    "thread" => "thread",
+                    "UserPromptSubmit" | "SessionStart" | "PreInvocation" => "workspace",
+                    _ => "other",
+                };
+                inc(&mut row["request_routes"], route);
+                if exposed {
+                    inc(row, "exposed_requests");
+                }
+            }
+            if exposed {
+                continue;
+            }
+            evidence(row, data);
             score(row, host, &scores);
         }
     }

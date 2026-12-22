@@ -548,6 +548,8 @@ impl Frame<'_> {
             if origin_label == "tool" && assigned && !linked && v["reset"] != true {
                 if e["tool_ok"] == true {
                     v["tool_ok"] = json!(true);
+                } else if let Some(reply) = e.get("reply") {
+                    v["reply"] = reply.clone();
                 }
                 if st["tool_error"]
                     .as_i64()
@@ -569,6 +571,7 @@ impl Frame<'_> {
                     v["context_v2"] = plan.clone();
                     if delivered {
                         v["context_sent"] = json!(true);
+                        v["context_bytes"] = e["context_bytes"].clone();
                     }
                 }
             }

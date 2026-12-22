@@ -176,6 +176,12 @@ The forecast trails the baseline by ten percentage points. One long editing sess
 
 ## Collection coverage
 
+**Check the connection first.** `umbra status` samples up to 128 events in seven days. A confirmed pair requires an assigned request followed by a tool in the same client, session and revision within an hour. The next event in that stream consumes the request. A reset, a resumed session or a delayed link cannot confirm a pair. A busy client can fill the sample.
+
+**Check evidence quality.** In `collection`, `tool_replies` counts typed success, missing, empty, text, other and unmeasured replies. Only the category is retained. A failed call earns no read credit. `after_tool_error` counts subsequent observed operations with a recorded error signal. Source-context bytes and observed follow-up tools measure delivery, never savings.
+
+**Check timing.** Sequence replay splits missed changes into missed switches and wrong destinations under `timing.misses_by_target`. Completion compares changes after entering an activity with changes after repeating it. This describes activity transitions, not proof of successful task completion. These diagnostics do not affect hints.
+
 In stats, readiness and replay, `collection` groups the last seven days by host. Retained records are either eligible or excluded. Each exclusion gets one reason in priority order. Legacy records without the required format come first, then exposed observations, then records missing attribution. Missing counters mean zero. `unobserved_hosts` lists supported clients with no retained rows. It cannot distinguish inactivity from missing configuration.
 
 A host can have only excluded rows, only runner activity, no request, no operation or both requests and operations. Count `paired` for resolved first-operation decisions, including abstentions. Seeing both event types alone does not prove a pair.
@@ -460,6 +466,8 @@ A lower Brier loss indicates better probability forecasts. Missing evidence give
 ## Desktop report
 
 Run `umbra predict --dashboard --json` from any directory for the same account-wide snapshot used by the optional [Hermes panel](../integrations/hermes/README.md#desktop-review-panel). The command reads existing stores without creating, migrating, training or marking forecasts exposed. It works offline and accepts no path or query from the panel.
+
+Schema 1 keeps `linked` inclusive for compatibility. Use `linked_context` for delayed context and `boundary_only` for starts without context. Request routes include exposed traffic, which stays out of blind scoring.
 
 Schema 1 includes the capture time, global configuration, availability and truncation flags, and fixed client keys under `agents`. Per-client values include observed actions, graded hits, change counts, request signals, prior CLI previews, check outcomes and grouped review prompts derived from checkpoint categories. No file paths, project names, session IDs, transcripts or arbitrary agent text are returned. Times, turn numbers and activity counts can still be sensitive.
 
