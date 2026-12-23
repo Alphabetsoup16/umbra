@@ -757,3 +757,29 @@ and reversed order lost one previously correct solution and increased
 uncached usage. These tasks measure the value of a correct helper, not
 the additional savings attributable to the parser. The results do not
 qualify automatic helper delivery.
+
+## Offline retrieval reference
+
+[Replay code](../test/reference/retrieval.py) and [synthetic examples](../test/test_retrieval.py)
+let contributors evaluate a candidate policy without enabling it in the CLI.
+Run `python3 -ISB test/test_retrieval.py` from the source checkout.
+The reference uses the Python standard library and includes no encoder weights,
+agent logs or background job.
+
+- **Discovery** takes a ranked list and caller-supplied unit vectors. A unique
+  semantic leader can fill an empty slot or replace the weaker of positions
+  seven and eight if its cosine advantage exceeds 0.1. Compare files found
+  and displaced at the same eight-file limit.
+- **Recovery** treats a failed check followed by a tracked single-file edit
+  and a matching pass as a possible repair. Supply an ordered, request-scoped
+  window with timestamps in seconds. Exclude ambiguous bindings and unverified
+  receipts before calling the reference. A pass does not establish causality.
+- **Replay** groups ordered task terms into temporary fingerprints. Replay
+  one project revision at a time, using distinct session keys. Require agreement
+  from at least two earlier independent sessions for the same fingerprint and
+  check profile. Tied timestamps cannot teach the current prediction.
+  Earlier observations can seed a later evaluation window without recounting
+  them. Inspect offers, verified cases, gains and losses together.
+
+Fingerprints are matching keys, not anonymized text. Keep them in memory.
+No result automatically changes delivery, permissions or model weights.
