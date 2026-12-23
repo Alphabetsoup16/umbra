@@ -19,6 +19,12 @@ Does the same predictor do better with a person’s permitted local history than
 
 In the Git project you used, run `umbra predict --summary`. The command prints a rolling seven-day summary and sends nothing. Add `--json` for the same information in a structured format. The weekly review counts eligible requests and tool events separately. Source offers include exposed requests outside the blind sample and cannot prove use or savings. The JSON field `mode` still identifies the shadow evaluation. Check `umbra status` for live hint readiness. A single session can confirm delivery before there is enough evidence to score a forecast.
 
+For adaptive routing, read the [measurement guide](predict.md#turn-accounting-and-adaptive-routing).
+If you see tool events but no direct requests, open the project folder in the client
+and try a new thread. If tokens are unknown, the client did not supply usable
+per-turn usage. File overlap measures relevance only. Keep live delivery off for
+discovered dependencies while gathering evidence.
+
 The first line of counts separates reused test results from denied edit reservations. These are retained counters for the current UTC hour and the preceding 167 hours. Reuse counts a completed result received by a follower. A denial counts a hook or event reservation refused by the writer guard. Retries can count again. Neither proves time saved or a conflict prevented. Older versions did not count denials.
 
 Per client, verified checks count only eligible runner outcomes. Issued forecasts can exceed graded ones when there is no matching opportunity within 30 seconds. A recurring change is the most frequent switch between known operations within 30 seconds, seen at least three times across two or more sessions. The learning note identifies the first unmet evidence requirement.

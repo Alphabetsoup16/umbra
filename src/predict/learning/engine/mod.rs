@@ -8,6 +8,7 @@ mod outcomes;
 mod prior;
 mod recurrent;
 mod reliability;
+pub(super) use reliability::EvidencePolicy;
 pub(crate) mod sequence;
 mod storage;
 mod weights;

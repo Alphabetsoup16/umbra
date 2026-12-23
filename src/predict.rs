@@ -154,16 +154,27 @@ fn apply_policy(
     Ok(serde_json::json!({"mode":setting}))
 }
 
+// Regranting must not revive a pre-revocation read or an open probe.
+fn revoke_context(db: &rusqlite::Connection, project: Option<&[u8]>) -> Result<()> {
+    db.execute(
+        "DELETE FROM context_grants WHERE ?1 IS NULL OR project=?1",
+        [project],
+    )?;
+    db.execute("UPDATE streams SET body=json_remove(body,'$.evidence','$.recent_reads')
+                WHERE (?1 IS NULL OR project=?1) AND
+                (json_type(body,'$.evidence') IS NOT NULL OR json_type(body,'$.recent_reads') IS NOT NULL)",[project])?;
+    Ok(())
+}
+
 fn revoke_project_context(home: &Path, project: &str) -> Result<()> {
     if home.join("predict/state.sqlite").try_exists()? {
-        let db = open(home, "predict", uid())?;
-        if db.table_exists(None, "context_grants")? {
-            let salt: Vec<u8> = db.query_row("SELECT salt FROM meta", [], |r| r.get(0))?;
-            db.execute(
-                "DELETE FROM context_grants WHERE project=?",
-                [token(&salt, &[project])?],
-            )?;
+        let mut db = open(home, "predict", uid())?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if tx.table_exists(None, "context_grants")? {
+            let salt: Vec<u8> = tx.query_row("SELECT salt FROM meta", [], |r| r.get(0))?;
+            revoke_context(&tx, Some(&token(&salt, &[project])?))?;
         }
+        tx.commit()?;
     }
     Ok(())
 }
@@ -240,14 +251,14 @@ pub fn inspect(user: &Path, home: &Path, category: &str, view: &str) -> Result<V
             )?;
             tx.execute("INSERT OR IGNORE INTO context_grants VALUES(?)", [&project])?;
         } else if tx.table_exists(None, "context_grants")? {
-            tx.execute("DELETE FROM context_grants WHERE project=?", [&project])?;
+            revoke_context(&tx, Some(&project))?;
         }
         let allowed = context_allowed(&tx, &project)?;
         tx.commit()?;
         return Ok(json!({"source_context":allowed,"scope":"project"}));
     }
     if matches!(view, "--shadow" | "--off") && tx.table_exists(None, "context_grants")? {
-        tx.execute("DELETE FROM context_grants", [])?;
+        revoke_context(&tx, None)?;
     }
     let control = matches!(view, "--off" | "--auto" | "--shadow" | "--forget");
     if control {

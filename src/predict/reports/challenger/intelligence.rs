@@ -4,7 +4,7 @@ use super::{ACTIONS, Action, Dist, N, Prediction, Score, Set, V, json, n, s, win
 use crate::predict::reports::{profile, rate};
 
 // Append only. Episodes store one-based plan codes.
-const PLAN_FIELDS: [&str; 12] = [
+const PLAN_FIELDS: [&str; 16] = [
     "direct",
     "complete",
     "partial",
@@ -17,6 +17,10 @@ const PLAN_FIELDS: [&str; 12] = [
     "with_chain",
     "local_trace",
     "local_outline",
+    "discovered",
+    "discovered_bundle",
+    "missing_only",
+    "reuse_recent",
 ];
 const MODELS: [&str; 5] = ["frequency", "repeat", "bayes", "linear", "grounded"];
 const K: usize = MODELS.len();

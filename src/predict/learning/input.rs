@@ -90,6 +90,30 @@ fn preferences(text: &str, linked: bool, correction: bool) -> V {
     )
 }
 
+// Explicit inclusive input totals only. Never infer usage from model text,
+// cumulative counters, missing cache metadata or estimated source lengths.
+fn turn_cost(host: &str, v: &V) -> Option<[u64; 3]> {
+    let count = |k: &str| v[k].as_u64().filter(|x| *x <= 16_777_216);
+    if host == "antigravity" && v.get("cache_read_tokens").is_some() {
+        if ["input_tokens", "cached_input_tokens", "output_tokens"]
+            .iter()
+            .any(|key| v.get(*key).is_some())
+        {
+            return None;
+        }
+        let net = count("total_tokens")?;
+        let cache = count("cache_read_tokens")?;
+        return (net + cache > 0).then_some([net + cache, cache, 0]);
+    }
+    if v.get("total_tokens").is_some() || v.get("cache_read_tokens").is_some() {
+        return None;
+    }
+    let input = count("input_tokens")?;
+    let cached = count("cached_input_tokens")?;
+    let output = count("output_tokens")?;
+    (cached <= input && input + output > 0).then_some([input, cached, output])
+}
+
 fn parse(text: &str) -> V {
     if text.is_empty() {
         return json!({"intent":null,"request":null,"needs":[],"omit":null});
@@ -421,6 +445,9 @@ fn record(
     {
         e["workflow_v1"] = json!(labels);
     }
+    if linked && payload["linkedComplete"] == true && payload["boundary_only"] != true {
+        e["complete_link"] = json!(true);
+    }
     if linked && payload["boundary_only"] == true {
         e["boundary_only"] = json!(true);
     }
@@ -532,9 +559,24 @@ fn record(
         return Ok(None);
     }
     let project = token(&salt, &[&scope.project])?;
+    let key = token(&project, &[&scope.tree, &scope.branch, &scope.head])?;
+    let actor = match session {
+        "" => String::new(),
+        "unknown-session" => id(&project, &["unassigned", host])?,
+        _ => id(&project, &[host, session])?,
+    };
+    if event == "Stop"
+        && payload["shadow_managed"] == true
+        && let Some(cost) = turn_cost(host, &payload["turn_usage"])
+    {
+        e["cost"] = json!(cost);
+    }
     let mut packet = None;
+    let mut used_grant = false;
     if payload["shadow_managed"] == true
+        && payload["detached"] != true
         && e["origin"] == "request"
+        && (payload["named"] != true || crate::predict::context_allowed(&conn, &project)?)
         && !correction
         && !matches!(session, "" | "unknown-session")
         && matches!(
@@ -547,7 +589,50 @@ fn record(
         let direct = (payload["assist"] == true && (host == "codex" || event == "PreInvocation"))
             || (host == "hermes" && event == "SessionStart");
         let send = direct && crate::predict::context_allowed(&conn, &project)?;
-        let (prior, plan, candidate) = super::context::evaluate(scope, host, prompt, send);
+        // Fetch at most once, only when an otherwise eligible bundle exists.
+        let reads = std::cell::OnceCell::new();
+        let recent = |path: &str| {
+            if e["restart"] == true || payload["detached"] == true {
+                return false;
+            }
+            let entries = reads.get_or_init(|| {
+                // Reuse can span a normal turn end within this exact actor,
+                // project, worktree, branch and revision. Never cross an exposure.
+                let raw = conn
+                    .query_row(
+                        "SELECT json_extract(body,'$.recent_reads') FROM streams
+                     WHERE scope=? AND actor=? AND host=?
+                       AND json_extract(body,'$.exposed')=0
+                       AND json_extract(body,'$.tool_error') IS NULL",
+                        params![key, actor, host],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .ok()?;
+                Some((
+                    serde_json::from_str::<V>(&raw).ok()?,
+                    store::now().ok()? as i64,
+                ))
+            });
+            entries.as_ref().is_some_and(|(items, now)| {
+                id(&project, &[path]).is_ok_and(|tag| {
+                    arr(items)
+                        .iter()
+                        .any(|r| r[0] == tag && age(*now, &r[1], REUSE_SECONDS))
+                })
+            })
+        };
+        let shadow = payload["named"] == true;
+        used_grant = send || shadow;
+        let (prior, plan, candidate, size) =
+            super::context::evaluate(scope, host, prompt, send, shadow, recent);
+        if let Some(projection) = size {
+            e["projection"] = json!(projection.sizes);
+            let mut targets = Vec::with_capacity(projection.files.len());
+            for (path, bytes) in projection.files {
+                targets.push((id(&project, &[&path])?, bytes, false));
+            }
+            e["proposed"] = json!(targets);
+        }
         packet = candidate;
         e["context_v1"] = json!(prior);
         e["context_v2"] = json!(plan);
@@ -567,12 +652,6 @@ fn record(
     if host == "antigravity" && !prompt.is_empty() {
         e["submission"] = json!(id(&project, &[session, prompt])?);
     }
-    let key = token(&project, &[&scope.tree, &scope.branch, &scope.head])?;
-    let actor = match session {
-        "" => String::new(),
-        "unknown-session" => id(&project, &["unassigned", host])?,
-        _ => id(&project, &[host, session])?,
-    };
     // This key joins only the exposure marker, never revision-specific evidence.
     e["worktree"] = json!(worktree(&project, scope)?);
     if let Some(path) = operand.filter(|p| eligible(p)) {
@@ -631,7 +710,13 @@ fn record(
         host,
         t,
     };
-    if event == "signal" && matches!(host, "codex" | "antigravity") {
+    if matches!(event, "signal" | "PostToolUse") && matches!(host, "codex" | "antigravity") {
+        if payload["skip_observation"] == true {
+            return Ok(None);
+        }
+        if payload["shadow_managed"] == false {
+            e["limited"] = json!(true);
+        }
         if payload["tool_error"] == true {
             if payload["shadow_managed"] == true && !matches!(session, "" | "unknown-session") {
                 frame.tool_error(&actor)?;
@@ -709,7 +794,20 @@ fn record(
     }
     if batch {
         for item in arr(&payload["signals"]).iter().take(16) {
+            if arr(item).len() == 2
+                && item[1] == "tool_error"
+                && payload["shadow_managed"] == true
+                && item[0]
+                    .as_i64()
+                    .is_some_and(|at| (opened..=t).contains(&at))
+                && age(t, &item[0], 3600)
+            {
+                opened = n(&item[0]);
+                Frame { t: opened, ..frame }.tool_error(&actor)?;
+                continue;
+            }
             if (arr(item).len() == 2
+                || (arr(item).len() == 3 && item[2] == true)
                 || (arr(item).len() == 3
                     && item[2].is_string()
                     && matches!(s(&item[1]), "inspect" | "search")))
@@ -724,6 +822,11 @@ fn record(
                     ..frame
                 };
                 let mut signal = json!({"worktree":e["worktree"],"action":item[1],"route":"batch","needs":[],"edits":[],"refs":[],"preferences":[]});
+                if payload["shadow_managed"] == true
+                    && (item[2] == true || targets.contains_key(s(&item[2])))
+                {
+                    signal["tool_ok"] = json!(true);
+                }
                 if let Some(token) = targets.get(s(&item[2])) {
                     signal[if item[1] == "inspect" {
                         "target"
@@ -748,14 +851,8 @@ fn record(
             && !re!(r"\b(do not|don['’]t|never|without|avoid|no|skip|only|instead|stop)\b")
                 .is_match(&text)
     );
-    if packet.is_some() {
-        // The grant can be revoked while the files are being verified.
-        if crate::predict::context_allowed(&db, &project)? {
-            e["context_sent"] = json!(true);
-            e["context_bytes"] = json!(packet.as_ref().map(String::len));
-        } else {
-            packet = None;
-        }
+    if used_grant {
+        packet = finalize_context(&db, &project, &mut e, packet)?;
     }
     let step = frame.step(&actor, &e, false)?;
     let recorded = step.is_some();
@@ -862,6 +959,44 @@ fn shared_request_and_grading_contract() -> Result<()> {
                 assert_eq!(scores[name][0], json!([0, 1, limit]));
             }
         }
+    }
+    Ok(())
+}
+
+// File verification runs outside the writer lock. Recheck consent under
+// that lock for all grant-dependent plans, including silent projections.
+fn finalize_context(
+    db: &Connection,
+    project: &[u8],
+    event: &mut V,
+    packet: Option<String>,
+) -> Result<Option<String>> {
+    if !crate::predict::context_allowed(db, project)? {
+        let fields = event.as_object_mut().ok_or("event")?;
+        for field in ["context_v1", "context_v2", "projection", "proposed"] {
+            fields.remove(field);
+        }
+        return Ok(None);
+    }
+    if let Some(body) = &packet {
+        event["context_sent"] = json!(true);
+        event["context_bytes"] = json!(body.len());
+    }
+    Ok(packet)
+}
+
+#[test]
+fn revocation_before_commit_discards_all_granted_plans() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    db.execute_batch("CREATE TABLE context_grants(project BLOB PRIMARY KEY)")?;
+    db.execute("INSERT INTO context_grants VALUES(?)", [b"p".as_slice()])?;
+    assert!(crate::predict::context_allowed(&db, b"p")?);
+    db.execute("DELETE FROM context_grants", [])?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    for packet in [None, Some(String::from("fixture"))] {
+        let mut e = json!({"origin":"request","context_v1":1,"context_v2":13,"projection":[9,6,1],"proposed":[["hash",9,false]]});
+        assert_eq!(finalize_context(&tx, b"p", &mut e, packet)?, None);
+        assert_eq!(e, json!({"origin":"request"}));
     }
     Ok(())
 }

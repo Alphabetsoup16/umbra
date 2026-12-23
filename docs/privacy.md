@@ -9,6 +9,13 @@ a connected agent and its model provider in this managed project, including
 linked worktrees. Review the [limits and revocation steps](predict.md#source-context)
 before enabling it. This feature is separate from automatic pattern hints.
 
+With that grant, Umbra may inspect nearby tracked Go, TypeScript and Rust files
+locally to test which dependencies a request might need. Discovered code never
+enters the agent response. The comparison uses project-keyed file identifiers,
+sizes and read flags in the active stream. Revocation clears those probes and
+recent read keys. Closed-turn counters and explicit per-turn token totals use
+the bounded local reporting window. [Read the measurement limits](predict.md#turn-accounting-and-adaptive-routing).
+
 ## Choose the smallest scope
 
 | Choice | What changes |

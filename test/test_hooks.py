@@ -260,24 +260,31 @@ class Hooks(unittest.TestCase):
                     self.assertNotIn("exit_code",raw)
 
     def test_shadow_tool_outcomes_are_scoped_and_never_reads(self):
+        import time
         self.cli("mode","managed")
-        for host in ("codex","antigravity"):
-            self.event(host,host)
-            def post(session,other=False,**result):
-                if host=="codex":
-                    payload=dict(cwd=str(self.cwd),session_id=session,tool_name="Grep" if other else "Read",
-                        tool_input={"file_path":str(self.cwd/"calc.py")},tool_response=result)
-                else:
-                    payload=dict(workspacePaths=[str(self.cwd)],conversationId=session,
-                        toolCall=dict(name="grep_search" if other else "view_file",args={"AbsolutePath":str(self.cwd/"calc.py")}),
-                        toolResult=result)
-                self.cli("hook",host,"PostToolUse",payload=payload)
-            post(host,success=False,error="SECRET",output="PRIVATE")
-            post(host,success=True,output="PRIVATE")
-            post(host,status="blocked",success=False)
-            post("other",is_error=True)
-            post(host,True)
-            post(host)
+        for host in ("codex","antigravity","hermes"):
+            args=("--host",host,"--session",host,"--context")
+            self.cli("event","SessionStart",*args,payload={"prompt":"find double"})
+            if host=="hermes":
+                t=int(time.time())
+                self.cli("event","Stop",*args,payload={"signals":[[t,"tool_error"],[t,"inspect",True],
+                    [t,"tool_error","SECRET"],[t,"search"],[t,"inspect"]]})
+            else:
+                def post(session,other=False,**result):
+                    if host=="codex":
+                        payload=dict(cwd=str(self.cwd),session_id=session,tool_name="Grep" if other else "Read",
+                            tool_input={"file_path":str(self.cwd/"calc.py")},tool_response=result)
+                    else:
+                        payload=dict(workspacePaths=[str(self.cwd)],conversationId=session,
+                            toolCall=dict(name="grep_search" if other else "view_file",args={"AbsolutePath":str(self.cwd/"calc.py")}),
+                            toolResult=result)
+                    self.cli("hook",host,"PostToolUse",payload=payload)
+                post(host,success=False,error="SECRET",output="PRIVATE")
+                post(host,success=True,output="PRIVATE")
+                post(host,status="blocked",success=False)
+                post("other",is_error=True)
+                post(host,True)
+                post(host)
             with storage.store(self.home) as db:
                 rows=[json.loads(raw)["v3"] for raw, in db.execute("SELECT scores FROM episodes WHERE host=? ORDER BY rowid",(host,))]
             tools=[v for v in rows if v["origin"]=="tool"]
@@ -577,14 +584,14 @@ class Hooks(unittest.TestCase):
         self.cwd=self.cwd.rename(self.cwd.with_name("sample"))
         self.cli("mode","managed")
         for host in ("codex","antigravity"):
-            for i,text in enumerate(("Release Sample v1.2.3, review the docs and run checks","Release Sample v1.2.3 and Other")):
+            for i,text in enumerate(("Release Sample v1.2.3, review the docs and run checks","Release Sample v1.2.3 and Other","Review the Sample v1.2 release notes","Review Sample v1.2 changes and Other")):
                 base=dict(cwd=str(self.cwd.parent),session_id=f"session{i}",prompt=text)
                 if host=="antigravity":
                     base=dict(workspacePaths=[str(self.cwd.parent)],conversationId=f"session{i}",
                               invocationNum=0,lastUserInput=text)
                 self.cli("hook",host,"PreInvocation" if host=="antigravity" else "UserPromptSubmit",payload=base)
             counts=self.cli("predict","--stats")["collection"][host]
-            self.assertEqual((counts["request"],counts["named_requests"]),(1,1))
+            self.assertEqual((counts["request"],counts["named_requests"]),(2,2))
 
     def test_unbound_intake_is_bounded_private_and_respects_controls(self):
         base=dict(cwd=str(self.cwd.parent),session_id="SENSITIVE_SESSION",prompt="Find PRIVATE_MARKER")
@@ -691,6 +698,25 @@ class Hooks(unittest.TestCase):
         ag("off","Review the sample repo")
         self.cli("mode","managed")
         self.assertEqual(self.cli("predict","--stats")["retained_events"],6)
+
+    def test_absolute_checkout_label_is_observation_only(self):
+        user=self.cwd.parent/"user"
+        (user/"Repos").mkdir(parents=True)
+        self.env["HOME"]=str(user)
+        self.cwd=self.cwd.rename(user/"Repos"/"sample")
+        self.cli("mode","managed")
+        for host in ("codex","antigravity"):
+            for i,text in enumerate((f"{self.cwd}: inspect other/file",f"{self.cwd}: review in Other",
+                                     f"{self.cwd}: inspect changes")):
+                actor=f"{host}-{i}"
+                ag=host=="antigravity"
+                payload=(dict(workspacePaths=[],conversationId=actor,rootConversationId=actor,
+                              lastUserInput=text,invocationNum=0) if ag else
+                         dict(cwd=str(user),session_id=actor,prompt=text))
+                result=self.cli("hook",host,"PreInvocation" if ag else "UserPromptSubmit",payload=payload)
+                self.assertFalse(result.get("injectSteps") or result.get("hookSpecificOutput"))
+            c=self.cli("predict","--stats")["collection"][host]
+            self.assertEqual((c["named_requests"],c["observation_only"]),(1,1))
 
     def test_named_vs_channel_observations(self):
         self.cwd=self.cwd.rename(self.cwd.with_name("sample"))
@@ -905,6 +931,284 @@ class Hooks(unittest.TestCase):
             caller.write_text(f"{binding}\n{expression.replace('tax','missing').replace('TAX','MISSING')}\n")
             commit()
             observe(language+"-missing",7,prompt)
+
+    def test_recent_context_requires_success_and_exact_scope(self):
+        self.cli("mode","managed")
+        entry="package pay\nfunc refundTotal(days int) int { return credit(days)+7 }\n"
+        (self.cwd/"bill.go").write_text(entry)
+        (self.cwd/"math.go").write_text("package pay\nfunc credit(days int) int { return days*11 }\n")
+        self.git("add",".")
+        self.git("-c","user.name=test","-c","user.email=test@example.invalid","commit","-qm","sample")
+        def read(sid,path,**result):
+            self.cli("hook","codex","PostToolUse",payload=dict(session_id=sid,cwd=str(self.cwd),
+                tool_name="Read",tool_input={"file_path":str(self.cwd/path)},tool_response=result))
+        def observe(sid,code,question="Inspect refund total"):
+            reply=self.cli("hook","codex","UserPromptSubmit",
+                payload=dict(session_id=sid,cwd=str(self.cwd),prompt=question))
+            with storage.store(self.home) as db:
+                raw,=db.execute("SELECT scores FROM episodes ORDER BY rowid DESC LIMIT 1").fetchone()
+                bodies=db.execute("SELECT body FROM streams").fetchall()
+            row=json.loads(raw)["v3"]
+            self.assertEqual(row["context_v2"],code,sid)
+            self.assertNotIn("context_sent",row)
+            self.assertNotIn("recent_reads",raw)
+            for text in ("refundTotal","days*11","bill.go","math.go"):
+                self.assertNotIn(text,raw+str(bodies))
+            self.assertNotIn("Verified file reads",json.dumps(reply))
+        read("off","bill.go",success=True)
+        self.cli("predict","--context-on")
+        observe("off",13)
+        read("one","bill.go",success=True)
+        observe("other",13)
+        observe("one",15)
+        read("all","bill.go",success=True)
+        read("all","math.go",success=True)
+        observe("all",16)
+        read("failed","bill.go",success=False)
+        observe("failed",13)
+        read("unknown","bill.go",output="partial")
+        observe("unknown",13)
+        read("expired","math.go",success=True)
+        with storage.store(self.home) as db:
+            db.execute("UPDATE streams SET body=json_set(body,'$.recent_reads[0][1]',seen-121) WHERE json_array_length(body,'$.recent_reads')>0")
+            db.commit()
+        observe("expired",13)
+        read("next","math.go",success=True)
+        observe("next",13,"New task: inspect refund total")
+        read("interrupted","bill.go",success=True)
+        read("interrupted","math.go",success=False)
+        observe("interrupted",13)
+        read("revision","math.go",success=True)
+        self.git("-c","user.name=test","-c","user.email=test@example.invalid","commit","--allow-empty","-qm","new")
+        observe("revision",13)
+        read("stale","math.go",success=True)
+        (self.cwd/"math.go").write_text("package pay\nfunc credit(days int) int { return days*17 }\n")
+        observe("stale",4)
+
+    def test_managed_header_is_observation_only(self):
+        self.cwd=self.cwd.rename(self.cwd.with_name("sample"))
+        self.cli("mode","managed")
+        self.cli("predict","--context-on")
+        for host in ("codex","antigravity"):
+            for i,text in enumerate(("Repo: sample\nReview storage fees","Project: sample\nTest in Other",
+                                     "Review in sample\nNext","Repo: sample\nReview\nTest",
+                                     "Repo: sample\nReview "+("x"*251),"Project: sample\nDo not inspect")):
+                outside=str(self.cwd.parent)
+                if host=="codex":
+                    reply=self.cli("hook",host,"UserPromptSubmit",payload=dict(session_id=str(i),cwd=outside,prompt=text))
+                    self.assertFalse(reply.get("hookSpecificOutput"))
+                else:
+                    reply=self.cli("hook",host,"PreInvocation",payload=dict(conversationId=str(i),workspacePaths=[outside],lastUserInput=text,invocationNum=0))
+                    self.assertFalse(reply.get("injectSteps"))
+            c=self.cli("predict","--stats")["collection"][host]
+            self.assertEqual((c["request"],c["named_requests"],c["observation_only"]),(1,1,1))
+            self.assertNotIn("source_context",c)
+
+    def test_usage_only_closed_in_scope_and_measured(self):
+        self.cli("mode","managed")
+        usage=dict(input_tokens=800,output_tokens=40,cached_input_tokens=300,extra="SECRET_USAGE")
+        for host in ("codex","antigravity"):
+            for i,cost in enumerate((usage,dict(usage,cached_input_tokens=900),{},dict(usage,output_tokens=-1))):
+                who=f"meter{i}"
+                ag=host=="antigravity"
+                base=(dict(conversationId=who,workspacePaths=[str(self.cwd)]) if ag else dict(session_id=who,cwd=str(self.cwd)))
+                def emit(name,**data):
+                    return self.cli("hook",host,name,payload=dict(base,**data))
+                if ag:
+                    emit("PreInvocation",lastUserInput="Inspect accounting",invocationNum=0)
+                    emit("PostToolUse",toolCall=dict(name="view_file",args=dict(AbsolutePath=str(self.cwd/"calc.py"))))
+                else:
+                    emit("UserPromptSubmit",prompt="Inspect accounting")
+                    emit("PostToolUse",tool_name="Read",tool_input=dict(file_path=str(self.cwd/"calc.py")))
+                for _ in range(2):
+                    receipt=dict(total_tokens=540,cache_read_tokens=300) if ag and i==0 else cost
+                    emit("Stop",turn_usage=receipt,usage=usage)
+            stats=self.cli("predict","--stats")
+            self.assertNotIn("SECRET_USAGE",json.dumps(stats))
+            self.assertEqual(stats["turn_usage"][host]["ordinary"],
+                dict(closed=4,measured=1,tokens=840,cached=300,uncached=540,observed_tools=4,inspections=4))
+            summary=self.cli("predict","--summary","--json")["by_host"][host]
+            self.assertEqual(summary["turn_usage"],stats["turn_usage"][host])
+        self.cli("predict","--forget")
+        self.assertFalse(self.cli("predict","--stats").get("turn_usage"))
+
+    def test_adaptive_shadow_budget_and_mixed_scope(self):
+        self.cli("mode","managed")
+        self.cli("predict","--context-on")
+        large=self.cwd/"main.go"
+        def commit():
+            self.git("add",".")
+            self.git("-c","user.name=test","-c","user.email=t@example.invalid","commit","-qm","fixture")
+        large.write_text("package fees\n"+"// unrelated\n"*150+"func cargoStorageRate(x int) int { return scale(x)+1 }\n")
+        (self.cwd/"scale.go").write_text("package fees\nfunc scale(x int) int { return x*2 }\n")
+        commit()
+        prompt="Trace the call graph of cargo storage rate"
+        def request(i,ask):
+            result=self.cli("hook","codex","UserPromptSubmit",payload=dict(cwd=str(self.cwd),session_id=str(i),prompt=ask))
+            with storage.store(self.home) as db:
+                raw,=db.execute("SELECT scores FROM episodes ORDER BY rowid DESC LIMIT 1").fetchone()
+            self.assertNotIn("cargoStorageRate",raw+json.dumps(result))
+            row=json.loads(raw)["v3"]
+            self.assertNotIn("context_sent",row)
+            return row.get("projection")
+        full,selected,compact=request(1,prompt)
+        self.assertEqual(compact,1)
+        self.assertLess(selected,full)
+        self.assertEqual(request(2,prompt+" and fix rounding"),[full,full,0])
+        self.assertIsNone(request(3,"Compare main.go and scale.go"))
+        self.assertEqual(self.cli("predict","--stats")["collection"]["codex"]["adaptive_shadow"],
+                         dict(outline=1,bodies=1,body_bytes=2*full,selected_bytes=selected+full))
+        self.cli("hook","codex","Stop",payload=dict(cwd=str(self.cwd),session_id="1"))
+        row=self.cli("predict","--stats")["turn_usage"]["codex"]["shadow_outline"]
+        self.assertEqual(row,dict(closed=1,measured=0,inspections=0,observed_tools=0))
+        large.write_text(large.read_text()+"// changed\n")
+        self.assertIsNone(request(4,prompt))
+        commit()
+        self.cli("predict","--context-off")
+        self.assertIsNone(request(5,prompt))
+
+    def test_evidence_feedback_is_multi_positive_bounded_and_private(self):
+        self.cli("mode","managed")
+        self.cli("predict","--context-on")
+        files={"main.go":"package fees\nfunc cargoStorageRate(x int) int { return scale(x)+1 }\n",
+               "helper.go":"package fees\nfunc scale(x int) int { return x*2 }\n"}
+        for path,text in files.items():
+            (self.cwd/path).write_text(text)
+        self.git("add",".")
+        self.git("-c","user.name=test","-c","user.email=t@example.invalid","commit","-qm","sample")
+        def emit(event,**fields):
+            self.cli("hook","codex",event,payload=dict(session_id=str(i),cwd=str(self.cwd),**fields))
+        for i,reads in enumerate([["main.go","helper.go","helper.go"],["helper.go"],["calc.py"],[],["main.go"]]):
+            emit("UserPromptSubmit",prompt="Inspect cargo storage rate")
+            for path in reads:
+                emit("PostToolUse",tool_name="Read",tool_input=dict(file_path=str(self.cwd/path)),
+                     tool_response=dict(success=i!=4))
+            emit("Stop")
+            emit("Stop")
+        row=self.cli("predict","--stats")["turn_usage"]["codex"]["shadow_body"]
+        self.assertEqual([row[k] for k in ("closed","observable_turns","matched_turns","matched_files","proposed_files")],
+                         [5,3,2,3,6])
+        self.assertEqual(row["shadow"],dict(hold=dict(above_cost=0,below_cost=3)))
+        self.assertEqual(row["matched_file_bytes"],sum(map(len,files.values()))+len(files["helper.go"]))
+        with storage.store(self.home) as db:
+            for body, in db.execute("select body from streams"):
+                self.assertNotIn("evidence",json.loads(body))
+                self.assertNotIn("helper.go",body)
+
+        for i,mode in enumerate(("--context-off","--shadow","--off"),10):
+            emit("UserPromptSubmit",prompt="Inspect cargo storage rate")
+            emit("PostToolUse",tool_name="Read",tool_input=dict(file_path=str(self.cwd/"helper.go")),
+                 tool_response=dict(success=True))
+            with storage.store(self.home) as db:
+                self.assertTrue(any("evidence" in json.loads(x) for x, in db.execute("select body from streams")))
+            self.cli("predict",mode)
+            self.cli("predict","--auto")
+            self.cli("predict","--context-on")
+            with storage.store(self.home) as db:
+                for body, in db.execute("select body from streams"):
+                    self.assertFalse({"recent_reads","evidence"} & json.loads(body).keys())
+            emit("Stop")
+
+    def test_shadow_choice_precedes_reads_and_never_delivers(self):
+        self.cli("mode","managed")
+        self.cli("predict","--context-on")
+        for path,code in [("policy.go","func harborToll(x int) int { return lanes(x)+1 }"),
+                          ("units.go","func lanes(x int) int { return x*2 }")]:
+            (self.cwd/path).write_text("package pay\n"+code+"\n"+"// unrelated\n"*100)
+        self.git("add",".")
+        self.git("-c","user.name=test","-c","user.email=t@example.invalid","commit","-qm","sample")
+        for host in ("codex","antigravity"):
+            ag=host=="antigravity"
+            for i,expected in enumerate(("cold","prepare","hold")):
+                sid=host+str(i)
+                base=dict(workspacePaths=[str(self.cwd)],conversationId=sid) if ag else dict(cwd=str(self.cwd),session_id=sid)
+                def send(event,**fields):
+                    return self.cli("hook",host,event,payload=dict(base,**fields))
+                prompt="Show the call graph of harbor toll"
+                out=send("PreInvocation",lastUserInput=prompt,invocationNum=0) if ag else send("UserPromptSubmit",prompt=prompt)
+                self.assertNotIn("harborToll",json.dumps(out))
+                with storage.store(self.home) as db:
+                    raw,=db.execute("SELECT body FROM streams WHERE json_type(body,'$.evidence') IS NOT NULL").fetchone()
+                    probe=json.loads(raw)["evidence"]
+                    self.assertEqual(probe["choice"],expected)
+                for path in ("policy.go","units.go"):
+                    full=str(self.cwd/path)
+                    if ag:
+                        send("PostToolUse",toolCall=dict(name="read_file",args=dict(Path=full)),error="")
+                    else:
+                        send("PostToolUse",tool_name="Read",tool_input=dict(file_path=full),tool_response=dict(success=True))
+                send("Stop")
+                with storage.store(self.home) as db:
+                    key=f"oracle{probe['band']}:shadow_outline:{host}"
+                    project,hour=db.execute("SELECT project,max(hour) FROM delivery WHERE host=?",(key,)).fetchone()
+                    self.assertIsNotNone(project)
+                    db.executemany("INSERT OR REPLACE INTO delivery VALUES(?,?,?,?,?)",
+                                   [(project,key,hour-j,int(i==0),int(i!=0)) for j in range(1,17)])
+                    db.commit()
+            row=self.cli("predict","--stats")["turn_usage"][host]["shadow_outline"]
+            self.assertEqual(row["matched_files"],6)
+            self.assertEqual(row["shadow"],{k:dict(above_cost=1,below_cost=0) for k in ("cold","hold","prepare")})
+
+    def test_unnamed_discovery_is_verified_and_never_delivered(self):
+        self.cli("mode","managed")
+        caller=self.cwd/"core.go"
+        helper=self.cwd/"basis.go"
+        caller.write_text("package fees\nfunc cargoStorageRate(n int) int { return scale(n)+3 }\n")
+        original="package fees\nfunc scale(n int) int { return n*89 }\n"
+        helper.write_text(original)
+        def commit():
+            self.git("add",".")
+            self.git("-c","user.name=test","-c","user.email=test@example.invalid","commit","-qm","fixture")
+        commit()
+        question="Explain the storage rate for cargo"
+        def observe(case, plan=4, prompt=question, agy=False):
+            if agy:
+                reply=self.cli("hook","antigravity","PreInvocation",payload=dict(
+                    conversationId=case,workspacePaths=[str(self.cwd)],lastUserInput=prompt,invocationNum=0))
+            else:
+                reply=self.cli("hook","codex","UserPromptSubmit",
+                               payload=dict(session_id=case,cwd=str(self.cwd),prompt=prompt))
+            with storage.store(self.home) as db:
+                raw,=db.execute("SELECT scores FROM episodes ORDER BY rowid DESC LIMIT 1").fetchone()
+            row=json.loads(raw)["v3"]
+            self.assertEqual(row["context_v2"],plan,case)
+            self.assertNotIn("context_sent",row)
+            for text in ("cargoStorageRate","n*89","n+734","basis.go",question):
+                self.assertNotIn(text,raw+json.dumps(reply))
+        observe("off")
+        self.cli("predict","--context-on")
+        observe("direct",13)
+        observe("agy",13,agy=True)
+        observe("vague",prompt="Inspect cargo")
+        observe("exclude",prompt=question+" without source")
+        observe("path",prompt=question+" in missing.go")
+        helper.write_text(original.replace("89","91"))
+        observe("dirty")
+        self.git("add","basis.go")
+        observe("staged")
+        helper.write_text(original.replace("fees","other"))
+        commit()
+        observe("wrong-package")
+        helper.write_text(original+"// password=example\n")
+        commit()
+        observe("sensitive")
+        helper.write_text(original)
+        (self.cwd/"other.go").write_text("package fees\nfunc storageCargoRate() int { return 1 }\n")
+        commit()
+        observe("tie")
+        caller.write_text("package fees\n// Storage for refrigerated cargo before customs clearance.\nfunc assess(hours int) int { return scale(hours) }\n")
+        helper.write_text("package fees\nfunc scale(n int) int { return adjust(n)*89 }\n")
+        leaf=self.cwd/"other.go"
+        leaf.write_text("package fees\nfunc adjust(n int) int { return n+734 }\n")
+        commit()
+        task="Explain refrigerated cargo clearance after six hours"
+        observe("bundle",14,task)
+        observe("bundle-agy",14,task,True)
+        leaf.write_text("package fees\nfunc adjust(n int) int { return n+735 }\n")
+        observe("dirty-leaf",4,task)
+        leaf.write_text("package fees\nfunc adjust(n int) int { return n+offset }\n")
+        commit()
+        observe("unresolved",4,task)
 
     def test_nested_helper_scope_is_shadow_only(self):
         self.cli("mode","managed")
@@ -1144,7 +1448,7 @@ class Hooks(unittest.TestCase):
             self.assertEqual(counts,dict(source_fact=2,prepared=3,ordinary=1,delivered=0))
             current=report["by_host"][host]["challengers"]["intelligence"]["collection"]["context_v2"]
             partial=int(host=="codex")
-            self.assertEqual(current,dict(direct=1,complete=1,partial=partial,ordinary=4-partial,listed=0,location=0,focused=0,with_constants=0,with_helper=0,with_chain=0,local_trace=0,local_outline=0,delivered=0))
+            self.assertEqual(current,dict(direct=1,complete=1,partial=partial,ordinary=4-partial,listed=0,location=0,focused=0,with_constants=0,with_helper=0,with_chain=0,local_trace=0,local_outline=0,discovered=0,discovered_bundle=0,missing_only=0,reuse_recent=0,delivered=0))
         (self.cwd/"other.py").write_text("def double(): return 41\n")
         (self.cwd/"calc.py").unlink()
         (self.cwd/"calc.py").symlink_to("other.py")

@@ -359,8 +359,21 @@ impl Turn<'_> {
         });
         let mut events = Vec::new();
         let now = timestamp()?;
+        use observation::ToolStatus;
+        let status = if matches!(self.host, "codex" | "antigravity") {
+            self.tool_status()
+        } else {
+            ToolStatus::Completed { confirmed: false }
+        };
+        let single = groups.len() == 1
+            && !self.multi()
+            && self.payload["agent_id"].is_null()
+            && matches!(self.host, "codex" | "antigravity");
         let mut link = json!({});
-        if session["pendingRead"].is_object() {
+        if matches!(status, ToolStatus::Completed { .. })
+            && self.payload["agent_id"].is_null()
+            && session["pendingRead"].is_object()
+        {
             let unique = (groups.len() == 1).then(|| groups.keys().next().map(|d| d.as_path()));
             if self.take(self.session, unique, &mut link).is_err() {
                 link = json!({});
@@ -379,6 +392,16 @@ impl Turn<'_> {
                 // A prompt echo is metadata, never evidence of a second request.
                 if let Some(call) = call {
                     data["call_id"] = json!(call);
+                }
+                // Keep writer bookkeeping even when a tool failed. Never grade
+                // an attempted edit or spend a request link on that attempt.
+                match status {
+                    ToolStatus::Completed { confirmed } if single => {
+                        self.record_reply(&mut data, confirmed)
+                    }
+                    ToolStatus::Completed { .. } => (),
+                    ToolStatus::Failed if single => data["tool_error"] = json!(true),
+                    _ => data["skip_observation"] = json!(true),
                 }
                 data["paths"] = json!(visible);
                 self.notify(dir, self.session, data);
@@ -629,11 +652,22 @@ impl Turn<'_> {
                     };
                     self.outside_request(&actor, original, &prompt);
                 }
+                // A session total cannot be attributed to several checkouts.
+                let usage = if roots.len() == 1
+                    && !self.multi()
+                    && p["agent_id"].is_null()
+                    && roots.first() == root(&self.cwd).as_ref()
+                    && matches!(self.host, "codex" | "antigravity")
+                {
+                    p.get("turn_usage")
+                } else {
+                    None
+                };
                 for dir in roots {
                     if !dir.is_absolute() || root(&dir).as_ref() != Some(&dir) {
                         continue;
                     }
-                    self.notify(&dir, self.session, json!({}));
+                    self.notify(&dir, self.session, json!({"turn_usage":usage}));
                     let info = Repo::new(dir);
                     self.checkpoint(
                         &info,

@@ -86,6 +86,45 @@ fn stats(db: &Connection, project: &[u8], at: i64) -> Result<V> {
                 r.get::<_, i64>(1)?,
                 r.get::<_, i64>(2)?,
             );
+            if let Some((metric, tail)) = host.split_once(':')
+                && let Some((arm, client)) = tail.split_once(':')
+                && super::learning::USAGE_ARMS.contains(&arm)
+                && matches!(client, "codex" | "antigravity")
+            {
+                let row = &mut result["turn_usage"][client][arm];
+                match metric {
+                    "turn" => {
+                        row["closed"] = json!(ok);
+                        row["measured"] = json!(no);
+                    }
+                    "cost" => {
+                        row["tokens"] = json!(ok);
+                        row["cached"] = json!(no);
+                        row["uncached"] = json!(ok - no);
+                    }
+                    "cold" | "hold" | "prepare" => {
+                        row["shadow"][metric] = json!({"above_cost":ok,"below_cost":no});
+                    }
+                    "overlap" => {
+                        row["matched_turns"] = json!(ok);
+                        row["observable_turns"] = json!(no);
+                    }
+                    "files" => {
+                        row["matched_files"] = json!(ok);
+                        row["proposed_files"] = json!(no);
+                    }
+                    "volume" => {
+                        row["matched_file_bytes"] = json!(ok);
+                        row["packet_bytes"] = json!(no);
+                    }
+                    "tools" => {
+                        row["observed_tools"] = json!(ok);
+                        row["inspections"] = json!(no);
+                    }
+                    _ => {}
+                }
+                continue;
+            }
             if host == "reservation:denied" {
                 result["denied_reservations"] = json!(ok);
                 continue;
@@ -368,6 +407,26 @@ fn collect(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<(V, V
             "eligible"
         };
         inc(c, reason);
+        if reason == "eligible" && e["origin"] == "request" {
+            let metric = &e["projection"];
+            if let (Some(full @ 1..=32768), Some(bytes @ 1..=1536), Some(outline @ 0..=1)) =
+                (metric[0].as_i64(), metric[1].as_i64(), metric[2].as_i64())
+                && bytes <= full
+            {
+                let counts = &mut c["adaptive_shadow"];
+                inc(counts, if outline == 1 { "outline" } else { "bodies" });
+                add(counts, "body_bytes", full);
+                add(counts, "selected_bytes", bytes);
+            }
+            if e["context_v2"] == 16 {
+                inc(&mut c["adaptive_shadow"], "reuse_candidates");
+            }
+        }
+        // Capture the intake funnel before censoring exposed turns. Exposure
+        // must still break all blind comparisons, including tool follow-ups.
+        if exposed && e["assigned"] == true && e["origin"] == "request" {
+            inc(c, "exposed_requests");
+        }
         if !offers.is_empty() || e["context_sent"] == true {
             let sid = s(&e["sid"]);
             let session = session(&e);
@@ -419,6 +478,9 @@ fn collect(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<(V, V
                 _ => "unmeasured",
             };
             inc(&mut c["tool_replies"], key);
+            if key == "unmeasured" && e["limited"] == true {
+                inc(c, "outcome_withheld");
+            }
             if e["after_tool_error"] == true {
                 inc(c, "after_tool_error");
             }
@@ -442,6 +504,10 @@ fn collect(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<(V, V
         for (key, yes) in [
             ("paired", e["decision"]["key"][0] == "interaction"),
             ("turn_starts", e["turn_start"] == true),
+            (
+                "complete_links",
+                e["linked"] == true && e["boundary_only"] != true && e["complete_link"] == true,
+            ),
             ("task_resets", e["boundary"] == "task"),
             ("linked", e["linked"] == true && e["boundary_only"] != true),
             (
@@ -794,11 +860,19 @@ fn summary(out: &V, events: &[V]) -> V {
             "issued":score["issued"],"recurring":recurring(&seq),"learning":score["missing"],
             "checks":checked(&seq),
             "requests":n(&c["request"]),"tools":n(&c["tool"]),
+            "exposed_requests":n(&c["exposed_requests"]),"complete_links":n(&c["complete_links"]),
+            "outcome_withheld":n(&c["outcome_withheld"]),
             "source_offers":n(&c["source_context"]["offered"]),
             "sessions":score["sessions"],"graded":score["evaluated"],"hits":score["hits"],
             "accuracy":score["accuracy"],"baseline":best,
             "coverage":rate(n(&score["evaluated"]) as usize,n(&score["opportunities"]) as usize)
         });
+        if let Some(usage) = out["turn_usage"].get(host) {
+            result["by_host"][host]["turn_usage"] = usage.clone();
+        }
+        if let Some(metrics) = c.get("adaptive_shadow") {
+            result["by_host"][host]["adaptive_shadow"] = metrics.clone();
+        }
     }
     result
 }
@@ -839,6 +913,9 @@ pub(crate) fn summary_text(v: &V) -> String {
             continue;
         }
         let detail = match s(&h["collection"]) {
+            _ if n(&h["requests"]) == 0 && n(&h["exposed_requests"]) > 0 => {
+                "requests observed outside blind scoring"
+            }
             "linked_only" => "request linked after a tool · project unknown at submission",
             "boundary_only" => "turn boundaries only · open the checkout or name it explicitly",
             "no_operation" | "no_request" => {
@@ -854,6 +931,46 @@ pub(crate) fn summary_text(v: &V) -> String {
             "{host} · {detail}\n  Eligible requests {} · tool events {} · graded sessions {}",
             h["requests"], h["tools"], h["sessions"]
         );
+        let _ = writeln!(
+            text,
+            "  Exposed requests {} · complete delayed links {} · outcomes withheld by advisory mode {}",
+            h["exposed_requests"], h["complete_links"], h["outcome_withheld"]
+        );
+        for (arm, row) in h["turn_usage"].as_object().into_iter().flatten() {
+            let _ = writeln!(
+                text,
+                "  {arm} · {} closed turns · {} observed tools · token receipts {}/{} · uncached {}",
+                row["closed"],
+                row["observed_tools"],
+                row["measured"],
+                row["closed"],
+                row["uncached"]
+                    .as_u64()
+                    .map_or_else(|| "unknown".into(), |n| n.to_string())
+            );
+            if let Some(total) = row["observable_turns"].as_i64() {
+                let choice = &row["shadow"]["prepare"];
+                let _ = writeln!(
+                    text,
+                    "    Shadow · file overlap {}/{} observable turns · would prepare {} · above byte threshold {} · actual savings unknown",
+                    n(&row["matched_turns"]),
+                    total,
+                    n(&choice["above_cost"]) + n(&choice["below_cost"]),
+                    n(&choice["above_cost"])
+                );
+            }
+        }
+        if let Some(metrics) = h.get("adaptive_shadow") {
+            let _ = writeln!(
+                text,
+                "  Shadow · {} outlines · {} bodies · {} reuse candidates · projected bytes {} / {}",
+                n(&metrics["outline"]),
+                n(&metrics["bodies"]),
+                n(&metrics["reuse_candidates"]),
+                n(&metrics["selected_bytes"]),
+                n(&metrics["body_bytes"])
+            );
+        }
         let _ = writeln!(
             text,
             "  Forecasts issued {} · verified checks {} passed, {} failed",

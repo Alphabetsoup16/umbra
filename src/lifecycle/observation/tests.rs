@@ -28,6 +28,8 @@ fn explicit_targets_only() {
         "Sample: inspect Sample/resources/lib.rs and Sample/test.rs",
         "review in Sample.",
         "find inside ~/Repos/Sample",
+        "~/Repos/Sample: find the caller",
+        "Review in ~/Repos/Sample.",
         "Repo: Sample",
         "Sample repo: review the changes",
         "Inspect in the Sample repository.",
@@ -86,6 +88,8 @@ fn explicit_targets_only() {
         "review in `Sample`",
         "if in Sample",
         "in ~/Repos/../Sample",
+        "~/Repos/Sample: review in Other",
+        "~/Repos/Sample: inspect ~/Repos/Other/x",
     ] {
         assert_eq!(named_project(t, false), None, "{t}");
     }
@@ -243,7 +247,24 @@ fn named_turns_are_scored_before_tools_and_closed_outside_git() -> Result<()> {
         payload["tool_name"] = json!("Write");
         payload["tool_input"] = json!({"file_path":file});
         payload["toolCall"] = json!({"name":"write_to_file","args":{"TargetFile":file}});
+        let result = if ag { "toolResult" } else { "tool_response" };
+        payload[result] = json!({"success":true,"exit_code":1});
         run("PostToolUse", &payload)?;
+        assert_eq!(
+            predict.query_row(
+                "SELECT count(*) FROM episodes WHERE host=? AND action='edit'",
+                [host],
+                |r| r.get::<_, i64>(0)
+            )?,
+            0
+        );
+        payload[result] = json!({"success":true,"output":"NEVER_SAVE"});
+        run("PostToolUse", &payload)?;
+        let row:String=predict.query_row("SELECT scores FROM episodes WHERE host=? AND action='edit' ORDER BY rowid DESC LIMIT 1",[host],|r|r.get(0))?;
+        let result: Value = serde_json::from_str(&row)?;
+        assert_eq!(result["v3"]["tool_ok"], true);
+        assert_eq!(result["v3"]["complete_link"], true);
+        assert!(!row.contains("NEVER_SAVE"));
         assert_eq!(count()?, 2);
         assert_eq!(predict.query_row("SELECT count(*) FROM episodes WHERE host=? AND action='edit' AND json_extract(scores,'$.v3.linked')=1 AND json_extract(scores,'$.v3.decision') IS NULL",[host],|r|r.get::<_,i64>(0))?,1);
     }

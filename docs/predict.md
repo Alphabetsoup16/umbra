@@ -559,6 +559,97 @@ Read each host’s `challengers.intelligence.collection.context_v1` in `umbra pr
 
 Only new, assigned direct requests count. Paused, excluded and linked observations do not contribute. A short request must identify one Python symbol with a dotted name or a function and relative file. The reader checks a single tracked working-tree file up to 16 KiB, refuses links and never executes project code. This evaluation adds only a route code to the existing episode. The fact and excerpt stay in memory for that evaluation and never enter agent output.
 
+## Turn accounting and adaptive routing
+
+The router uses existing hooks and a small local classifier. It requires no background service.
+An explicit project header such as `Repo: sample` followed by one short request
+can identify a checkout from outside Git. The full request must still pass scope checks.
+Names never authorize source delivery. A delayed tool link cannot become a direct request.
+
+Run `umbra predict --summary` in the checkout. In `--stats --json`, `turn_usage`
+groups closed managed Codex and Antigravity requests by client and route. Ordinary,
+source and hint groups describe exposure. The shadow groups describe what would
+have been prepared. These populations differ and cannot establish savings.
+Only accepted operations are counted. Failures, unsupported tools and turns missing
+a matching Stop can be absent. A revision change can also prevent a match.
+
+A single-workspace Stop may carry explicit `turn_usage` with inclusive `input_tokens`,
+`cached_input_tokens` and `output_tokens`. Antigravity can instead provide a
+net `total_tokens` plus separate `cache_read_tokens`. Never forward session totals.
+Clients may omit these fields. Missing receipts count toward closed turns only.
+Token totals cover measured turns. Generic usage, text, paths and replies are not
+read for costs. Hourly aggregates share the existing 168-hour retention and forget path.
+
+With the existing source grant, the shadow selector verifies the complete tracked
+dependency set against the index and HEAD, then projects a call outline for explicit
+structure questions or function bodies for other tasks. Uncertain dependencies,
+unsafe content, dirty inputs or excessive size cause abstention. Recent reads only
+estimate reuse. The verification input is bounded to 16 KiB and three files.
+Both projected evidence and the separate live source route stay within 1,536 bytes.
+`collection.<host>.adaptive_shadow` compares projected bytes with the same missing
+functions in full. It excludes preparation, agent reasoning and follow-up reads.
+
+### How to read the 5.0 shadow comparison
+
+A proposal keeps up to three project-keyed file identifiers, sizes and match flags
+in the current stream. No new source or prompt text is saved. A successful attributed
+read can match any proposed file once. Reads after the first edit do not add credit.
+The comparison excludes exposed turns and abandoned probes. Without an observed
+successful file read the outcome is unknown. A read outside the packet shows no
+overlap and cannot establish that a packet was irrelevant.
+
+At Stop, the probe is discarded. Revoking the grant clears open probes and recent
+read keys. Aggregate counters expire within the existing seven-day window and can
+age out sooner under the global row cap. Use `umbra predict --forget` only if you
+intend to remove prediction history.
+
+* `matched_turns / observable_turns` counts turns with at least one match.
+* `matched_files / proposed_files` measures overlap across those observable turns.
+* `matched_file_bytes` counts whole file sizes, even when the client read just a
+  portion. `packet_bytes` counts excerpts. Neither measures billed tokens.
+* `shadow` splits outcomes by the decision recorded before the reads. A label is
+  above cost when matched file sizes reach twice the packet size plus twice a
+  192-byte envelope allowance. This heuristic is deliberately conservative about
+  packet overhead but can overestimate savings on partial reads.
+
+For each project, client and packet type, group verified input size relative to
+that cost at 1×, 2× and 4×. Below cost the decision is always `hold`. Each band
+gets at most one vote per completed hour. Positive hours require more than twice
+as many above-cost examples as below-cost ones. A threshold classifier fits those
+votes, penalizing misses twice. Fewer than 16 hours in the current band means
+`cold`. A `prepare` decision also requires strong support within that band.
+Hours may belong to the same task. This is a filter, not independent validation.
+
+### Paired packet check
+
+Six synthetic tasks per client covered Go, Rust and TypeScript, with three call
+graphs and three integer repairs. Order alternated. We supplied matching evidence
+directly in the treatment prompt and scored exact JSON responses. No real project
+files were sent. The trial measures packet utility conditional on correct selection.
+It does not evaluate automatic activation, code execution or general repair quality.
+
+| Client | Correct, control → packet | Calls | Input plus output, including cache | Excluding cached input |
+|---|---:|---:|---:|---:|
+| Codex | 6 → 6 | 14 → 5 | 219,903 → 120,486 | 20,167 → 17,704 |
+| Antigravity | 6 → 6 | 25 → 22 | 329,787 → 211,916 | 140,518 → 124,767 |
+
+### How to decide whether to deliver
+
+Keep the new route in shadow. For each client, freeze a task set before fitting.
+Run fresh sessions in alternating order on identical clean checkouts. Compare
+the same client with no attachment, with the automatic selector, and with
+independently verified evidence. The third arm estimates how much headroom
+better selection offers. Include refusals, failures and abstentions.
+
+Require independent paired repairs with executable checks, no lost solutions,
+at least 30% fewer calls and 20% fewer uncached tokens per client before
+considering live delivery. Count all paid input and output across retries and
+record cache reads separately. Report receipt coverage and missing pairs.
+Compare the sums over matched tasks. Group uncertainty by project, since
+repeated turns from one project are correlated. A permission regression,
+unverified attachment or selection from stale code blocks promotion regardless
+of savings. Passing these checks does not change any grant.
+
 ## Source context
 
 Source context starts off. Upgrading preserves prior grants and never creates a new one. From a trusted

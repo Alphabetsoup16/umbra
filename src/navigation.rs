@@ -169,7 +169,10 @@ impl<'a> Functions<'a> {
         Self { text, code, rows }
     }
 
-    fn line(&self, name: &str) -> Option<usize> {
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.rows.keys().map(String::as_str)
+    }
+    pub(crate) fn line(&self, name: &str) -> Option<usize> {
         *self.rows.get(name)?
     }
 
@@ -223,8 +226,8 @@ fn classify(before: &str, after: &str) -> usize {
         1
     }
 }
-type Terms = BTreeSet<String>;
-fn words(s: &str) -> Terms {
+pub(crate) type Terms = BTreeSet<String>;
+pub(crate) fn words(s: &str) -> Terms {
     let bytes = s.as_bytes();
     let mut expanded = String::new();
     for (i, &b) in bytes.iter().enumerate() {

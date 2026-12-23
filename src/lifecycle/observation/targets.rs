@@ -210,6 +210,34 @@ pub(super) fn shell(line: &str, mut base: Option<PathBuf>) -> Option<ShellTarget
     }
     None
 }
+// Permit one explicit project header followed by one unmodified request.
+// The ordinary target grammar still validates the entire normalized text.
+pub(super) fn intact_request(raw: &str, clean: &str) -> bool {
+    if !raw.contains(['\r', '\n']) {
+        return raw == clean;
+    }
+    if raw.len() > 240 {
+        return false;
+    }
+    let Some((title, task)) = raw.split_once('\n') else {
+        return false;
+    };
+    let title = title.strip_suffix('\r').unwrap_or(title);
+    let Some((kind, name)) = title.split_once(": ") else {
+        return false;
+    };
+    matches!(
+        kind.to_ascii_lowercase().as_str(),
+        "repo" | "repository" | "project"
+    ) && !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        && !task.contains(['\r', '\n'])
+        && !task.is_empty()
+        && format!("{title} {task}") == clean
+}
+
 // Outside Git, only an explicit single project is knowable before an operation.
 // A trailing action restriction does not negate the preceding project choice.
 // Strip it only for target detection. Learning still receives the original constraints.
@@ -296,7 +324,7 @@ pub(super) fn named_project(text: &str, detached: bool) -> Option<&str> {
     .ok()?;
     // A release number disambiguates the project from a bare noun. Require
     // one target and a complete request rather than scanning arbitrary prose.
-    let release = Regex::new(r"(?i)^(?:please )?(?:(?:(?:commit|push|review|build|test) and )?(?:release|ship|test|review|prepare|build|publish|install|upgrade|implement|verify|validate)|(?:implement|test|review) (?:all|these|those)(?: [0-9]+)? for) ([a-z0-9_][a-z0-9_-]{0,63}) v[0-9]+[.][0-9]+(?:[.][0-9]+)?[.!?]?$").ok()?;
+    let release = Regex::new(r"(?i)^(?:please )?(?:(?:(?:commit|push|review|build|test) and )?(?:release|ship|test|review|prepare|build|publish|install|upgrade|implement|verify|validate)|(?:implement|test|review) (?:all|these|those)(?: [0-9]+)? for) (?:the )?([a-z0-9_][a-z0-9_-]{0,63}) v[0-9]+[.][0-9]+(?:[.][0-9]+)?(?: (?:release|upgrade|changes|release notes))?[.!?]?$").ok()?;
     let label = prefix
         .captures(text)
         .or_else(|| release.captures(text))

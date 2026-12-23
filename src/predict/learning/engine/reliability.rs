@@ -1,4 +1,4 @@
-//! Project-local, report-only decisions. No hook, I/O, or persistent model state.
+//! Pure project-local decisions for shadow measurement. No I/O or live delivery.
 use super::*;
 pub(super) type Prob = Distribution;
 pub(super) const MIN_SUPPORT: usize = 16;
@@ -357,6 +357,67 @@ impl Reliability {
         })
     }
 }
+// The teacher can see a completed turn. The student sees only the route,
+// the ratio of verified source to packet bytes, and previous closed hours.
+// The two never participate in live delivery or in workflow expert updates.
+pub(in crate::predict::learning) struct EvidencePolicy;
+
+impl EvidencePolicy {
+    // Charge a fixed envelope and a safety margin. Bytes are a proxy only.
+    pub(in crate::predict::learning) fn cost(packet: i64) -> i64 {
+        2 * (packet + 192)
+    }
+
+    pub(in crate::predict::learning) fn band(source: i64, packet: i64) -> usize {
+        let cost = Self::cost(packet);
+        [cost, cost * 2, cost * 4].partition_point(|&limit| limit <= source)
+    }
+
+    // Fit a monotone one-split classifier to the oracle votes. One hour has
+    // at most one vote per band. Ties favor the more selective threshold.
+    pub(in crate::predict::learning) fn fit(votes: [[i64; 2]; 4], band: usize) -> &'static str {
+        if band == 0 {
+            return "hold";
+        }
+        let mut best = (0, 4);
+        let (mut yes, mut no) = (0, 0);
+        for i in (1..=3).rev() {
+            no += votes[i][0];
+            yes += votes[i][1];
+            let score = yes - 2 * no;
+            if yes + no >= MIN_SUPPORT as i64 && score > best.0 {
+                best = (score, i);
+            }
+        }
+        let [losses, wins] = votes[band];
+        if losses + wins < MIN_SUPPORT as i64 {
+            "cold"
+        } else if band >= best.1
+            && wins > 2 * losses
+            && (wins - losses) as f64 > 2. * ((wins + losses) as f64).sqrt()
+        {
+            "prepare"
+        } else {
+            "hold"
+        }
+    }
+}
+
+#[test]
+fn evidence_uses_separate_support_and_respects_cost() {
+    let mut v = [[0, 0]; 4];
+    v[3] = [0, 60];
+    v[2] = [12, 4];
+    assert_eq!(EvidencePolicy::fit(v, 0), "hold");
+    assert_eq!(EvidencePolicy::fit(v, 1), "cold");
+    assert_eq!(EvidencePolicy::fit(v, 2), "hold");
+    assert_eq!(EvidencePolicy::fit(v, 3), "prepare");
+    v[3] = [6, 10];
+    assert_eq!(EvidencePolicy::fit(v, 3), "hold");
+    assert_eq!(EvidencePolicy::band(400, 100), 0);
+    assert_eq!(EvidencePolicy::band(600, 100), 1);
+}
+
 #[test]
 fn routing_requires_distinct_decisive_sessions_and_a_clear_lead() {
     let mut r = Router::default();

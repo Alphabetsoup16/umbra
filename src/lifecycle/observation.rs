@@ -44,6 +44,13 @@ fn exit_codes(v: &Value) -> impl Iterator<Item = i64> {
         .filter_map(Value::as_i64)
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum ToolStatus {
+    Cancelled,
+    Failed,
+    Completed { confirmed: bool },
+}
+
 impl Turn<'_> {
     fn collectable(&self) -> bool {
         !self.disabled
@@ -81,8 +88,7 @@ impl Turn<'_> {
             || self.policy == "off"
             || self.origin(actor).is_none()
             || !self.cwd.is_absolute()
-            || raw.trim().contains(['\r', '\n'])
-            || raw.trim() != clean
+            || !targets::intact_request(raw.trim(), clean)
             || !matches!(self.host, "codex" | "antigravity")
         {
             return false;
@@ -98,12 +104,14 @@ impl Turn<'_> {
         // a repository declaration or explicit home path and a matching root actor.
         let repos = self.user.join("Repos");
         let normalized;
+        // Normalize a literal checkout path only at a word boundary. The
+        // existing full-request grammar must still prove one managed target.
         let target_text = if let Some(base) = repos.to_str()
-            && let Some((verb, operand)) = target_text.split_once(' ')
-            && let Some(leaf) = operand.strip_prefix(base).and_then(|p| p.strip_prefix('/'))
-            && !leaf.contains(char::is_whitespace)
+            && let Some((before, after)) = target_text.split_once(base)
+            && (before.is_empty() || before.ends_with(' '))
+            && after.starts_with('/')
         {
-            normalized = format!("{verb} ~/Repos/{leaf}");
+            normalized = format!("{before}~/Repos{after}");
             &normalized
         } else {
             target_text
@@ -169,7 +177,7 @@ impl Turn<'_> {
             self.host,
             actor,
             self.event,
-            &json!({"prompt":clean,"named":true,"detached":self.projectless(),"first":self.payload["invocationNum"]==0}),
+            &json!({"prompt":clean,"named":true,"shadow_managed":true,"detached":self.projectless(),"first":self.payload["invocationNum"]==0}),
             &json!([]),
             &Value::Null,
         )
@@ -282,7 +290,7 @@ impl Turn<'_> {
             requested,
         })
     }
-    fn multi(&self) -> bool {
+    pub(super) fn multi(&self) -> bool {
         self.payload["workspacePaths"]
             .as_array()
             .is_some_and(|v| v.len() > 1)
@@ -452,6 +460,65 @@ impl Turn<'_> {
         Ok(())
     }
 
+    // A cancellation is neither a failed tool nor evidence of a successful edit.
+    pub(super) fn tool_status(&self) -> ToolStatus {
+        let p = self.payload;
+        let ag = self.host == "antigravity";
+        let envelopes = [p, &p["toolCall"], &p["tool_response"], &p["toolResult"]];
+        let mut failed = false;
+        let mut ok = false;
+        for (index, v) in envelopes.iter().enumerate() {
+            if matches!(
+                v["status"].as_str(),
+                Some("blocked" | "canceled" | "cancelled" | "denied")
+            ) {
+                return ToolStatus::Cancelled;
+            }
+            // Only typed envelope fields are status evidence. A conflicting
+            // nonzero exit always wins over a success flag.
+            for code in exit_codes(v) {
+                failed |= code != 0;
+                ok |= code == 0;
+            }
+            failed |= v["success"] == false
+                || v["is_error"] == true
+                || v["isError"] == true
+                || matches!(v["status"].as_str(), Some("failed" | "error" | "failure"))
+                || match &v["error"] {
+                    Value::Null | Value::Bool(false) => false,
+                    Value::String(message) if ag && index == 0 => !message.is_empty(),
+                    _ => true,
+                };
+            ok |= v["success"] == true
+                || v["status"] == "success"
+                || (ag && index == 0 && v["error"] == "");
+        }
+        if failed {
+            ToolStatus::Failed
+        } else {
+            ToolStatus::Completed { confirmed: ok }
+        }
+    }
+    pub(super) fn record_reply(&self, data: &mut Value, ok: bool) {
+        let p = self.payload;
+        let ag = self.host == "antigravity";
+        if ok {
+            data["tool_ok"] = json!(true);
+        } else {
+            // Record the form of a reply, never its content or length.
+            let response = if ag {
+                &p["toolResult"]
+            } else {
+                &p["tool_response"]
+            };
+            data["reply"] = json!(match response {
+                Value::Null => "missing",
+                Value::String(v) if v.is_empty() => "empty",
+                Value::String(_) => "text",
+                _ => "other",
+            });
+        }
+    }
     pub(super) fn intercept(&self, output: &mut Value) -> Result<bool> {
         let p = self.payload;
         let ag = self.host == "antigravity";
@@ -466,36 +533,13 @@ impl Turn<'_> {
             else {
                 return Ok(false);
             };
-            // A failed command is not evidence of a successful read.
-            let envelopes = [p, tool, &p["tool_response"], &p["toolResult"]];
-            let mut failed = false;
-            let mut ok = false;
-            for (index, v) in envelopes.iter().enumerate() {
-                if matches!(
-                    v["status"].as_str(),
-                    Some("blocked" | "canceled" | "cancelled" | "denied")
-                ) {
-                    return Ok(true);
-                }
-                // Only typed envelope fields are status evidence. A conflicting
-                // nonzero exit always wins over a success flag.
-                for code in exit_codes(v) {
-                    failed |= code != 0;
-                    ok |= code == 0;
-                }
-                failed |= v["success"] == false
-                    || v["is_error"] == true
-                    || v["isError"] == true
-                    || v["status"] == "failed"
-                    || match &v["error"] {
-                        Value::Null | Value::Bool(false) => false,
-                        Value::String(message) if ag && index == 0 => !message.is_empty(),
-                        _ => true,
-                    };
-                ok |= v["success"] == true
-                    || v["status"] == "success"
-                    || (ag && index == 0 && v["error"] == "");
-            }
+            let status = self.tool_status();
+            let ok = match status {
+                ToolStatus::Cancelled => return Ok(true),
+                ToolStatus::Failed => false,
+                ToolStatus::Completed { confirmed } => confirmed,
+            };
+            let failed = matches!(status, ToolStatus::Failed);
             let shadow = matches!(self.host, "codex" | "antigravity") && p["agent_id"].is_null();
             if failed && (!shadow || self.disabled || self.multi()) {
                 return Ok(true);
@@ -577,22 +621,7 @@ impl Turn<'_> {
             }) = target
             {
                 if shadow && !self.multi() {
-                    if ok {
-                        data["tool_ok"] = json!(true);
-                    } else {
-                        // Record the form of a reply, never its content or length.
-                        let response = if ag {
-                            &p["toolResult"]
-                        } else {
-                            &p["tool_response"]
-                        };
-                        data["reply"] = json!(match response {
-                            Value::Null => "missing",
-                            Value::String(v) if v.is_empty() => "empty",
-                            Value::String(_) => "text",
-                            _ => "other",
-                        });
-                    }
+                    self.record_reply(&mut data, ok);
                 }
                 data["signal"] = json!(signal);
                 data["shell_read"] = json!(kind == "shell");

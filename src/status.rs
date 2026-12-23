@@ -270,6 +270,9 @@ fn print_clients(help: &Value) {
             signals["requests"].as_u64().unwrap_or(0),
             signals["tools"].as_u64().unwrap_or(0)
         );
+        if signals["tools"].as_u64().unwrap_or(0) > 0 && signals["request"] != true {
+            println!("    No direct prompt here · linked tools cannot trigger source delivery");
+        }
         if client == "hermes" {
             println!("    Pattern hints unavailable · only attributed Umbra tools count");
         }

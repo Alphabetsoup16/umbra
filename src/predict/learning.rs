@@ -5,6 +5,7 @@ use crate::{
     predict::token,
     store::{self, Scope},
 };
+use engine::EvidencePolicy;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value as V, json};
 use std::{
@@ -22,6 +23,7 @@ mod resources;
 mod selection;
 mod shadow;
 const DAY: i64 = 86400;
+const REUSE_SECONDS: i64 = 120;
 // Shared by live grading, multi-step learning, preview expiry and replay.
 pub(crate) const NEXT: (&str, usize, i64) = ("next", 1, 30);
 pub(crate) const WINDOWS: [(&str, usize, i64); 4] = [
@@ -29,6 +31,14 @@ pub(crate) const WINDOWS: [(&str, usize, i64); 4] = [
     NEXT,
     ("workflow", 3, 300),
     ("session", 8, 3600),
+];
+pub(super) const USAGE_ARMS: [&str; 6] = [
+    "ordinary",
+    "source",
+    "hint",
+    "shadow_outline",
+    "shadow_body",
+    "shadow_reuse",
 ];
 pub(crate) const TOOLS: [&str; 5] = ["search", "inspect", "edit", "attempt", "check"];
 fn s(v: &V) -> &str {
@@ -164,6 +174,29 @@ impl Frame<'_> {
         Ok(())
     }
 
+    // Use the same expiring, project-scoped counters as turn accounting.
+    // Exclude this hour even when a concurrent turn already closed.
+    fn evidence_policy(&self, arm: &str, band: usize) -> Result<&'static str> {
+        let mut votes = [[0, 0]; 4];
+        if band > 0 && self.db.table_exists(None, "delivery")? {
+            let mut q = self.db.prepare(
+                "SELECT sum(accepted <= 2*rejected),sum(accepted > 2*rejected) FROM delivery
+                 WHERE project=? AND host=? AND hour BETWEEN ? AND ?",
+            )?;
+            let hour = self.t / 3600;
+            for (i, vote) in votes.iter_mut().enumerate().skip(1) {
+                let key = format!("oracle{i}:{arm}:{}", self.host);
+                *vote = q.query_row(params![self.project, key, hour - 167, hour - 1], |row| {
+                    Ok([
+                        row.get::<_, Option<i64>>(0)?.unwrap_or(0),
+                        row.get::<_, Option<i64>>(1)?.unwrap_or(0),
+                    ])
+                })?;
+            }
+        }
+        Ok(EvidencePolicy::fit(votes, band))
+    }
+
     fn step(&self, actor: &str, e: &V, replay: bool) -> Result<Option<V>> {
         let Self {
             db,
@@ -251,6 +284,57 @@ impl Frame<'_> {
                         )?;
                     }
                 }
+                if !replay
+                    && assigned
+                    && let Some(arm) = st["meter"].as_str()
+                    && USAGE_ARMS.contains(&arm)
+                {
+                    let cost = &e["cost"];
+                    let measured = cost.is_array();
+                    let mut rows = vec![
+                        ("turn", 1, i64::from(measured)),
+                        ("tools", n(&st["meter_tools"]), n(&st["meter_reads"])),
+                    ];
+                    if measured {
+                        rows.push(("cost", n(&cost[0]) + n(&cost[2]), n(&cost[1])));
+                    }
+                    if let Some(probe) = st.get("evidence")
+                        && probe["observed"] == true
+                        && crate::predict::context_allowed(db, project)?
+                        && st["exposed"] != true
+                    {
+                        let files = arr(&probe["files"]);
+                        let matched = files.iter().filter(|f| f[2] == true);
+                        let hits = matched.clone().count() as i64;
+                        let bytes: i64 = matched.map(|f| n(&f[1])).sum();
+                        let win = i64::from(bytes >= EvidencePolicy::cost(n(&probe["bytes"])));
+                        if let Some(band @ 1..=3) = probe["band"].as_u64() {
+                            rows.push((
+                                ["", "oracle1", "oracle2", "oracle3"][band as usize],
+                                win,
+                                1 - win,
+                            ));
+                        }
+                        if let Some(choice @ ("cold" | "hold" | "prepare")) =
+                            probe["choice"].as_str()
+                        {
+                            rows.push((choice, win, 1 - win));
+                        }
+                        rows.extend([
+                            ("overlap", i64::from(hits > 0), 1),
+                            ("files", hits, files.len() as i64),
+                            ("volume", bytes, n(&probe["bytes"])),
+                        ]);
+                    }
+                    buckets(
+                        db,
+                        project,
+                        t,
+                        rows.into_iter()
+                            .map(|(metric, a, b)| (format!("{metric}:{arm}:{host}"), a, b)),
+                    )?;
+                }
+                st.as_object_mut().ok_or("state")?.remove("evidence");
                 st["closed"] = json!(true);
                 if let Some(obj) = st["shadow"].as_object_mut() {
                     obj.remove("probe");
@@ -545,15 +629,22 @@ impl Frame<'_> {
                 "boundary": boundary,
                 "origin": origin_label
             });
-            if origin_label == "tool" && assigned && !linked && v["reset"] != true {
+            if origin_label == "tool" && assigned {
+                if e["limited"] == true {
+                    v["limited"] = json!(true);
+                }
+                // A tool can be measured at a boundary without crediting an
+                // earlier failure or supplying a label across a reset.
                 if e["tool_ok"] == true {
                     v["tool_ok"] = json!(true);
                 } else if let Some(reply) = e.get("reply") {
                     v["reply"] = reply.clone();
                 }
-                if st["tool_error"]
-                    .as_i64()
-                    .is_some_and(|at| (t - 30..=t).contains(&at))
+                if !linked
+                    && v["reset"] != true
+                    && st["tool_error"]
+                        .as_i64()
+                        .is_some_and(|at| (t - 30..=t).contains(&at))
                 {
                     v["after_tool_error"] = json!(true);
                 }
@@ -569,6 +660,9 @@ impl Frame<'_> {
                 v["context_v1"] = route.clone();
                 if let Some(plan) = e.get("context_v2") {
                     v["context_v2"] = plan.clone();
+                    if let Some(metrics) = e.get("projection") {
+                        v["projection"] = metrics.clone();
+                    }
                     if delivered {
                         v["context_sent"] = json!(true);
                         v["context_bytes"] = e["context_bytes"].clone();
@@ -606,6 +700,8 @@ impl Frame<'_> {
                 v["linked"] = json!(true);
                 if e["boundary_only"] == true {
                     v["boundary_only"] = json!(true);
+                } else if e["complete_link"] == true {
+                    v["complete_link"] = json!(true);
                 }
             } else if origin == "request" {
                 v["channel"] = json!(e["channel"] == true);
@@ -668,6 +764,62 @@ impl Frame<'_> {
             "closed": false,
             "exposed": exposed
         });
+        if !replay && assigned {
+            if origin == "request"
+                && e["context_v2"].is_number()
+                && matches!(s(&e["route"]), "UserPromptSubmit" | "PreInvocation")
+            {
+                data["meter"] = json!(if delivered {
+                    "source"
+                } else if exposed {
+                    "hint"
+                } else if e["context_v2"] == 16 {
+                    "shadow_reuse"
+                } else if e["projection"][2] == 1 {
+                    "shadow_outline"
+                } else if e["projection"].is_array() {
+                    "shadow_body"
+                } else {
+                    "ordinary"
+                });
+                if !exposed && e["proposed"].is_array() {
+                    let bytes = n(&e["projection"][1]);
+                    let source = arr(&e["proposed"]).iter().map(|file| n(&file[1])).sum();
+                    let band = EvidencePolicy::band(source, bytes);
+                    let choice = self.evidence_policy(s(&data["meter"]), band)?;
+                    data["evidence"] =
+                        json!({"files":e["proposed"],"bytes":bytes,"band":band,"choice":choice});
+                }
+            } else if continuing && st["closed"] != true && st["meter"].is_string() {
+                if !exposed
+                    && !restart
+                    && e["limited"] != true
+                    && action != "correction"
+                    && let Some(mut probe) = st.get("evidence").cloned()
+                {
+                    if action == "edit" {
+                        probe["frozen"] = json!(true);
+                    } else if probe["frozen"] != true
+                        && action == "inspect"
+                        && e["tool_ok"] == true
+                        && e["target"].is_string()
+                    {
+                        probe["observed"] = json!(true);
+                        for file in probe["files"].as_array_mut().into_iter().flatten() {
+                            if file[0] == e["target"] {
+                                file[2] = json!(true);
+                            }
+                        }
+                    }
+                    data["evidence"] = probe;
+                }
+                data["meter"] = st["meter"].clone();
+                data["meter_tools"] = json!(
+                    n(&st["meter_tools"]) + i64::from(TOOLS.contains(&action) && action != "check")
+                );
+                data["meter_reads"] = json!(n(&st["meter_reads"]) + i64::from(action == "inspect"));
+            }
+        }
         if resources.is_object() {
             data["resources"] = resources;
         }
@@ -675,6 +827,31 @@ impl Frame<'_> {
             data["selection"] = selection;
         }
         if !replay {
+            if assigned
+                && !exposed
+                && action != "edit"
+                && action != "correction"
+                && e["limited"] != true
+                && st["tool_error"].is_null()
+                && matches!(host, "codex" | "antigravity")
+            {
+                let mut reads: Vec<_> = arr(&st["recent_reads"])
+                    .iter()
+                    .filter(|r| age(t, &r[1], REUSE_SECONDS))
+                    .cloned()
+                    .collect();
+                if action == "inspect"
+                    && e["tool_ok"] == true
+                    && e["target"].is_string()
+                    && crate::predict::context_allowed(db, project)?
+                {
+                    reads.retain(|r| r[0] != e["target"]);
+                    reads.push(json!([e["target"], t]));
+                }
+                if !reads.is_empty() {
+                    data["recent_reads"] = json!(&reads[reads.len().saturating_sub(8)..]);
+                }
+            }
             let targets = if !arr(edits).is_empty() {
                 words(edits)
             } else if direct > 0 {
@@ -857,9 +1034,22 @@ fn bucket(
     accepted: i64,
     rejected: i64,
 ) -> Result<()> {
+    buckets(db, project, t, [(host, accepted, rejected)])
+}
+
+// All metrics for one close share a transaction and a single retention pass.
+fn buckets<S: AsRef<str>>(
+    db: &Connection,
+    project: &[u8],
+    t: i64,
+    rows: impl IntoIterator<Item = (S, i64, i64)>,
+) -> Result<()> {
     let hour = t / 3600;
     db.execute_batch("CREATE TABLE IF NOT EXISTS delivery(project BLOB,host TEXT,hour INTEGER,accepted INTEGER,rejected INTEGER,PRIMARY KEY(project,host,hour))")?;
-    db.execute("INSERT INTO delivery VALUES(?,?,?,?,?) ON CONFLICT(project,host,hour) DO UPDATE SET accepted=accepted+excluded.accepted,rejected=rejected+excluded.rejected",params![project,host,hour,accepted,rejected])?;
+    let mut write=db.prepare("INSERT INTO delivery VALUES(?,?,?,?,?) ON CONFLICT(project,host,hour) DO UPDATE SET accepted=accepted+excluded.accepted,rejected=rejected+excluded.rejected")?;
+    for (host, a, b) in rows {
+        write.execute(params![project, host.as_ref(), hour, a, b])?;
+    }
     db.execute(
         "DELETE FROM delivery WHERE hour<=? OR hour>?",
         params![hour - 168, hour],
@@ -872,3 +1062,40 @@ pub use input::observe;
 pub(crate) use input::task_start;
 #[cfg(test)]
 mod tests;
+
+#[test]
+fn evidence_training_is_local_lagged_and_expires() -> Result<()> {
+    let db = Connection::open_in_memory()?;
+    let mut frame = Frame {
+        db: &db,
+        project: b"p",
+        scope: b"tree",
+        host: "codex",
+        t: 30 * 3600,
+    };
+    let arm = "shadow_body";
+    let vote = "oracle2:shadow_body:codex";
+    assert_eq!(frame.evidence_policy(arm, 2)?, "cold");
+    for hour in 15..=30 {
+        bucket(&db, b"p", vote, hour * 3600, 90, 1)?;
+    }
+    assert_eq!(frame.evidence_policy(arm, 2)?, "cold");
+    frame.t += 3600;
+    assert_eq!(frame.evidence_policy(arm, 2)?, "prepare");
+    assert_eq!(frame.evidence_policy("shadow_outline", 2)?, "cold");
+    assert_eq!(frame.evidence_policy(arm, 3)?, "cold");
+    frame.host = "antigravity";
+    assert_eq!(frame.evidence_policy(arm, 2)?, "cold");
+    frame.host = "codex";
+    frame.project = b"other";
+    assert_eq!(frame.evidence_policy(arm, 2)?, "cold");
+    frame.project = b"p";
+    for hour in 31..=46 {
+        bucket(&db, b"p", vote, hour * 3600, 0, 1)?;
+    }
+    frame.t = 47 * 3600;
+    assert_eq!(frame.evidence_policy(arm, 2)?, "hold");
+    frame.t += 168 * 3600;
+    assert_eq!(frame.evidence_policy(arm, 2)?, "cold");
+    Ok(())
+}
