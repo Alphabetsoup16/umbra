@@ -8,7 +8,7 @@ When a test fails, will your agent inspect a caller, edit the code or run anothe
 
 **Start using Umbra today.** [Find a symbol](#locate-a-symbol-without-connecting-an-agent) immediately. For personalized hints, [connect your agent](#connect-your-agent) and choose managed mode in each trusted project. Once a pattern qualifies, Umbra offers hints automatically. You can check progress at any time with `umbra status`.
 
-**New in 3.9.0** · [Reliability replay](docs/predict.md#when-to-stay-silent) checks when history or a learned forecast deserves trust. It runs locally during reports and leaves live hints unchanged.
+**New in 4.0.0** · [Source context](docs/predict.md#source-context) now requires a direct request like `Compare src/fees.ts and src/tax.ts`. Ambiguous instructions stay with your agent. Existing grants carry over. Project changes report what was saved, even when a follow-up status read is unavailable.
 
 [Public roadmap](ROADMAP.md) · [First-week feedback](https://github.com/Alphabetsoup16/umbra/issues/new?template=feedback.yml)
 

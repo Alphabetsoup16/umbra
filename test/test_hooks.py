@@ -1002,6 +1002,9 @@ class Hooks(unittest.TestCase):
         self.git("add", "b.rs")
         self.assertTrue(sent("restored"))
         for i, ask in enumerate(("Read only a.rs and leave b.rs alone",
+                                 "Did you review a.rs and b.rs yesterday?",
+                                 "Review a.rs and b.rs but keep both on my machine",
+                                 "Compare a.rs and b.rs using filenames alone",
                                  "Compare a.rs and b.rs but don't send source",
                                  "Can you explain a.rs and b.rs locally only?",
                                  "Compare a.rs and b.rs, no sharing",

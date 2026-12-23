@@ -566,6 +566,12 @@ managed project, run `umbra predict --context-on`. Leaving managed mode revokes 
 Ask your connected agent something like “Compare src/fees.ts and src/tax.ts”.
 Use paths relative to the repository root. No special chat command is needed.
 
+**Upgrading to 4.0.0.** Automatic delivery now accepts a direct operation followed by the paths, such as
+`Please review a.rs and b.rs`. Mentions, questions about a previous review, extra instructions and ambiguous
+scope generally fall back to ordinary agent handling. A simple output constraint such as “No edits.”
+is supported. If the request needs more detail, let your agent inspect the files normally.
+This filter only controls what Umbra attaches. It cannot restrict your client's own tools.
+
 **Your agent and its provider can receive the complete files.** Only opt in
 where sharing source is allowed. The grant covers Codex, Antigravity and
 Hermes across worktrees of this project in this Umbra home. Hermes still

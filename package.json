@@ -1,6 +1,6 @@
 {
   "name": "umbra",
-  "version": "3.9.0",
+  "version": "4.0.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "Local prediction for coding agents. Compare forecasts with real work in shadow mode and inspect the evidence behind each change.",
