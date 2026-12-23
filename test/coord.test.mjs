@@ -6,6 +6,17 @@ import {mkdtempSync,rmSync,writeFileSync,readFileSync,realpathSync,symlinkSync,m
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 
+// Inspect the snapshot that satisfied the wait. A second status request can
+// race the worker's next transaction and observe an unavailable store.
+async function waitForJob(run, state = "running") {
+  for (let i = 0; i < 40; i++) {
+    const job = run(["status"]).jobs.find(row => row.state === state);
+    if (job) return job;
+    await new Promise(resolve => setTimeout(resolve, state === "running" ? 30 : 60));
+  }
+  assert.fail("No job observed in state " + state);
+}
+
 function fixture(t,body="self.assertEqual(double(2),4)") {
   const dir=realpathSync(mkdtempSync(join(process.env.UMBRA_LAB || tmpdir(),"umbra-pilot-")));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -159,7 +170,7 @@ test("a stale worker cannot publish after losing a job",async t=>{
   const {run,asyncRun,home}=fixture(t);
   run(["trust","python"]);
   const worker=asyncRun(["check","python"]);
-  for(let i=0;i<10&&!run(["status"]).jobs.length;i++) await new Promise(r=>setTimeout(r,20));
+  await waitForJob(run);
   execFileSync(PYTHON,["-ISB","-c","import sqlite3,sys,time; db=sqlite3.connect(sys.argv[1]); db.execute('update jobs set seen=?',(time.time()-60,)); db.commit()",join(home,"live/state.sqlite")]);
   assert.equal((await worker).rc,2);
   assert.equal(run(["status"]).jobs[0].state,"stale");
@@ -229,25 +240,18 @@ test("killing the owning CLI cannot publish a pass through its surviving coordin
   const {cwd,home,run}=fixture(t,"time.sleep(1)");
   run(["trust","python"]);
   const owner=execFile(cli,["check","python"],{cwd,env:{...process.env,UMBRA_HOME:home}});
-  const latest=()=>run(["status"]).jobs[0];
-  for(let i=0;i<20&&!latest();i++) await new Promise(r=>setTimeout(r,30));
-  const initial=latest();
-  assert.equal(initial.state,"running");
+  const initial=await waitForJob(run);
   assert.ok(owner.kill("SIGKILL"));
-  for(let i=0;i<40&&latest().state==="running";i++) await new Promise(r=>setTimeout(r,60));
-  const final=latest();
+  const final=await waitForJob(run, "abandoned");
   assert.equal(final.id,initial.id);
   assert.equal(final.code,2);
-  assert.equal(final.state,"abandoned");
 });
 
 test("a disconnected follower cannot cancel an in-flight check",async t=>{
   const {cwd,home,run,asyncRun}=fixture(t,"time.sleep(1)");
   run(["trust","python"]);
   const owner=asyncRun(["check","python","--host","codex"]);
-  for(let i=0;i<20&&!run(["status"]).jobs.length;i++) await new Promise(r=>setTimeout(r,30));
-  const job=run(["status"]).jobs[0];
-  assert.equal(job.state,"running");
+  const job=await waitForJob(run);
   const observer=asyncRun(["check","python","--host","hermes"]);
   const follower=execFile(cli,["check","python","--host","antigravity"],{cwd,env:{...process.env,UMBRA_HOME:home}});
   await new Promise(r=>setTimeout(r,350));
@@ -407,15 +411,6 @@ test("model checks reject publication after revocation", async t => {
     {action:"Abandon",state:{phase:"Abandoned",published:0}},
   ]);
 });
-
-async function waitForJob(run) {
-  for (let i=0;i<20;i++) {
-    const job=run(["status"]).jobs.find(j=>j.state==="running");
-    if(job) return job;
-    await new Promise(resolve=>setTimeout(resolve,20));
-  }
-  assert.fail("Timed out waiting for a running synthetic check");
-}
 
 test("three-agent release demo", async t => {
   const {cwd,run,asyncRun,git,write}=fixture(t);
