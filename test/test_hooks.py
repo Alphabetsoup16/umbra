@@ -1029,8 +1029,10 @@ class Hooks(unittest.TestCase):
                     emit("Stop",turn_usage=receipt,usage=usage)
             stats=self.cli("predict","--stats")
             self.assertNotIn("SECRET_USAGE",json.dumps(stats))
+            with storage.store(self.home) as db:
+                hour,=db.execute("SELECT min(hour) FROM delivery WHERE host=?",("turn:ordinary:"+host,)).fetchone()
             self.assertEqual(stats["turn_usage"][host]["ordinary"],
-                dict(closed=4,measured=1,tokens=840,cached=300,uncached=540,observed_tools=4,inspections=4))
+                dict(closed=4,measured=1,missing_receipts=3,first_retained_hour=hour,tokens=840,cached=300,uncached=540,observed_tools=4,inspections=4))
             summary=self.cli("predict","--summary","--json")["by_host"][host]
             self.assertEqual(summary["turn_usage"],stats["turn_usage"][host])
         self.cli("predict","--forget")
@@ -1064,7 +1066,9 @@ class Hooks(unittest.TestCase):
                          dict(outline=1,bodies=1,body_bytes=2*full,selected_bytes=selected+full))
         self.cli("hook","codex","Stop",payload=dict(cwd=str(self.cwd),session_id="1"))
         row=self.cli("predict","--stats")["turn_usage"]["codex"]["shadow_outline"]
-        self.assertEqual(row,dict(closed=1,measured=0,inspections=0,observed_tools=0))
+        with storage.store(self.home) as db:
+            hour,=db.execute("SELECT hour FROM delivery WHERE host='turn:shadow_outline:codex'").fetchone()
+        self.assertEqual(row,dict(closed=1,measured=0,missing_receipts=1,first_retained_hour=hour,inspections=0,observed_tools=0))
         large.write_text(large.read_text()+"// changed\n")
         self.assertIsNone(request(4,prompt))
         commit()
