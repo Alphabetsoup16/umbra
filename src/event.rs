@@ -1,5 +1,5 @@
 //! Coordinate a turn. Prediction is best effort, outside the ownership transaction.
-use crate::{Result, cli, navigation, store::*, writer};
+use crate::{Result, navigation, store::*, writer};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 use std::{
@@ -126,10 +126,7 @@ impl Event<'_> {
                 .take(8)
                 .filter_map(Value::as_str)
             {
-                if safe(p)
-                    && !cli::excluded(p)
-                    && navigation::source(p)
-                    && !files.iter().any(|f| f == p)
+                if safe(p) && !excluded(p) && navigation::source(p) && !files.iter().any(|f| f == p)
                 {
                     files.push(json!(p))
                 }
@@ -298,23 +295,17 @@ impl Event<'_> {
             )?;
             (None, 0)
         };
-        let mut report = crate::status::report(home, &tx, &s, "status", host, &owner)?;
+        let mut report = crate::status::report(
+            home,
+            &tx,
+            &s,
+            "status",
+            host,
+            &owner,
+            hints.as_array().filter(|v| !v.is_empty()).map(|_| &hints),
+        )?;
         report["blocked"] = json!(blocked);
         report["overlap"] = json!(overlap);
-        if hints.as_array().is_some_and(|v| !v.is_empty()) {
-            let guide = report["guidance"].as_str().unwrap_or("");
-            let guide = guide
-                .split(" Prior candidate locations")
-                .next()
-                .unwrap_or("");
-            let i = guide.find(" Prior task host=").unwrap_or(guide.len());
-            report["guidance"] = json!(format!(
-                "{} Candidate locations (partial, local data only) {}.{}",
-                &guide[..i],
-                crate::encoding::canonical(&hints),
-                &guide[i..]
-            ));
-        }
         self.remember(&tx, &s, &owner, &data, &hints, at)?;
         tx.commit()?;
         if blocked.is_some() {

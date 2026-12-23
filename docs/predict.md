@@ -757,3 +757,32 @@ and reversed order lost one previously correct solution and increased
 uncached usage. These tasks measure the value of a correct helper, not
 the additional savings attributable to the parser. The results do not
 qualify automatic helper delivery.
+
+### Committed state and contention
+
+Project mode, Predict history and checkpoints follow the main checkout
+across linked worktrees. Lessons are checkout-specific. Moving a repository
+can change its identity. Inspect grants before reconnecting. Check
+`umbra status --json` before forgetting a project. Forgetting covers its
+linked worktrees and resets the machine-wide unbound intake counters.
+
+Mode and setup share one policy operation. Source revocation can commit
+before a live mode change fails. On failure, mode exits nonzero and
+reports `committed` from independent reads of both stores. A null field
+means unknown. Check status, release the conflicting writer and retry the
+intended operation. Re-enable source sharing only by explicit choice.
+
+Passive reports can read committed data while a writer holds a reservation.
+An exclusive or pending commit can still make a report unavailable.
+Delivery counts cover committed observations. A live session can exist
+even if Predict could not record it. For temporary local diagnosis, set
+`UMBRA_OBSERVATION_RECEIPTS=1` in the invoking process. Count committed
+receipts and unavailable warnings separately on stderr. Neither includes
+prompt text, paths or identities. Umbra keeps no second failure log.
+
+Schema 1 creates project tables for streams, episodes and patterns.
+Delivery, predictor, research and context grants can appear lazily.
+Meta, assistance, intake and the link boundary are global. The version 1
+numeric checkpoint uses bias 0, current operation 1–5, previous operation
+6–11, run length 12–15, client 16–20, task 21–27 and outcome 28–30.
+Changing their meanings requires a checkpoint version change.

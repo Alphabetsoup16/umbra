@@ -26,14 +26,18 @@ pub fn read(home: &Path, doctor: bool, opts: &[&str]) -> Result<Value> {
     let scope = Scope::at(Path::new("."))?;
     let mut db = open(home, "live", uid())?;
     let tx = db.transaction()?;
-    report(
+    let mut result = report(
         home,
         &tx,
         &scope,
         if doctor { "doctor" } else { "status" },
         host,
         &digest(&[host, session])?,
-    )
+        None,
+    )?;
+    result["scope"] =
+        json!({"mode":"project","predict":"project","lessons":"checkout","checkpoints":"project"});
+    Ok(result)
 }
 pub fn report(
     home: &Path,
@@ -42,6 +46,7 @@ pub fn report(
     cmd: &str,
     host: &str,
     owner: &str,
+    current: Option<&Value>,
 ) -> Result<Value> {
     let doctor = cmd == "doctor";
     let project = &scope.project;
@@ -157,6 +162,12 @@ pub fn report(
         guide.push_str(&format!(
             " Use {tool} for ranked code, similar implementations and failed checks."
         ));
+        if let Some(locations) = current {
+            guide.push_str(&format!(
+                " Candidate locations (partial, local data only) {}.",
+                crate::encoding::canonical(locations)
+            ));
+        }
         if cmd == "status"
             && let Some(prior) = prior(tx, scope, at)?
         {
@@ -172,7 +183,9 @@ pub fn report(
                 ("files", "Local file hints only"),
                 ("candidates", "Prior candidate locations (unverified)"),
             ] {
-                if prior[key].as_array().is_some_and(|v| !v.is_empty()) {
+                if (key != "candidates" || current.is_none())
+                    && prior[key].as_array().is_some_and(|v| !v.is_empty())
+                {
                     guide.push_str(&format!(
                         " {label} {}.",
                         crate::encoding::canonical(&prior[key])
@@ -309,6 +322,9 @@ pub fn print_status(reply: &Value) {
         } else {
             ""
         }
+    );
+    println!(
+        "Linked worktrees share mode, predictions and checkpoints. Lessons belong to this checkout."
     );
     let help = &reply["assistance"];
     if let Some(state) = help["state"].as_str() {

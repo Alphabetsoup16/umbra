@@ -258,6 +258,32 @@ fn migrate(db: &mut Connection, name: &str) -> Result<()> {
     }
     Ok(())
 }
+pub fn excluded(path: &str) -> bool {
+    path.split('/').any(|part| {
+        let x = part.to_ascii_lowercase();
+        x.starts_with('.')
+            || matches!(
+                x.as_str(),
+                "node_modules" | "vendor" | "build" | "dist" | "generated" | "target"
+            )
+            || [
+                "credentials",
+                "password",
+                "secret",
+                "private_key",
+                ".min.",
+                ".generated.",
+            ]
+            .iter()
+            .any(|s| x.contains(s))
+    })
+}
+pub fn simple(s: &str) -> bool {
+    s.is_ascii()
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_+@() /.-".contains(&c))
+}
+
 pub fn mode(db: &Connection, project: &str) -> Result<String> {
     Ok(db
         .query_row("SELECT mode FROM config WHERE project=?", [project], |r| {
@@ -299,7 +325,9 @@ pub fn sweep(home: &Path, apply: bool) -> Result<serde_json::Value> {
     }
     let expired = expire(&tx, &scope.project, at, apply)?;
     tx.commit()?;
-    Ok(serde_json::json!({"expired":expired,"removed":if apply{expired}else{0}}))
+    Ok(
+        serde_json::json!({"scope":"project_including_linked_worktrees","expired":expired,"removed":if apply{expired}else{0}}),
+    )
 }
 
 /// Inspect an existing private store without creating it or running migrations.

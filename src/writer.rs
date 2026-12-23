@@ -203,7 +203,7 @@ pub fn run(home: &Path, cmd: &str, opts: &[&str]) -> Result<Value> {
         _ => return Err("dirty checkout".into()),
     };
     // Prepare the whole receipt before commit so reporting errors cannot leave an invisible write.
-    let mut reply = crate::status::report(home, &tx, &s, cmd, args.host, &owner)?;
+    let mut reply = crate::status::report(home, &tx, &s, cmd, args.host, &owner, None)?;
     reply["blocked"] = json!(blocked);
     reply["overlap"] = json!(overlap);
     tx.commit()?;

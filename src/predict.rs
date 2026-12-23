@@ -75,6 +75,59 @@ pub(crate) fn configure_project(
     setup_project: Option<&str>,
 ) -> Result<serde_json::Value> {
     let s = Scope::at(Path::new("."))?;
+    apply_policy(home, &s, setting, setup_project).map_err(|err| {
+        let state = policy_snapshot(home, &s);
+        Box::new(PolicyFailure {
+            state,
+            reason: err.to_string(),
+        }) as Box<dyn std::error::Error>
+    })
+}
+
+#[derive(Debug)]
+pub(crate) struct PolicyFailure {
+    pub state: Value,
+    reason: String,
+}
+impl std::fmt::Display for PolicyFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}. Last readable state (null means unknown) {}. Inspect umbra status and retry the intended operation. Revoked consent is never restored automatically.",
+            self.reason, self.state
+        )
+    }
+}
+impl std::error::Error for PolicyFailure {}
+
+// Reopen after rollback. A failure in one store must not mask the other.
+// These are independent snapshots, never a claim of cross-store atomicity.
+fn policy_snapshot(home: &Path, s: &Scope) -> Value {
+    let mut state = json!({"mode":null,"test_grants_current":null,"source_context":null});
+    if let Ok(Some(mut live)) = read_only(home, "live")
+        && let Ok(tx) = live.transaction()
+    {
+        state["mode"] = json!(mode(&tx, &s.project).ok());
+        state["test_grants_current"] = json!(crate::grants::profiles(&tx, s).ok().map(|(_, a)| a));
+    }
+    let consent = || -> Result<bool> {
+        let Some(mut db) = read_only(home, "predict")? else {
+            return Ok(false);
+        };
+        let tx = db.transaction()?;
+        let salt: Vec<u8> = tx.query_row("SELECT salt FROM meta", [], |r| r.get(0))?;
+        context_allowed(&tx, &token(&salt, &[&s.project])?)
+    };
+    state["source_context"] = json!(consent().ok());
+    state
+}
+
+fn apply_policy(
+    home: &Path,
+    s: &Scope,
+    setting: &str,
+    setup_project: Option<&str>,
+) -> Result<Value> {
     let mut live = open(home, "live", uid())?;
     let db = live.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     // An installation retry must never reset approvals or override an opt-out.
@@ -154,7 +207,16 @@ pub fn inspect(user: &Path, home: &Path, category: &str, view: &str) -> Result<V
     let _grant_guard = (view == "--context-on").then_some(live);
     let enabled = coordination != "off";
     let mut db = open(home, "predict", owner)?;
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    // Preview and --why can expose forecasts. Only these reports are passive.
+    let tx = if matches!(
+        view,
+        "--stats" | "--summary" | "--progress" | "--preferences" | "--readiness" | "--replay"
+    ) {
+        db.execute_batch("PRAGMA query_only=ON")?;
+        db.transaction()?
+    } else {
+        db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?
+    };
     let (salt, mut paused): (Vec<u8>, bool) =
         tx.query_row("SELECT salt,paused FROM meta", [], |r| {
             Ok((r.get(0)?, r.get(1)?))
@@ -210,11 +272,7 @@ pub fn inspect(user: &Path, home: &Path, category: &str, view: &str) -> Result<V
                 "research",
                 "predictor",
             ] {
-                if tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
-                    [table],
-                    |r| r.get::<_, bool>(0),
-                )? {
+                if tx.table_exists(None, table)? {
                     tx.execute(&format!("DELETE FROM {table} WHERE project=?"), [&project])?;
                 }
             }
@@ -310,15 +368,13 @@ pub fn inspect(user: &Path, home: &Path, category: &str, view: &str) -> Result<V
             .as_object_mut()
             .ok_or("report")?
             .extend(fields.as_object().ok_or("report fields")?.clone());
-        if view == "--replay" && enabled && !paused && home == user.join(".local/share/umbra") {
-            result["hook_coverage"] = crate::hooks::coverage(user);
-        }
         result["storage_bytes"] = json!(usage(home, owner)?);
         return Ok(result);
     }
     let mut preview = None;
     if view == "--forget" {
         result["forgotten"] = json!(true);
+        result["scope"] = json!("project_including_linked_worktrees");
     }
     if view == "--preferences" {
         result["project_requirements"] =
@@ -414,8 +470,8 @@ fn prepared(
     why: bool,
 ) -> Result<()> {
     use crate::{
-        cli::excluded,
         navigation::{read, source},
+        store::excluded,
     };
     use blake2::{Blake2b, Digest};
     let mut refs = Vec::new();

@@ -151,7 +151,7 @@ fn parse(text: &str) -> V {
 
 pub(super) fn eligible(p: &str) -> bool {
     re!(r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,159}$").is_match(p)
-        && !crate::cli::excluded(p)
+        && !crate::store::excluded(p)
         && crate::navigation::source(p)
         && !p.split('/').any(|x| matches!(x, "" | "." | ".."))
 }
@@ -772,6 +772,15 @@ fn record(
         frame.delivery(accepted, rejected)?;
     }
     db.commit()?;
+    // Count successful commits without buffering events or writing another store.
+    if std::env::var_os("UMBRA_OBSERVATION_RECEIPTS").as_deref() == Some(std::ffi::OsStr::new("1"))
+    {
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "Umbra Predict: committed accepted={accepted} rejected={rejected}"
+        );
+    }
     Ok(step.and_then(|v| packet.or_else(|| v["hint"].as_str().map(str::to_owned))))
 }
 

@@ -1,8 +1,7 @@
 //! Bounded source scan. Never follow links or invoke a project parser.
 use crate::{
     Result,
-    cli::{excluded, simple},
-    store::git,
+    store::{excluded, git, simple},
 };
 use regex_lite::Regex;
 use rustix::fs::{Mode, OFlags, openat};

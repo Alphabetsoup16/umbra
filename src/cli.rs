@@ -138,32 +138,6 @@ pub fn help(words: &[&str]) -> Option<String> {
     Some(text)
 }
 
-pub fn excluded(path: &str) -> bool {
-    path.split('/').any(|part| {
-        let x = part.to_ascii_lowercase();
-        x.starts_with('.')
-            || matches!(
-                x.as_str(),
-                "node_modules" | "vendor" | "build" | "dist" | "generated" | "target"
-            )
-            || [
-                "credentials",
-                "password",
-                "secret",
-                "private_key",
-                ".min.",
-                ".generated.",
-            ]
-            .iter()
-            .any(|s| x.contains(s))
-    })
-}
-pub fn simple(s: &str) -> bool {
-    s.is_ascii()
-        && s.bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"_+@() /.-".contains(&c))
-}
-
 pub fn map(opts: &[&str]) -> Result<Value> {
     let mut scope = String::new();
     let mut limit = 16;

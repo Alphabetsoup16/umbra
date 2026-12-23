@@ -71,8 +71,7 @@ fn exists(db: &Connection, name: &str) -> Result<bool> {
 }
 
 fn stats(db: &Connection, project: &[u8], at: i64) -> Result<V> {
-    let mut result =
-        json!({"delivery":{},"hosts":{},"actions":{},"exposed":0,"issued":{},"scores":{}});
+    let mut result = json!({"delivery_basis":"committed_only","unavailable_attempts":null,"delivery":{},"hosts":{},"actions":{},"exposed":0,"issued":{},"scores":{}});
     result["patterns"] = json!(db.query_row(
         "SELECT count(*) FROM patterns WHERE project=? AND seen BETWEEN ? AND ?",
         params![project, at - 90 * DAY, at],

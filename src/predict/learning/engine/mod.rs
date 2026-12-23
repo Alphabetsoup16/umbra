@@ -20,6 +20,34 @@ const MEMORY: usize = 32;
 const EXPERTS: usize = 6;
 pub(crate) const NAMES: [&str; EXPERTS] = ["raw", "repeat", "common", "memory", "linear", "neural"];
 const VERSION: i64 = 1;
+
+#[test]
+fn checkpoint_v1_feature_contract() {
+    assert_eq!(VERSION, 1);
+    assert_eq!(TOOLS, ["search", "inspect", "edit", "attempt", "check"]);
+    assert_eq!(
+        assist::GOALS,
+        [
+            "locate",
+            "compare",
+            "debug",
+            "review",
+            "implement",
+            "verify"
+        ]
+    );
+    for (i, host) in ["codex", "antigravity", "hermes", "claude", "other"]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(
+            Features::from_ops(&[json!("edit"), json!("check")], host, "verify", "failed")
+                .unwrap()
+                .0,
+            [0, 5, 8, 12, 16 + i, 26, 30]
+        );
+    }
+}
 #[derive(Clone, Copy)]
 struct Features([usize; 7]);
 impl Features {

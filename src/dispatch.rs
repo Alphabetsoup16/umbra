@@ -272,7 +272,7 @@ pub(super) fn launch() -> io::Result<i32> {
         )),
         _ => None,
     };
-    let reply = match native {
+    let mut reply = match native {
         Some(Ok(reply)) => reply,
         Some(Err(e)) => {
             if !compact && request.first() == Some(&"status") {
@@ -280,7 +280,11 @@ pub(super) fn launch() -> io::Result<i32> {
                     "Status unavailable · {e}\nRun umbra status in a Git checkout with a commit. Use umbra doctor --setup anywhere to check installation."
                 );
             } else {
-                println!("{}", json!({"unavailable":e.to_string()}));
+                let mut failure = json!({"unavailable":e.to_string()});
+                if let Some(policy) = e.downcast_ref::<predict::PolicyFailure>() {
+                    failure["committed"] = policy.state.clone();
+                }
+                println!("{failure}");
             }
             return Ok(2);
         }
@@ -289,6 +293,12 @@ pub(super) fn launch() -> io::Result<i32> {
             return Ok(2);
         }
     };
+    if request == ["predict", "--replay"]
+        && reply["mode"] == "shadow"
+        && store == home.join(".local/share/umbra")
+    {
+        reply["hook_coverage"] = crate::hooks::coverage(&home);
+    }
     if reply.is_object() || reply.is_array() {
         if !compact && request.first() == Some(&"status") {
             status::print_status(&reply);

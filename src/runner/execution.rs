@@ -313,7 +313,7 @@ fn locations(job: &Job, plan: &Plan, details: &Value) -> Result<Value> {
     let safe = regex_lite::Regex::new(r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,159}$")?;
     let allowed = plan
         .paths()
-        .filter(|p| safe.is_match(p) && !crate::cli::excluded(p))
+        .filter(|p| safe.is_match(p) && !crate::store::excluded(p))
         .collect::<BTreeSet<_>>();
     let root = File::open(&job.scope.root)?;
     let mut sources = BTreeMap::new();

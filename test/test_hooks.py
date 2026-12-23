@@ -1157,6 +1157,130 @@ class Hooks(unittest.TestCase):
         with storage.store(self.home) as db:
             self.assertEqual(before,db.execute("SELECT COUNT(*) FROM episodes").fetchone())
 
+    def test_policy_commit_boundaries(self):
+        self.cli("mode","managed")
+        self.cli("predict","--shadow")
+        def switch():
+            return subprocess.run([os.environ["UMBRA_TEST_CLI"],"mode","off","--json"],
+                env=self.env,cwd=self.cwd,capture_output=True,timeout=5)
+        for store,lock,retained in (("predict","BEGIN IMMEDIATE",True),("live","BEGIN IMMEDIATE",True),
+                                    ("live","BEGIN",False)):
+            with self.subTest(store=store,lock=lock):
+                self.cli("mode","managed")
+                self.cli("trust","python")
+                self.cli("predict","--context-on")
+                with closing(sqlite3.connect(self.home/store/"state.sqlite")) as db:
+                    db.execute(lock)
+                    if lock=="BEGIN":
+                        db.execute("SELECT count(*) FROM config").fetchone()
+                    attempt=switch()
+                    self.assertEqual(attempt.returncode,2)
+                    self.assertEqual(json.loads(attempt.stdout)["committed"],
+                        dict(mode="managed",test_grants_current=["python"],source_context=retained))
+                status=self.cli("status","--json")
+                self.assertEqual(status["mode"],"managed")
+                self.assertTrue(status["profiles"]["python"]["current"])
+                with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM context_grants").fetchone()[0],int(retained))
+                for _ in range(2):
+                    self.assertEqual(switch().returncode,0)
+                self.assertFalse(self.cli("status","--json")["profiles"])
+                self.cli("mode","managed")
+                with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM context_grants").fetchone()[0],0)
+
+    def test_snapshot_reports_and_contention(self):
+        self.cli("mode","managed")
+        self.cli("predict","--shadow")
+        def ask(session):
+            return subprocess.run([os.environ["UMBRA_TEST_CLI"],"hook","codex","UserPromptSubmit"],
+                env=self.env,cwd=self.cwd,input=json.dumps(dict(cwd=str(self.cwd),session_id=session,
+                prompt="Find double")).encode(),capture_output=True,timeout=5,check=True)
+        self.assertNotIn(b"committed",ask("start").stderr)
+        self.env["UMBRA_OBSERVATION_RECEIPTS"]="1"
+        def delivery():
+            return self.cli("predict","--stats")["delivery"]["codex"]["received"]
+        before=delivery()
+        with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("UPDATE meta SET paused=1")
+            self.assertEqual(delivery(),before)
+            for view in ("--summary","--readiness","--preferences","--replay"):
+                self.cli("predict",view,"--json")
+            self.assertNotEqual(self.cli("status","--json")["assistance"]["state"],"unavailable")
+            for i in range(3):
+                self.assertIn(b"observation unavailable",ask(str(i)).stderr)
+            self.assertEqual(delivery(),before)
+            db.rollback()
+            db.execute("BEGIN EXCLUSIVE")
+            self.assertEqual(self.cli("status","--json")["assistance"]["state"],"unavailable")
+        self.assertIn(b"committed accepted=1",ask("after").stderr)
+        self.assertEqual(delivery(),before+1)
+        self.assertEqual(self.cli("sweep","--json")["scope"],"project_including_linked_worktrees")
+
+    def test_pending_commit_and_unknown_consent(self):
+        self.cli("mode","managed")
+        self.cli("predict","--context-on")
+        path=self.home/"predict/state.sqlite"
+        def denied(*args):
+            r=subprocess.run([os.environ["UMBRA_TEST_CLI"],*args,"--json"],
+                env=self.env,cwd=self.cwd,capture_output=True,timeout=5)
+            self.assertEqual(r.returncode,2)
+            return json.loads(r.stdout)
+        with closing(sqlite3.connect(path)) as reader, closing(sqlite3.connect(path,timeout=0)) as writer:
+            reader.execute("BEGIN")
+            reader.execute("SELECT count(*) FROM meta").fetchone()
+            writer.execute("BEGIN IMMEDIATE")
+            writer.execute("UPDATE meta SET paused=1")
+            with self.assertRaises(sqlite3.OperationalError):
+                writer.commit()
+            self.assertIn("unavailable",denied("predict","--stats"))
+            state=denied("mode","off")["committed"]
+            self.assertEqual(state["mode"],"managed")
+            self.assertIsNone(state["source_context"])
+            writer.rollback()
+        self.assertEqual(self.cli("predict","--stats")["delivery_basis"],"committed_only")
+
+    def test_current_locations_replace_prior_candidates(self):
+        self.cli("mode","managed")
+        for name,symbol in [("alpha","marigold"),("beta","bluesapphire")]:
+            (self.cwd/f"{name}.py").write_text(f"def {symbol}(): pass\n")
+        self.git("add",".")
+        self.git("-c","user.name=test","-c","user.email=t@example.invalid","commit","-qm","locations")
+        for symbol,path in [("marigold","alpha.py"),("bluesapphire","beta.py")]:
+            msg=self.cli("hook","codex","UserPromptSubmit",payload=dict(session_id="same",
+                cwd=str(self.cwd),prompt=f"Find {symbol}"))["hookSpecificOutput"]["additionalContext"]
+            self.assertIn(path,msg)
+        self.assertNotIn("alpha.py",msg)
+
+    def test_interrupted_revocation_never_restores_consent(self):
+        self.cli("mode","managed")
+        self.cli("trust","python")
+        self.cli("predict","--context-on")
+        with closing(sqlite3.connect(self.home/"live/state.sqlite")) as db:
+            db.execute("CREATE TRIGGER abort_switch BEFORE INSERT ON config BEGIN SELECT RAISE(ABORT,'stop'); END")
+            r=subprocess.run([os.environ["UMBRA_TEST_CLI"],"mode","off","--json"],
+                             env=self.env,cwd=self.cwd,capture_output=True,timeout=5)
+            self.assertEqual(r.returncode,2)
+            self.assertEqual(json.loads(r.stdout)["committed"]["source_context"],False)
+            db.execute("DROP TRIGGER abort_switch")
+        self.assertTrue(self.cli("status","--json")["profiles"]["python"]["current"])
+        self.assertTrue(self.cli("predict","--context-on")["source_context"])
+
+    def test_project_forget_with_optional_tables(self):
+        self.cli("mode","managed")
+        for active in (False, True):
+            if active:
+                self.cli("predict","--context-on")
+                self.event()
+                self.cli("predict","--research")
+            self.assertEqual(self.cli("predict","--forget")["scope"],"project_including_linked_worktrees")
+            with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0],1)
+                for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'"):
+                    if any(row[1]=="project" for row in db.execute(f"PRAGMA table_info({name})")):
+                        self.assertEqual(db.execute(f"SELECT count(*) FROM {name}").fetchone()[0],0,name)
+
     def setUp(self):
         if not Path(os.environ.get("UMBRA_TEST_CLI","")).is_absolute():
             self.fail("Run npm test or set UMBRA_TEST_CLI to the absolute candidate path")
