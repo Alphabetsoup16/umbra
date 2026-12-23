@@ -193,6 +193,7 @@ test("optional resources require explicit matching approvals and verified offlin
 const predictions=fileURLToPath(new URL("./test_predict.py",import.meta.url));
 test("reference models · prediction, research and recovery",()=>{
   execFileSync(PYTHON,["-ISB",predictions]);
+  execFileSync(PYTHON,["-ISB",fileURLToPath(new URL("./test_retrieval.py",import.meta.url))]);
 });
 test("native CLI · prediction hooks, isolation and permissions",()=>{
   execFileSync(PYTHON,["-ISB",fileURLToPath(new URL("./test_hooks.py",import.meta.url))]);

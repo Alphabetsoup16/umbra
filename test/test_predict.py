@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT/"test/reference"), str(ROOT/"resources")]
+sys.path[:0] = [str(ROOT/"resources"), str(ROOT/"test/reference")]
 import predict as engine
 import predict_store as storage
 

@@ -5,9 +5,9 @@ import unittest
 from collections import Counter, defaultdict
 from pathlib import Path
 
-if (Path(__file__).parent / "reference").is_dir():
-    sys.path.insert(0, str(Path(__file__).resolve().parent / "reference"))
-import retrieval as r
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "test"))
+from reference import retrieval as r
 
 
 def case(at, source, file="fix", end=None, profile=3, signature=b"task"):
@@ -22,6 +22,14 @@ def run_cases(*cases, cursor=0):
 
 
 class Retrieval(unittest.TestCase):
+    def test_replay_does_not_replace_runtime_retrieval(self):
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(ROOT / "resources"), *sys.path]):
+            import retrieval
+            self.assertIsNot(r, retrieval)
+            self.assertTrue(callable(retrieval.focus))
+            self.assertTrue(callable(r.replay))
+
     def test_semantic_only_and_tail(self):
         order = tuple("abcdefghijk")
         query = (1.0, 0.0)
