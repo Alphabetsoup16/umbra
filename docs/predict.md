@@ -10,6 +10,7 @@ Umbra Predict uses local events from connected clients to forecast the next acti
 | When will my agent see a suggestion? | [Automatic hints and shadow mode](#automatic-hints) |
 | Is it learning from this client? | [Collection coverage](#collection-coverage) |
 | Is the forecast better than a simple guess? | [Read a report](#read-a-report) and [compare alternatives](#replay-challengers) |
+| When should the agent stay quiet? | [Reliability replay](#when-to-stay-silent) |
 | What stays on my machine? | [Storage](#storage) and [privacy](privacy.md) |
 
 | Command | Scope |
@@ -71,7 +72,45 @@ For example, an edit 45 seconds after inspection can teach a transition. It cann
 
 ### Comparing sequences
 
-`sequence_replay.by_host` in `--stats` and `--replay` runs a separate experiment in memory. It starts fresh, reads eligible project observations in receipt order and fixes each prediction before the answer arrives. All hosts share the project’s model weights. Each stream has its own short-term state. The experiment tracks up to 128 active streams and reports evictions.
+`sequence_replay.by_host` in `--stats` and `--replay` runs a separate experiment in memory. It starts fresh, reads eligible project observations in receipt order and fixes each prediction before the answer arrives. Hosts share the project’s workflow model. The compact model also has per-client project and task adjustments. Each stream has its own short-term state. The experiment tracks up to 128 active streams and reports evictions.
+
+#### Workflow transfer
+
+Can a pattern learned in one client help predict what happens three operations later in another? Look at `sequence_replay.alignment` for training support and `sequence_replay.by_host.<host>.alignment` for scores. These reports run locally in memory. They never save weights or change hints.
+
+Replay fits on complete windows in the first 70% of receipts. It freezes every model and scores only later windows from sessions absent from training, with both endpoints after the cutoff time. Both sides need a known session, three further operations in the same stream within five minutes and no interruption. Reversed timestamps or fewer than two learned patterns suppress evaluation. A later session may still use a familiar client.
+
+* **Controls** compare repeating the current operation, frequencies by current operation and a smoothed history of up to three operations. Two direct predictors use the original history or mask the client throughout the history.
+* **Workflow models** encode the three future operations with the existing fixed GRU and cluster those examples into up to eight patterns. At forecast time the prefix alone predicts a distribution over patterns. Training counts translate that distribution into a third-operation forecast.
+* **Alignment** trains on two views of the same prefix, one with the client masked. It never pairs unrelated sessions. The momentum variant mixes 80% of the observed pattern target with 20% from a moving average of earlier student weights. All learned heads use averaged weights for scoring.
+
+Compare `hits` on the same `evaluated` windows. Check `change_hits` against `changes` and `false_alarms` against unchanged cases. A return to the starting operation counts as unchanged here. Lower `switch_brier` means better probability forecasts. `prototype_hits` measures pattern agreement for the momentum variant and says nothing about task success.
+
+#### Choosing between history and workflow
+
+The `routed` forecast in the same alignment report defaults to `suffix` (recent history). On a disagreement, it can choose `momentum` (learned workflow). Each decision uses the current operation, which predictor expects a repeat, and which one prefers its own answer by a larger probability margin. The same 30 cases serve all clients in the project.
+
+During training, replay records the two choices **before** intervening operations can change them. Three steps later, only the first decisive result per case in each client session votes. If neither expert was right, the session can still vote later. A case needs at least 16 votes and a workflow lead greater than twice the square root of its vote count. This is a conservative rule of thumb. Sessions can share tasks and are not necessarily independent. The vote counts freeze with the other models.
+
+Read `sequence_replay.alignment.routing` for session votes and qualifying cases. Each client's `alignment.routing` reports disagreements, available wins (workflow alone was correct), overrides and their wins and losses relative to history. An override can leave both predictors wrong. Routed hits equal history hits plus wins minus losses. Compare change hits and false alarms separately before judging usefulness.
+
+#### When to stay silent
+
+Look under `sequence_replay.by_host.<host>.alignment.reliability` in `umbra predict --replay --json`. This comparison runs automatically in memory during reports. It never fetches files, sends a prompt, alters live hint settings or trains the installed model.
+
+| Report | Target | Learned forecast |
+| --- | --- | --- |
+| `next` | Next operation within 30 seconds | Existing compact GRU with project and task adjustments |
+| `third` | Third operation within five minutes | Workflow model described above |
+
+Both use the same session-disjoint split and separate reliability counts. The compact model covers four actions. It preserves the history estimate for a check and divides the remaining probability among the four. A check interrupts the compact model. The next history-only forecast counts in comparisons as `history_only`, earns no votes and cannot trigger a simulated intervention.
+
+1. **Freeze the choices.** The two forecasts use only evidence available at issue time. Incomplete or interrupted windows earn no credit.
+2. **Resolve disagreements.** Start with the observed signal, then try the task and finally the operation rule. The signal can identify failure, retry, recovery, a tool result or novelty within the last eight confirmed file targets. Unsupported cases fall back to history. The signal and task rules share evidence by disagreement type across the project. A supported rule may favor either expert.
+3. **Check confidence.** Each expert has five confidence bands, separated by agreement and by repeat versus change. Count the first observation per band per session, including cases where both experts miss. Signal, task and confidence counts retain the most recent 64 contributing sessions per case. The operation control retains all training votes. Require 16 observations before trusting a band. Use the lower of the forecast probability and the observed hit rate smoothed with four hits and four misses.
+4. **Simulate a decision.** Only a switch to search or inspection qualifies. Above two-thirds confidence, simulate preparation. At 85% or higher, simulate a suggestion instead. Everything else stays silent.
+
+Read `history`, `learned`, `operation` and `context` on identical windows. Wins and losses compare context to operation. A source count records which rule decided, even if it agreed with the control. Compare `raw` and `calibrated` across all actions above two-thirds confidence. A correct forecast earns one point and a miss costs two. These are simulated points. The narrower `shadow` breakdown counts silent, prepare and suggest decisions. A correct operation category does not identify a particular file. Actual delivery stays zero and savings remain unknown. See [evaluation limits](predict-roadmap.md#reliability-evaluation).
 
 #### Direction changes
 

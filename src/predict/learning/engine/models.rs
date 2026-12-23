@@ -10,8 +10,8 @@ pub(super) trait Learner {
     fn update(&mut self, x: Features, target: usize);
 }
 
-pub(super) fn top(p: &Distribution) -> usize {
-    (1..N).fold(0, |i, j| if p[j] > p[i] { j } else { i })
+pub(super) fn top<const D: usize>(p: &[f32; D]) -> usize {
+    (1..D).fold(0, |i, j| if p[j] > p[i] { j } else { i })
 }
 pub(super) fn softmax(y: &mut [f32]) {
     let max = y.iter().copied().fold(f32::NEG_INFINITY, f32::max);

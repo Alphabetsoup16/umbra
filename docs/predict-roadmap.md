@@ -4,6 +4,47 @@
 
 The decision is whether a particular kind of help is worth offering in a particular project and host. Perfectly predicting a repetitive action can still save no work.
 
+## Reliability evaluation
+
+The [shared router](predict.md#when-to-stay-silent) belongs to report replay only. It unifies the decision rule across two horizons while retaining the original operation control. The request, preference and live permission systems answer different questions and do not take instructions from it.
+
+**3.9 offline check.** Five repository-disjoint folds on 3,007 cached public SWE-smith trajectories excluded repositories shared with the Open-SWE sample. Use one trajectory per task, seed 211 for ordering and the repository hash modulo five for folds. Keep segments separate, assign constant intervals and group results by repository using the unknown-client model slot. Omit failed operations and mark the next accepted tool in an open segment. Recognized completions proxy for successful tool receipts. Fit on the training side of the replay cutoff, padding with ineligible rows to preserve the fold boundary. These traces cannot establish real client behavior. Synthetic fixtures exercise task attribution, file novelty and runner outcomes.
+
+| Target | Windows | History | Learned | Context | Raw points | Calibrated points |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Next | 30,440 | 68.89% | 68.75% | 68.88% | 3,030 | 3,150 |
+| Third | 17,332 | 62.05% | 57.51% | 62.05% | 324 | 322 |
+
+The removed next-step head scored 57.26%. Reusing the compact GRU narrowed the gap to history. Next-step calibration improved simulated value by 114–120 points across orders 211, 431 and 787. Third-step value fell by 2–212 points. In the first order, 2,505 of 3,249 simulated preparations matched the next operation category. No suggestion qualified. The 85% precision target remains unmeasured.
+
+A separate check on 1,626 deduplicated Open-SWE development tasks from 287 repositories lacked outcomes. Rehash repository keys with SHA-256 before taking five folds because the original partition already fixes the key modulo ten. Next-step calibration reduced simulated value from 2,570 to 2,323 across 29,704 windows. This is a development comparison, not an independent test of pretrained weights. No release or promotion decision should use these panels alone.
+
+<details>
+<summary>Earlier workflow experiments</summary>
+
+**Offline check for 3.7** · Third-operation accuracy on public action sequences, first training order.
+
+| Evaluation | Windows | Three-operation history | Masked direct | Paired | Momentum |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Open-SWE held-out repositories | 109,648 | 54.76% | 54.02% | 54.27% | 54.30% |
+| Open-SWE held-out source groups | 18,745 | 62.17% | 62.42% | 63.88% | 63.96% |
+| SWE-smith independent check | 18,619 | 60.98% | 60.71% | 60.86% | 60.91% |
+
+The offline harness fit 208,375 windows with three training orders (211, 431, 787), resetting history every 32 operations. It used four action categories, constant timing and anonymous source groups as client proxies. Open-SWE panels informed development and can share repositories with each other. SWE-smith excluded overlapping repository keys. We added the history control after seeing the initial results. On 88 contributing SWE-smith repositories, the paired bootstrap interval for momentum minus the strongest control spanned −0.39 to +0.21 percentage points (95%, 1,500 repository resamples). The study cannot establish gains for real clients. Keep this comparison in shadow until independent client sessions show a reliable benefit without losing genuine changes.
+
+**3.8 offline check** · Same public protocol as above. An initial version pooled operations and never switched. Separating operations was checked on a repository split within training. All previously examined panels below are exploratory. No client identity, timing or outcome was inferred from public traces.
+
+| Panel | History | Workflow | Routed | Routed range across three orders |
+| --- | ---: | ---: | ---: | ---: |
+| Open-SWE held-out repositories | 54.76% | 54.30% | 54.84% | 54.81–54.84% |
+| Open-SWE held-out source groups | 62.17% | 63.96% | 64.21% | 62.17–64.21% |
+| SWE-smith | 60.98% | 60.91% | 61.07% | 61.07–61.12% |
+| Open-SWE development partition | 55.38% | 54.87% | 55.53% | 55.41–55.53% |
+
+The first three accuracy columns use order 211. On the first row, routing avoided 414 false alarms but correctly identified 319 fewer changes than history. On the source transfer row it fell 1.82 percentage points behind workflow in order 787. All four first-order repository bootstrap intervals for the difference from the better fixed expert included zero. The development partition added 23,265 windows. JetBrains had only eight usable windows after exclusions and served as a smoke check. Real client improvements remain unverified.
+
+</details>
+
 ## What Predict measures
 
 Predict records three separate questions under `by_host → decisions`.

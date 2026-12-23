@@ -712,3 +712,403 @@ fn timing_learns_delayed_outcome_effect_without_changing_baseline() {
     );
     assert_eq!(control["timing"]["coverage"]["failure"], 0);
 }
+
+#[test]
+fn session_routes_require_prior_settled_pairs_in_the_same_stream() {
+    let mut rows: Vec<_> = (0..4).map(|i| event(i, "inspect")).collect();
+    assert_eq!(timing_replay(&rows)["session"]["supported"], 0);
+    for e in &mut rows {
+        e["session"] = json!("a");
+    }
+    assert_eq!(timing_replay(&rows[..2])["session"]["supported"], 0);
+    assert_eq!(timing_replay(&rows)["session"]["supported"], 2);
+    for (key, value) in [
+        ("session", json!("b")),
+        ("sid", json!("elsewhere")),
+        ("reset", json!(true)),
+        ("blind_break", json!(true)),
+        ("exposed", json!(true)),
+        ("linked", json!(true)),
+        ("resumed", json!(true)),
+        ("omit", json!(["edit"])),
+    ] {
+        let mut split = rows.clone();
+        split[2][key] = value;
+        split[3]["session"] = split[2]["session"].clone();
+        split[3]["sid"] = split[2]["sid"].clone();
+        assert_eq!(timing_replay(&split)["session"]["supported"], 0, "{key}");
+    }
+}
+
+#[test]
+fn direction_accounts_for_misses_and_slow_followups_without_credit() {
+    let mut rows: Vec<_> = [0, 30, 61, 361, 662]
+        .into_iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let mut e = event(t, ["inspect", "search", "edit", "inspect", "edit"][i]);
+            e["session"] = json!("s");
+            e
+        })
+        .collect();
+    let report = |r: &[V]| sequence::evaluate(r)["by_host"]["codex"]["direction"].clone();
+    let result = report(&rows);
+    assert_eq!(result["outside_horizon"], json!({"observed":2,"changes":2}));
+    let a = &result["online"];
+    assert_eq!(a["evaluated"], 1);
+    assert_eq!(a["timing"]["misses_by_target"]["search"]["timing"], 1);
+    assert_eq!(a["session"]["supported"], 0);
+    rows[2]["reset"] = json!(true);
+    assert_eq!(report(&rows)["outside_horizon"]["observed"], 1);
+}
+
+#[test]
+fn session_comparison_reconciles_switch_errors_and_net_wins() {
+    let mut rows = Vec::new();
+    for i in 0..240 {
+        let mut e = event(
+            i,
+            ["search", "edit", "inspect", "edit", "edit"][i as usize % 5],
+        );
+        e["session"] = json!(format!("session-{}", i / 20));
+        rows.push(e);
+    }
+    let a = timing_replay(&rows);
+    let t = &a["timing"];
+    let b = &a["session"];
+    let missed: i64 = TOOLS
+        .iter()
+        .map(|k| {
+            let m = &t["misses_by_target"][*k];
+            n(&m["timing"]) + n(&m["destination"])
+        })
+        .sum();
+    assert_eq!(missed + n(&t["change_hits"]), n(&a["changes"]));
+    let net = |v: &V| n(&v["change_hits"]) - n(&v["false_alarms"]);
+    assert_eq!(net(b) - net(t), n(&b["wins"]) - n(&b["losses"]));
+    assert_eq!(a, timing_replay(&rows));
+}
+
+fn departures(rows: &[V]) -> V {
+    sequence::evaluate(rows)["by_host"]["codex"]["departures"].clone()
+}
+
+#[test]
+fn first_departure_counts_returns_but_never_incomplete_windows() {
+    let mut rows: Vec<_> = [0, 30, 61, 300]
+        .into_iter()
+        .enumerate()
+        .map(|(i, t)| event(t, ["inspect", "search", "inspect", "inspect"][i]))
+        .collect();
+    let r = departures(&rows);
+    assert_eq!(r["next"]["online"]["evaluated"], 1);
+    assert_eq!(r["extended"]["online"]["evaluated"], 3);
+    assert_eq!(r["workflow"]["online"]["changes"], 1);
+    assert_eq!(r["workflow"]["online"]["supported"], 0);
+    assert_eq!(departures(&rows[..3])["workflow"]["online"]["evaluated"], 0);
+    rows[3]["at"] = json!(401);
+    assert_eq!(departures(&rows)["workflow"]["online"]["evaluated"], 0);
+    for (key, value) in [
+        ("reset", json!(true)),
+        ("linked", json!(true)),
+        ("resumed", json!(true)),
+        ("blind_break", json!(true)),
+        ("session", json!("s")),
+        ("exposed", json!(true)),
+        ("sid", json!("other")),
+        ("omit", json!(["inspect"])),
+        ("at", json!(98)),
+    ] {
+        let mut split = rows.clone();
+        split[3]["at"] = json!(400);
+        split[1][key] = value;
+        assert_eq!(
+            departures(&split)["workflow"]["online"]["evaluated"],
+            0,
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn completion_is_forward_only_and_compares_the_same_pairs() {
+    let mut rows: Vec<_> = (0..200)
+        .map(|i| event(i, ["check", "edit", "edit", "edit", "edit"][i as usize % 5]))
+        .collect();
+    let cold = departures(&rows);
+    for e in &mut rows {
+        e["session"] = json!("s");
+    }
+    let result = departures(&rows);
+    for name in ["next", "extended", "workflow"] {
+        let c = &cold[name]["online"];
+        assert_eq!(c["supported"], 0);
+        assert_eq!(c["action"], c["completion"]);
+        for part in ["online", "later_online"] {
+            let r = &result[name][part];
+            let net = |k: &str| n(&r[k]["change_hits"]) - n(&r[k]["false_alarms"]);
+            assert!(n(&r["supported"]) > 0);
+            assert_eq!(
+                net("completion") - net("action"),
+                n(&r["wins"]) - n(&r["losses"])
+            );
+        }
+    }
+    assert_eq!(result, departures(&rows));
+    assert_eq!(result["workflow"]["later_online"]["evaluated"], 57);
+    rows[190]["at"] = json!(99);
+    assert_eq!(
+        departures(&rows)["workflow"]["later_online"]["evaluated"],
+        0
+    );
+}
+
+#[test]
+fn completion_never_learns_a_window_before_it_closes() {
+    let rows: Vec<_> = (0..7)
+        .map(|i| {
+            let mut e = event(i, "inspect");
+            e["session"] = json!("s");
+            e["tool_ok"] = json!(true);
+            e
+        })
+        .collect();
+    let r = departures(&rows);
+    // At issue time for the fourth forecast, only the cold first one has settled.
+    assert_eq!(r["workflow"]["online"]["supported"], 0);
+    assert_eq!(
+        r["workflow"]["signals"]["tool_ok"],
+        json!({"observed":4,"changed":0})
+    );
+    assert_eq!(r["next"]["online"]["supported"], 4);
+}
+
+#[test]
+fn departures_agree_with_independent_forward_scan() {
+    for mut seed in [7u32, 83, 213, 9001] {
+        let mut time = 0;
+        let rows: Vec<_> = (0..300)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                time += [0, 1, 30, 31, 125, 300, 301][seed as usize % 7];
+                let mut e = event(time, TOOLS[(seed >> 16) as usize % TOOLS.len()]);
+                e["session"] = json!("s");
+                e["reset"] = json!(seed.is_multiple_of(17));
+                e
+            })
+            .collect();
+        let r = departures(&rows);
+        for (name, k, limit) in [("next", 1, 30), ("extended", 1, 300), ("workflow", 3, 300)] {
+            let mut total = 0;
+            let mut changed = 0;
+            for w in rows.windows(k + 1) {
+                if n(&w[k]["at"]) - n(&w[0]["at"]) > limit
+                    || w[1..].iter().any(|e| e["reset"] == true)
+                {
+                    continue;
+                }
+                total += 1;
+                changed += usize::from(w[1..].iter().any(|e| e["action"] != w[0]["action"]));
+            }
+            let v = &r[name]["online"];
+            assert_eq!(v["evaluated"], total);
+            assert_eq!(v["changes"], changed);
+            let net = |k: &str| n(&v[k]["change_hits"]) - n(&v[k]["false_alarms"]);
+            assert_eq!(
+                net("completion") - net("action"),
+                n(&v["wins"]) - n(&v["losses"])
+            );
+        }
+    }
+}
+
+#[test]
+fn alignment_masks_only_the_client() {
+    let encode = |host, result| {
+        Features::from_ops(&[json!("search"), json!("check")], host, "review", result)
+            .unwrap()
+            .neutral()
+            .0
+    };
+    for host in ["codex", "antigravity", "hermes", "claude"] {
+        assert_eq!(encode(host, "failed"), encode("", "failed"));
+        assert_ne!(encode(host, "failed"), encode(host, "passed"));
+    }
+}
+
+fn alignment_events(n: i64) -> Vec<V> {
+    (0..n)
+        .map(|i| {
+            let mut e = event(i, ["inspect", "edit", "search", "check"][i as usize % 4]);
+            e["session"] = json!(format!("private-session-{}", i / 10));
+            e["host"] = json!(if i >= n * 7 / 10 {
+                "hermes"
+            } else if i / 10 % 2 == 0 {
+                "codex"
+            } else {
+                "antigravity"
+            });
+            e
+        })
+        .collect()
+}
+#[test]
+fn alignment_transfers_only_complete_unexposed_sessions() {
+    let rows = alignment_events(100);
+    let r = sequence::evaluate(&rows);
+    assert_eq!(r, sequence::evaluate(&rows));
+    assert_eq!(r["automatic_promotion"], false);
+    assert!(!r.to_string().contains("private-session"));
+    let fit = &r["alignment"];
+    assert_eq!(fit["training_windows"], 49);
+    assert_eq!(fit["training_clients"], 2);
+    assert_eq!(arr(&fit["support"]).iter().map(n).sum::<i64>(), 49);
+    assert_eq!(r["by_host"]["hermes"]["alignment"]["evaluated"], 21);
+    for host in ["codex", "antigravity"] {
+        assert_eq!(r["by_host"][host]["alignment"]["evaluated"], 0);
+    }
+}
+#[test]
+fn alignment_respects_breaks_and_abstains_on_collapse() {
+    let rows = alignment_events(20);
+    let score = |rows: &[V]| {
+        sequence::evaluate(rows)["by_host"]["hermes"]["alignment"]["evaluated"].clone()
+    };
+    assert_eq!(score(&rows), 3);
+    for (field, value) in [
+        ("exposed", json!(true)),
+        ("reset", json!(true)),
+        ("linked", json!(true)),
+        ("blind_break", json!(true)),
+        ("resumed", json!(true)),
+        ("sid", json!("another")),
+        ("session", json!("")),
+        ("assigned", json!(false)),
+        ("omit", json!(["hidden"])),
+        ("at", json!(80)),
+    ] {
+        let mut split = rows.clone();
+        split[17][field] = value;
+        // Interleaving another stream leaves five receipts in the first one.
+        assert_eq!(score(&split), if field == "sid" { 2 } else { 0 }, "{field}");
+    }
+    let mut gap = rows.clone();
+    for row in &mut gap[17..] {
+        row["at"] = json!(n(&row["at"]) + 1000);
+    }
+    assert_eq!(score(&gap), 0);
+    let mut collapsed = rows.clone();
+    for row in &mut collapsed[..14] {
+        row["action"] = json!("edit");
+    }
+    assert_eq!(score(&collapsed), 0);
+    let mut seen = rows;
+    seen[13]["host"] = json!("hermes");
+    assert_eq!(score(&seen), 0);
+}
+
+#[test]
+fn held_sessions_cannot_retrain_the_route_or_change_earlier_grades() {
+    let mut rows = alignment_events(1600);
+    let mut seed = 171u32;
+    for row in &mut rows {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        row["action"] = json!(TOOLS[(seed >> 16) as usize % TOOLS.len()]);
+    }
+    let before = sequence::evaluate(&rows);
+    let votes = n(&before["alignment"]["routing"]["session_votes"]);
+    assert!(votes > 0 && votes <= 112 * 30);
+    for row in &mut rows[1120..] {
+        row["action"] = json!("edit");
+    }
+    let after = sequence::evaluate(&rows);
+    assert_eq!(before["alignment"], after["alignment"]);
+    assert_eq!(after["alignment"]["routing"]["shadow"], true);
+    assert_ne!(
+        before["by_host"]["hermes"]["alignment"]["changes"],
+        after["by_host"]["hermes"]["alignment"]["changes"]
+    );
+    let r = &before["by_host"]["hermes"]["alignment"];
+    assert_eq!(
+        n(&r["routed"]["hits"]) - n(&r["suffix"]["hits"]),
+        n(&r["routing"]["wins"]) - n(&r["routing"]["losses"])
+    );
+}
+
+#[test]
+fn reliability_grades_complete_unseen_windows_only_and_never_delivers() {
+    let mut rows = alignment_events(100);
+    for (i, row) in rows.iter_mut().enumerate() {
+        if i >= 70 {
+            row["host"] = json!(["codex", "antigravity", "hermes"][(i - 70) / 10]);
+        }
+    }
+    let report = sequence::evaluate(&rows);
+    for host in ["codex", "antigravity", "hermes"] {
+        let a = &report["by_host"][host]["alignment"];
+        for (h, count) in [("next", 9), ("third", 7)] {
+            let r = &a["reliability"][h];
+            assert_eq!(r["evaluated"], count);
+            assert_eq!(
+                r["sources"]
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .map(n)
+                    .sum::<i64>(),
+                count
+            );
+            assert_eq!(
+                n(&r["context"]["hits"]) - n(&r["operation"]["hits"]),
+                n(&r["wins"]) - n(&r["losses"])
+            );
+            assert!(n(&r["calibrated"]["issued"]) <= n(&r["raw"]["issued"]));
+            let s = &r["shadow"];
+            assert_eq!(s["delivered"], 0);
+            assert_eq!(
+                n(&s["silent"]) + n(&s["suggest"]["issued"]) + n(&s["prepare"]["issued"]),
+                count
+            );
+            assert!(s["tokens_saved"].is_null() && s["tool_calls_saved"].is_null());
+        }
+        assert_eq!(a["reliability"]["third"]["operation"], a["routed"]);
+    }
+    rows[73]["exposed"] = json!(true);
+    let r = sequence::evaluate(&rows);
+    let a = &r["by_host"]["codex"]["alignment"]["reliability"];
+    assert_eq!(a["next"]["evaluated"], 7);
+    assert_eq!(a["third"]["evaluated"], 3);
+    rows[71]["at"] = json!(1);
+    let r = sequence::evaluate(&rows);
+    for h in ["next", "third"] {
+        assert_eq!(
+            r["by_host"]["hermes"]["alignment"]["reliability"][h]["evaluated"],
+            0
+        );
+    }
+}
+
+#[test]
+fn later_sessions_cannot_change_frozen_confidence_or_routing() {
+    let mut rows = alignment_events(1000);
+    let before = sequence::evaluate(&rows);
+    for (i, row) in rows[700..990].iter_mut().enumerate() {
+        row["action"] = json!(["attempt", "edit"][i % 2]);
+        row["after_tool_error"] = json!(true);
+        row["goal"] = json!("debug");
+    }
+    // Compare only the final session under a distinct host to isolate its grades.
+    for row in &mut rows[990..] {
+        row["host"] = json!("claude");
+    }
+    let mut control = alignment_events(1000);
+    for row in &mut control[990..] {
+        row["host"] = json!("claude");
+    }
+    let changed = sequence::evaluate(&rows);
+    assert_eq!(changed["alignment"], before["alignment"]);
+    assert_eq!(
+        changed["by_host"]["claude"]["alignment"],
+        sequence::evaluate(&control)["by_host"]["claude"]["alignment"]
+    );
+}

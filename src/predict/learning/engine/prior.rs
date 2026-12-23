@@ -1,6 +1,10 @@
 //! Public prior. Forward inference runs only on explicit reports. No user inputs
 //! beyond categorical action history, cadence and verified receipt class.
-use super::{Features, models, weights::*};
+use super::{
+    Features, models,
+    reliability::{BREAK_EVEN, MIN_SUPPORT, Policy, mean},
+    weights::*,
+};
 use serde_json::{Value, json};
 
 const H: usize = 24;
@@ -71,31 +75,6 @@ impl State {
     }
 }
 
-fn mean(sum: f64, count: usize) -> Option<f64> {
-    (count > 0).then(|| sum / count as f64)
-}
-// A wrong suggestion costs twice what a correct one earns. These policies
-// only score observations. Neither can display or suppress a live hint.
-#[derive(Default)]
-struct Policy {
-    issued: usize,
-    hits: usize,
-    expected: f64,
-}
-impl Policy {
-    fn observe(&mut self, p: f32, hit: bool) {
-        self.issued += 1;
-        self.hits += usize::from(hit);
-        self.expected += f64::from(p);
-    }
-    fn net(&self) -> i64 {
-        3 * self.hits as i64 - 2 * self.issued as i64
-    }
-    fn report(&self, total: usize) -> Value {
-        json!({"issued":self.issued,"abstained":total-self.issued,"hits":self.hits,"simulated_net":self.net(),
-        "confidence":mean(self.expected,self.issued),"precision":mean(self.hits as f64,self.issued)})
-    }
-}
 #[derive(Default)]
 struct Score {
     cases: usize,
@@ -115,12 +94,9 @@ struct Score {
     repeat: usize,
     linear: usize,
 }
-fn winner(p: [f32; K]) -> usize {
-    (1..K).fold(0, |i, j| if p[j] > p[i] { j } else { i })
-}
 impl Score {
     fn record(&mut self, v: Vote, label: usize, linear: usize) {
-        let winner = winner(v.p);
+        let winner = models::top(&v.p);
         let hit = winner == label;
         let changed = label != v.last;
         self.cases += 1;
@@ -160,7 +136,7 @@ impl Score {
                 .map(|(i, p)| (f64::from(*p) - f64::from(i == label)).powi(2))
                 .sum::<f64>();
         // One speculative alternative compared to silence. No work is executed.
-        if winner != v.last && v.p[winner] > 2. / 3. {
+        if winner != v.last && v.p[winner] > BREAK_EVEN {
             self.standard.observe(v.p[winner], hit);
             if v.p[winner] > 0.8 {
                 self.strict.observe(v.p[winner], hit);
@@ -186,7 +162,7 @@ struct Layer {
     actual: [usize; K],
     expected: [f32; K],
 }
-const MIN_SUPPORT: usize = 16;
+
 impl Layer {
     fn fit(&mut self, p: [f32; K], label: usize, session: usize) {
         if !self.sessions.contains(&session)
@@ -362,16 +338,16 @@ impl Routing {
         self.task_votes += usize::from(v.task.is_some_and(|t| self.tasks[t][v.last].supported()));
         self.broad.record(Vote { p: broad, ..v }, label, linear);
         self.ranked.record(Vote { p, ..v }, label, linear);
-        let hit = winner(p) == label;
-        let base = winner(v.p) == label;
+        let hit = models::top(&p) == label;
+        let base = models::top(&v.p) == label;
         self.wins += usize::from(hit && !base);
         self.losses += usize::from(!hit && base);
         // Search and inspect predict the kind of evidence, never a filename.
         self.evidence_cases += usize::from(label < 2 && label != v.last);
         let mut offer = None;
         for (i, prob) in [v.p, p].into_iter().enumerate() {
-            let pick = winner(prob);
-            if pick < 2 && pick != v.last && prob[pick] > 2. / 3. {
+            let pick = models::top(&prob);
+            if pick < 2 && pick != v.last && prob[pick] > BREAK_EVEN {
                 self.evidence[i].observe(prob[pick], pick == label);
                 if i == 1 {
                     offer = Some(Offer { at, matched: hit });
@@ -405,6 +381,20 @@ pub(super) struct Audit {
     discounted: usize,
 }
 impl Audit {
+    // The compact model is conditional on a non-check successor. Preserve
+    // history's check mass and freeze the current task adjustment at issue.
+    pub(super) fn forecast(
+        &self,
+        v: Vote,
+        mut history: super::Distribution,
+    ) -> super::Distribution {
+        let (_, p) = self.routing.rank(v);
+        let mass = 1. - history[K];
+        for (slot, q) in history.iter_mut().zip(p) {
+            *slot = q * mass;
+        }
+        history
+    }
     pub(super) fn settle(&mut self, pending: &mut Option<Offer>, at: i64, failed: Option<usize>) {
         if let Some(o) = pending.take()
             && (0..=super::LEARN_SECONDS).contains(&(at - o.at))
@@ -640,4 +630,23 @@ fn evidence_offer_cannot_reuse_a_receipt_or_claim_unknown_outcomes() {
             .grade(Vote { last: 1, ..v }, 1, 0, None, true, 10)
             .is_none()
     );
+}
+
+#[test]
+fn task_forecast_preserves_missing_check_mass_and_freezes_at_issue() {
+    let mut audit = Audit::default();
+    let v = State::default()
+        .next(Features([0, 3, 11, 12, 16, 21, 28]))
+        .unwrap();
+    let history = [0.1, 0.1, 0.1, 0.2, 0.5];
+    let original = audit.forecast(v, history);
+    for session in 1..=64 {
+        audit.routing.train(v, 0, session);
+    }
+    let adapted = audit.forecast(v, history);
+    assert_eq!(original[K], history[K]);
+    assert_eq!(adapted[K], history[K]);
+    assert!((adapted.iter().sum::<f32>() - 1.).abs() < 1e-6);
+    assert!(adapted[0] > original[0]);
+    assert_eq!(original, Audit::default().forecast(v, history));
 }

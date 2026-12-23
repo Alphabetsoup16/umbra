@@ -10,7 +10,11 @@ Umbra observes selected events from connected clients, records a forecast and sc
 
 The immediate priorities are reliable setup, correct attribution across turns and honest handling of missing data. We want to know where a first session breaks and which features bring you back.
 
-## 3.6 · Verify the connection
+## 3.9 · Decide when to trust a forecast
+
+[Replay](docs/predict.md#when-to-stay-silent) compares history and learned predictions on the same later sessions. [Results vary by dataset and horizon](docs/predict-roadmap.md#reliability-evaluation). The new comparisons stay offline and do not affect live hints.
+
+### Verify the connection
 
 Check that a request reaches a tool in the same session. Separate failed attempts from verified reads and missed switches from wrong destinations. Keep activation tied to independent evidence.
 

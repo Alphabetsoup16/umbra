@@ -7,6 +7,7 @@ mod models;
 mod outcomes;
 mod prior;
 mod recurrent;
+mod reliability;
 pub(crate) mod sequence;
 mod storage;
 mod weights;
@@ -27,6 +28,12 @@ impl Features {
     }
     fn run_index(self) -> usize {
         self.0[3] - 12
+    }
+    // The existing unknown-client slot is the neutral view. All other
+    // features, including goal and check outcome, must survive unchanged.
+    fn neutral(mut self) -> Self {
+        self.0[4] = 20;
+        self
     }
     fn task(self) -> Option<usize> {
         let goal = self.0[5] - 21;

@@ -8,7 +8,7 @@ When a test fails, will your agent inspect a caller, edit the code or run anothe
 
 **Start using Umbra today.** [Find a symbol](#locate-a-symbol-without-connecting-an-agent) immediately. For personalized hints, [connect your agent](#connect-your-agent) and choose managed mode in each trusted project. Once a pattern qualifies, Umbra offers hints automatically. You can check progress at any time with `umbra status`.
 
-**New in 3.6.0** · See whether a request led to a tool call in the same session. Umbra distinguishes direct requests, delayed context and turn boundaries.
+**New in 3.9.0** · [Reliability replay](docs/predict.md#when-to-stay-silent) checks when history or a learned forecast deserves trust. It runs locally during reports and leaves live hints unchanged.
 
 [Public roadmap](ROADMAP.md) · [First-week feedback](https://github.com/Alphabetsoup16/umbra/issues/new?template=feedback.yml)
 
