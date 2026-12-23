@@ -174,6 +174,72 @@ impl Frame<'_> {
         Ok(())
     }
 
+    fn close_meter(&self, st: &V, e: &V) -> Result<()> {
+        let Self {
+            db,
+            project,
+            t,
+            host,
+            ..
+        } = *self;
+        if let Some(arm) = st["meter"].as_str()
+            && USAGE_ARMS.contains(&arm)
+        {
+            let cost = &e["cost"];
+            let measured = cost.is_array();
+            let mut rows = vec![
+                ("turn", 1, i64::from(measured)),
+                ("tools", n(&st["meter_tools"]), n(&st["meter_reads"])),
+            ];
+            if measured {
+                rows.push(("cost", n(&cost[0]) + n(&cost[2]), n(&cost[1])));
+            }
+            if let Some(probe) = st.get("evidence")
+                && probe["observed"] == true
+                && crate::predict::context_allowed(db, project)?
+                && st["exposed"] != true
+            {
+                let files = arr(&probe["files"]);
+                let matched = files.iter().filter(|f| f[2] == true);
+                let hits = matched.clone().count() as i64;
+                let bytes: i64 = matched.map(|f| n(&f[1])).sum();
+                // Count the largest confirmed read per file. Ranges can overlap.
+                let confirmed: i64 = files.iter().map(|f| n(&f[3])).sum();
+                let unknown = files.iter().any(|f| f[2] == true && n(&f[3]) == 0);
+                let trial = i64::from(probe["trial"] == true);
+                rows.push(("trial", trial, 1));
+                rows.push(("confirmed", confirmed, i64::from(unknown)));
+                if !unknown {
+                    let win = i64::from(confirmed >= EvidencePolicy::cost(n(&probe["bytes"])));
+                    if let Some(band @ 1..=3) = probe["band"].as_u64() {
+                        rows.push((["", "read1", "read2", "read3"][band as usize], win, 1 - win));
+                    }
+                    if let Some(choice @ ("cold" | "hold" | "prepare")) = probe["choice"].as_str() {
+                        let key = match choice {
+                            "prepare" => "read_prepare",
+                            "hold" => "read_hold",
+                            _ => "read_cold",
+                        };
+                        rows.push((key, win, 1 - win));
+                    }
+                }
+                rows.extend([
+                    ("overlap", i64::from(hits > 0), 1),
+                    ("files", hits, files.len() as i64),
+                    ("volume", bytes, n(&probe["bytes"])),
+                ]);
+            }
+            buckets(
+                db,
+                project,
+                t,
+                rows.into_iter()
+                    .map(|(metric, a, b)| (format!("{metric}:{arm}:{host}"), a, b)),
+            )?;
+        }
+        Ok(())
+    }
+
     // Use the same expiring, project-scoped counters as turn accounting.
     // Exclude this hour even when a concurrent turn already closed.
     fn evidence_policy(&self, arm: &str, band: usize) -> Result<&'static str> {
@@ -185,7 +251,7 @@ impl Frame<'_> {
             )?;
             let hour = self.t / 3600;
             for (i, vote) in votes.iter_mut().enumerate().skip(1) {
-                let key = format!("oracle{i}:{arm}:{}", self.host);
+                let key = format!("read{i}:{arm}:{}", self.host);
                 *vote = q.query_row(params![self.project, key, hour - 167, hour - 1], |row| {
                     Ok([
                         row.get::<_, Option<i64>>(0)?.unwrap_or(0),
@@ -284,55 +350,8 @@ impl Frame<'_> {
                         )?;
                     }
                 }
-                if !replay
-                    && assigned
-                    && let Some(arm) = st["meter"].as_str()
-                    && USAGE_ARMS.contains(&arm)
-                {
-                    let cost = &e["cost"];
-                    let measured = cost.is_array();
-                    let mut rows = vec![
-                        ("turn", 1, i64::from(measured)),
-                        ("tools", n(&st["meter_tools"]), n(&st["meter_reads"])),
-                    ];
-                    if measured {
-                        rows.push(("cost", n(&cost[0]) + n(&cost[2]), n(&cost[1])));
-                    }
-                    if let Some(probe) = st.get("evidence")
-                        && probe["observed"] == true
-                        && crate::predict::context_allowed(db, project)?
-                        && st["exposed"] != true
-                    {
-                        let files = arr(&probe["files"]);
-                        let matched = files.iter().filter(|f| f[2] == true);
-                        let hits = matched.clone().count() as i64;
-                        let bytes: i64 = matched.map(|f| n(&f[1])).sum();
-                        let win = i64::from(bytes >= EvidencePolicy::cost(n(&probe["bytes"])));
-                        if let Some(band @ 1..=3) = probe["band"].as_u64() {
-                            rows.push((
-                                ["", "oracle1", "oracle2", "oracle3"][band as usize],
-                                win,
-                                1 - win,
-                            ));
-                        }
-                        if let Some(choice @ ("cold" | "hold" | "prepare")) =
-                            probe["choice"].as_str()
-                        {
-                            rows.push((choice, win, 1 - win));
-                        }
-                        rows.extend([
-                            ("overlap", i64::from(hits > 0), 1),
-                            ("files", hits, files.len() as i64),
-                            ("volume", bytes, n(&probe["bytes"])),
-                        ]);
-                    }
-                    buckets(
-                        db,
-                        project,
-                        t,
-                        rows.into_iter()
-                            .map(|(metric, a, b)| (format!("{metric}:{arm}:{host}"), a, b)),
-                    )?;
+                if !replay && assigned {
+                    self.close_meter(&st, e)?;
                 }
                 st.as_object_mut().ok_or("state")?.remove("evidence");
                 st["closed"] = json!(true);
@@ -787,8 +806,7 @@ impl Frame<'_> {
                     let source = arr(&e["proposed"]).iter().map(|file| n(&file[1])).sum();
                     let band = EvidencePolicy::band(source, bytes);
                     let choice = self.evidence_policy(s(&data["meter"]), band)?;
-                    data["evidence"] =
-                        json!({"files":e["proposed"],"bytes":bytes,"band":band,"choice":choice});
+                    data["evidence"] = json!({"files":e["proposed"],"bytes":bytes,"band":band,"choice":choice,"trial":EvidencePolicy::trial(choice,band)});
                 }
             } else if continuing && st["closed"] != true && st["meter"].is_string() {
                 if !exposed
@@ -808,6 +826,12 @@ impl Frame<'_> {
                         for file in probe["files"].as_array_mut().into_iter().flatten() {
                             if file[0] == e["target"] {
                                 file[2] = json!(true);
+                                let size = n(&e["read_bytes"]);
+                                if size > n(&file[3]) && size <= n(&file[1]) {
+                                    let fields = file.as_array_mut().ok_or("file")?;
+                                    fields.truncate(3);
+                                    fields.push(json!(size));
+                                }
                             }
                         }
                     }
@@ -842,6 +866,7 @@ impl Frame<'_> {
                     .collect();
                 if action == "inspect"
                     && e["tool_ok"] == true
+                    && e["partial"] != true
                     && e["target"].is_string()
                     && crate::predict::context_allowed(db, project)?
                 {
@@ -1054,7 +1079,14 @@ fn buckets<S: AsRef<str>>(
         "DELETE FROM delivery WHERE hour<=? OR hour>?",
         params![hour - 168, hour],
     )?;
-    db.execute("DELETE FROM delivery WHERE (SELECT count(*) FROM delivery)>2048 AND rowid IN (SELECT rowid FROM delivery ORDER BY hour,rowid LIMIT 64)",[])?;
+    // Retire complete cohorts so token totals and denominators expire together.
+    while db.query_row("SELECT count(*) FROM delivery", [], |row| {
+        row.get::<_, i64>(0)
+    })? > 2048
+    {
+        db.execute("DELETE FROM delivery WHERE (project,hour) IN
+        (SELECT project,hour FROM delivery GROUP BY project,hour ORDER BY hour,count(*) DESC,project LIMIT 1)",[])?;
+    }
     Ok(())
 }
 pub(crate) use decision::labels;
@@ -1074,7 +1106,10 @@ fn evidence_training_is_local_lagged_and_expires() -> Result<()> {
         t: 30 * 3600,
     };
     let arm = "shadow_body";
-    let vote = "oracle2:shadow_body:codex";
+    for hour in 14..30 {
+        bucket(&db, b"p", "oracle2:shadow_body:codex", hour * 3600, 90, 1)?;
+    }
+    let vote = "read2:shadow_body:codex";
     assert_eq!(frame.evidence_policy(arm, 2)?, "cold");
     for hour in 15..=30 {
         bucket(&db, b"p", vote, hour * 3600, 90, 1)?;
@@ -1097,5 +1132,17 @@ fn evidence_training_is_local_lagged_and_expires() -> Result<()> {
     assert_eq!(frame.evidence_policy(arm, 2)?, "hold");
     frame.t += 168 * 3600;
     assert_eq!(frame.evidence_policy(arm, 2)?, "cold");
+    Ok(())
+}
+
+#[test]
+fn delivery_retains_complete_cohorts() -> Result<()> {
+    let db = Connection::open_in_memory()?;
+    buckets(&db, b"old", 3600, [("turn", 1, 1), ("cost", 100, 20)])?;
+    buckets(&db, b"new", 7200, (0..2047).map(|i| (i.to_string(), 1, 1)))?;
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM delivery", [], |r| r.get::<_, i64>(0))?,
+        2047
+    );
     Ok(())
 }

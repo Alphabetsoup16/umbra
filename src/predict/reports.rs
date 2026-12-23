@@ -78,7 +78,7 @@ fn stats(db: &Connection, project: &[u8], at: i64) -> Result<V> {
         |r| r.get::<_, i64>(0)
     )?);
     if exists(db, "delivery")? {
-        let mut q=db.prepare("SELECT host,sum(accepted),sum(rejected) FROM delivery WHERE project=? AND hour BETWEEN ? AND ? GROUP BY host")?;
+        let mut q=db.prepare("SELECT host,sum(accepted),sum(rejected),min(hour) FROM delivery WHERE project=? AND hour BETWEEN ? AND ? GROUP BY host")?;
         let mut rows = q.query(params![project, at / 3600 - 167, at / 3600])?;
         while let Some(r) = rows.next()? {
             let (host, ok, no) = (
@@ -95,15 +95,17 @@ fn stats(db: &Connection, project: &[u8], at: i64) -> Result<V> {
                 match metric {
                     "turn" => {
                         row["closed"] = json!(ok);
+                        row["first_retained_hour"] = json!(r.get::<_, i64>(3)?);
                         row["measured"] = json!(no);
+                        row["missing_receipts"] = json!(ok - no);
                     }
                     "cost" => {
                         row["tokens"] = json!(ok);
                         row["cached"] = json!(no);
                         row["uncached"] = json!(ok - no);
                     }
-                    "cold" | "hold" | "prepare" => {
-                        row["shadow"][metric] = json!({"above_cost":ok,"below_cost":no});
+                    "read_cold" | "read_hold" | "read_prepare" => {
+                        row["shadow"][&metric[5..]] = json!({"above_cost":ok,"below_cost":no});
                     }
                     "overlap" => {
                         row["matched_turns"] = json!(ok);
@@ -112,6 +114,14 @@ fn stats(db: &Connection, project: &[u8], at: i64) -> Result<V> {
                     "files" => {
                         row["matched_files"] = json!(ok);
                         row["proposed_files"] = json!(no);
+                    }
+                    "trial" => {
+                        row["trial_candidates"] = json!(ok);
+                        row["trial_observed"] = json!(no);
+                    }
+                    "confirmed" => {
+                        row["confirmed_bytes"] = json!(ok);
+                        row["unknown_volume_turns"] = json!(no);
                     }
                     "volume" => {
                         row["matched_file_bytes"] = json!(ok);
@@ -952,9 +962,10 @@ pub(crate) fn summary_text(v: &V) -> String {
                 let choice = &row["shadow"]["prepare"];
                 let _ = writeln!(
                     text,
-                    "    Shadow · file overlap {}/{} observable turns · would prepare {} · above byte threshold {} · actual savings unknown",
+                    "    Shadow · file overlap {}/{} observable turns · unknown read volume {} · scored prepare {} · above byte threshold {} · actual savings unknown",
                     n(&row["matched_turns"]),
                     total,
+                    n(&row["unknown_volume_turns"]),
                     n(&choice["above_cost"]) + n(&choice["below_cost"]),
                     n(&choice["above_cost"])
                 );

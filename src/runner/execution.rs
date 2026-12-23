@@ -184,6 +184,14 @@ pub(super) fn suite(
     }
     let exe = plan.program[0].as_str().ok_or("missing test tool")?;
     let targets: Vec<String> = serde_json::from_value(plan.grant["targets"].clone())?;
+    // Go reads the mode file before scheduling background telemetry. An
+    // environment override alone can leave a recreated scratch HOME behind.
+    #[cfg(target_os = "macos")]
+    if job.profile == "go" {
+        let telemetry = dir.join("Library/Application Support/go/telemetry");
+        fs::create_dir_all(&telemetry)?;
+        fs::write(telemetry.join("mode"), "off\n")?;
+    }
     let command = || {
         let mut cmd = Command::new(exe);
         cmd.current_dir(&dest)

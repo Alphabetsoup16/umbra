@@ -607,10 +607,20 @@ intend to remove prediction history.
 * `matched_files / proposed_files` measures overlap across those observable turns.
 * `matched_file_bytes` counts whole file sizes, even when the client read just a
   portion. `packet_bytes` counts excerpts. Neither measures billed tokens.
-* `shadow` splits outcomes by the decision recorded before the reads. A label is
-  above cost when matched file sizes reach twice the packet size plus twice a
-  192-byte envelope allowance. This heuristic is deliberately conservative about
-  packet overhead but can overestimate savings on partial reads.
+* `confirmed_bytes` sums the largest explicit successful byte count per matched
+  file in each turn. It never adds overlapping ranges together. If any matched
+  file lacks a valid count, `unknown_volume_turns` increases and that turn
+  casts no vote. A read outside the proposed set earns zero credit.
+* `shadow` compares this conservative estimate with twice the packet size plus
+  a 192-byte allowance per copy. Older whole-file votes are excluded. Neither
+  the estimate nor a missing token receipt proves savings. Check
+  `missing_receipts` and `first_retained_hour` before comparing totals.
+* `trial_candidates / trial_observed` measures experimental eligibility among
+  observable probes. It includes prepared packets and cold starts in the
+  highest band. This choice is frozen before the reads and grants no access.
+  Compare ordinary operation, the selected packet (including abstentions)
+  and independently supplied evidence on the same tasks. Report incomplete
+  comparisons separately and check quality before claiming any savings.
 
 For each project, client and packet type, group verified input size relative to
 that cost at 1×, 2× and 4×. Below cost the decision is always `hold`. Each band

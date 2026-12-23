@@ -363,6 +363,11 @@ impl Reliability {
 pub(in crate::predict::learning) struct EvidencePolicy;
 
 impl EvidencePolicy {
+    // Offline experiment eligibility only. Never authorizes delivery.
+    pub(in crate::predict::learning) fn trial(choice: &str, band: usize) -> bool {
+        choice == "prepare" || (choice == "cold" && band == 3)
+    }
+
     // Charge a fixed envelope and a safety margin. Bytes are a proxy only.
     pub(in crate::predict::learning) fn cost(packet: i64) -> i64 {
         2 * (packet + 192)

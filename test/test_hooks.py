@@ -958,6 +958,10 @@ class Hooks(unittest.TestCase):
         read("off","bill.go",success=True)
         self.cli("predict","--context-on")
         observe("off",13)
+        self.cli("hook","codex","PostToolUse",payload=dict(session_id="short",cwd=str(self.cwd),
+            tool_name="Read",tool_input=dict(file_path=str(self.cwd/"bill.go"),limit=1),
+            tool_response=dict(success=True,bytes_read=5)))
+        observe("short",13)
         read("one","bill.go",success=True)
         observe("other",13)
         observe("one",15)
@@ -1082,13 +1086,27 @@ class Hooks(unittest.TestCase):
             emit("UserPromptSubmit",prompt="Inspect cargo storage rate")
             for path in reads:
                 emit("PostToolUse",tool_name="Read",tool_input=dict(file_path=str(self.cwd/path)),
-                     tool_response=dict(success=i!=4))
+                     tool_response=dict(success=i!=4,bytes_read=12 if i==0 else None))
             emit("Stop")
             emit("Stop")
         row=self.cli("predict","--stats")["turn_usage"]["codex"]["shadow_body"]
         self.assertEqual([row[k] for k in ("closed","observable_turns","matched_turns","matched_files","proposed_files")],
                          [5,3,2,3,6])
-        self.assertEqual(row["shadow"],dict(hold=dict(above_cost=0,below_cost=3)))
+        self.assertEqual(row["shadow"],dict(hold=dict(above_cost=0,below_cost=2)))
+        self.assertEqual(row["confirmed_bytes"],24)
+        self.assertEqual(row["unknown_volume_turns"],1)
+        self.assertEqual(row["missing_receipts"],5)
+        self.assertEqual(row["trial_observed"],3)
+        for i,fields in enumerate([dict(bytes_read=True),dict(bytesRead=999999),
+                                   dict(bytes_read=2,bytesRead=3),dict(bytes_read="2")],20):
+            emit("UserPromptSubmit",prompt="Inspect cargo storage rate")
+            emit("PostToolUse",tool_name="Read",tool_input=dict(file_path=str(self.cwd/"main.go")),
+                 tool_response=dict(success=True,**fields))
+            emit("Stop")
+        updated=self.cli("predict","--stats")["turn_usage"]["codex"]["shadow_body"]
+        self.assertEqual(updated["unknown_volume_turns"],5)
+        self.assertEqual(updated["confirmed_bytes"],24)
+        self.assertEqual(updated["shadow"],row["shadow"])
         self.assertEqual(row["matched_file_bytes"],sum(map(len,files.values()))+len(files["helper.go"]))
         with storage.store(self.home) as db:
             for body, in db.execute("select body from streams"):
@@ -1131,15 +1149,16 @@ class Hooks(unittest.TestCase):
                     raw,=db.execute("SELECT body FROM streams WHERE json_type(body,'$.evidence') IS NOT NULL").fetchone()
                     probe=json.loads(raw)["evidence"]
                     self.assertEqual(probe["choice"],expected)
+                    self.assertEqual(probe["trial"],expected=="prepare" or (expected=="cold" and probe["band"]==3))
                 for path in ("policy.go","units.go"):
                     full=str(self.cwd/path)
                     if ag:
-                        send("PostToolUse",toolCall=dict(name="read_file",args=dict(Path=full)),error="")
+                        send("PostToolUse",toolCall=dict(name="read_file",args=dict(Path=full)),error="",toolResult=dict(bytesRead=1200))
                     else:
-                        send("PostToolUse",tool_name="Read",tool_input=dict(file_path=full),tool_response=dict(success=True))
+                        send("PostToolUse",tool_name="Read",tool_input=dict(file_path=full),tool_response=dict(success=True,bytes_read=1200))
                 send("Stop")
                 with storage.store(self.home) as db:
-                    key=f"oracle{probe['band']}:shadow_outline:{host}"
+                    key=f"read{probe['band']}:shadow_outline:{host}"
                     project,hour=db.execute("SELECT project,max(hour) FROM delivery WHERE host=?",(key,)).fetchone()
                     self.assertIsNotNone(project)
                     db.executemany("INSERT OR REPLACE INTO delivery VALUES(?,?,?,?,?)",

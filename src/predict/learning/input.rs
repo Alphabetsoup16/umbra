@@ -727,6 +727,10 @@ fn record(
         if payload["shadow_managed"] == true {
             if payload["tool_ok"] == true {
                 e["tool_ok"] = json!(true);
+                if payload["signal"] == "inspect" {
+                    e["read_bytes"] = payload["read_bytes"].clone();
+                    e["partial"] = payload["partial"].clone();
+                }
             } else if let code @ ("missing" | "empty" | "text" | "other") = s(&payload["reply"]) {
                 e["reply"] = json!(code);
             }

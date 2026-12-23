@@ -622,6 +622,39 @@ impl Turn<'_> {
             {
                 if shadow && !self.multi() {
                     self.record_reply(&mut data, ok);
+                    if ok && signal == "inspect" && kind != "shell" {
+                        let reply = if ag {
+                            &p["toolResult"]
+                        } else {
+                            &p["tool_response"]
+                        };
+                        // Accept exactly one explicit count. Never inspect the reply text.
+                        if let (Some(value), None) | (None, Some(value)) =
+                            (reply.get("bytesRead"), reply.get("bytes_read"))
+                            && let Some(bytes @ 1..=16_777_216) = value.as_u64()
+                        {
+                            data["read_bytes"] = json!(bytes);
+                        }
+                        if args.as_object().is_some_and(|m| {
+                            m.keys().any(|k| {
+                                matches!(
+                                    k.to_ascii_lowercase().replace('_', "").as_str(),
+                                    "startline"
+                                        | "endline"
+                                        | "offset"
+                                        | "limit"
+                                        | "range"
+                                        | "lines"
+                                        | "start"
+                                        | "end"
+                                        | "linestart"
+                                        | "lineend"
+                                )
+                            })
+                        }) {
+                            data["partial"] = json!(true);
+                        }
+                    }
                 }
                 data["signal"] = json!(signal);
                 data["shell_read"] = json!(kind == "shell");
