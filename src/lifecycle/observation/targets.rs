@@ -139,6 +139,39 @@ pub(super) fn shell(line: &str, mut base: Option<PathBuf>) -> Option<ShellTarget
     {
         return None;
     }
+    // fd discovers names, never file contents. Only accept simple local
+    // searches, excluding command execution and alternate working directories.
+    let mut words = line.split_whitespace();
+    if matches!(
+        words.next()?,
+        "fd" | "fdfind"
+            | "/opt/homebrew/bin/fd"
+            | "/usr/bin/fdfind"
+            | "/usr/bin/fd"
+            | "/usr/local/bin/fd"
+    ) {
+        if !guarded_cd || line.contains([';', '|', '&', '>', '<', '\n', '\r', '$', '`', '~']) {
+            return None;
+        }
+        for arg in words {
+            let arg = arg.trim_matches(['\'', '"']);
+            if matches!(arg, "--help" | "--version" | "-h" | "-V")
+                || arg.contains('=')
+                || arg.starts_with('/')
+                || arg.split('/').any(|v| v == "..")
+                || arg.contains(['\'', '"'])
+                || (arg.contains('\\')
+                    && (arg.contains('/') || arg.replace(r"\.", "").contains('\\')))
+                || arg.starts_with("--exec")
+                || arg.starts_with("--base-directory")
+                || arg.starts_with("--search-path")
+                || (arg.starts_with('-') && !arg.starts_with("--") && arg.contains(['x', 'X']))
+            {
+                return None;
+            }
+        }
+        return Some(("search", base, None, None));
+    }
     if let Some((kind, file)) = literal_read(line, &base) {
         // An unguarded cd can fail while the read still succeeds elsewhere.
         if !guarded_cd {

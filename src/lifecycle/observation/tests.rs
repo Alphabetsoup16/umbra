@@ -385,6 +385,54 @@ fn named_turns_are_scored_before_tools_and_closed_outside_git() -> Result<()> {
     Ok(())
 }
 #[test]
+fn filename_search_never_implies_a_file_read() {
+    for line in [
+        "fd",
+        "fd -t f config src",
+        r"fd '\.rs' src",
+        "/usr/bin/fd name",
+        "fdfind --extension rs",
+        "fd --exclude target",
+        "fd -e py 'name.*'",
+        "/opt/homebrew/bin/fd test",
+        "cd repo && fd -H",
+    ] {
+        let (action, path, file, request) = shell(line, Some("/".into())).unwrap();
+        assert_eq!(action, "search", "{line}");
+        assert_eq!(
+            path,
+            Path::new(if line.starts_with("cd ") {
+                "/repo"
+            } else {
+                "/"
+            })
+        );
+        assert!(file.is_none() && request.is_none());
+    }
+    for line in [
+        "fdx file",
+        "fd --help",
+        "fd --version",
+        "fd --search-path=/tmp",
+        "fd -x=cat",
+        "fd -x cat",
+        "fd -HX cat",
+        "fd --exec-batch echo",
+        "fd '--exec' cat",
+        "fd a | cat",
+        "fd a; pwd",
+        "fd file /tmp",
+        "fd ..",
+        r"fd file \.\./outside",
+        "fd a > out",
+        "cd repo; fd",
+        "fd --base-directory=elsewhere",
+    ] {
+        assert!(shell(line, Some("/".into())).is_none(), "{line}");
+    }
+}
+
+#[test]
 fn literal_commands() {
     for (line, kind) in [
         ("ls -la /tmp", "inspect"),
