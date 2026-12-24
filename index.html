@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#091120">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Umbra · Local workflow prediction for Codex and Antigravity</title>
+<meta name="description" content="Umbra learns from your Git workflow, predicts a coding agent’s next step and checks the result locally. Try the interactive demo or install the Rust CLI on Apple Silicon.">
+<link rel="canonical" href="https://alphabetsoup16.github.io/umbra/">
+<link rel="icon" href="mark.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Umbra">
+<meta property="og:url" content="https://alphabetsoup16.github.io/umbra/">
+<meta property="og:title" content="Umbra · Give your agent intuition">
+<meta property="og:description" content="See how local workflow prediction works with OpenAI Codex and Google Antigravity. Play a five-step example in your browser.">
+<meta property="og:image" content="https://alphabetsoup16.github.io/umbra/social.png">
+<meta property="og:image:alt" content="Umbra · Give your agent intuition. Two paths cross an eclipse.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="style.css">
+<script defer src="demo.js"></script>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Umbra","url":"https://alphabetsoup16.github.io/umbra/","applicationCategory":"DeveloperApplication","operatingSystem":"macOS on Apple Silicon","description":"Local workflow prediction and Git history for coding agents.","license":"https://www.apache.org/licenses/LICENSE-2.0","downloadUrl":"https://github.com/Alphabetsoup16/umbra/releases/latest","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><a class="brand" href="./"><img src="mark.svg" alt="" width="38" height="38">Umbra</a>
+<nav aria-label="Main"><a href="#demo">Demo</a><a href="#install">Install</a><a href="https://github.com/Alphabetsoup16/umbra#readme">Docs</a><a class="repo" href="https://github.com/Alphabetsoup16/umbra">GitHub ↗</a></nav></header>
+<main id="main">
+<section class="hero">
+<div class="art"><img class="sky" src="orbit.svg" width="800" height="680" alt="" fetchpriority="high"></div>
+<div class="copy">
+<div class="eyebrow"><i></i> Local workflow prediction</div>
+<h1>Give your agent<br><em>intuition.</em></h1>
+<p>Umbra learns how you work in Git, predicts what your coding agent will do next and checks whether it was right. All on your Mac.</p>
+<div class="actions"><a class="primary" href="#demo"><svg width="15" height="16" viewBox="0 0 15 16" aria-hidden="true"><path fill="currentColor" d="M2 1v14l12-7Z"/></svg>Try the demo</a><a class="secondary" href="#install">Install Umbra <span>↓</span></a></div>
+<div class="compat">OpenAI Codex <b>·</b> Google Antigravity</div>
+</div></section>
+<section id="demo" aria-labelledby="demo-title">
+<div class="sectiontop"><h2 id="demo-title">See it in action</h2><small>Interactive demo &nbsp; / &nbsp; Sample data</small></div>
+<div class="panel">
+<div hidden class="bar" role="group" aria-label="Demo chapters"></div>
+<article>
+<div aria-live="polite" aria-atomic="true"><div id="chapter"></div><h3>A check fails. <em>What comes next?</em></h3>
+<p id="story">Umbra predicts the agent will inspect the caller. An inspection matches the prediction. An edit is a miss.</p>
+<div class="actions"><div id="choices" hidden role="group" aria-label="Choose the next action"><button id="read">Inspect ↗</button><button id="edit">Edit ↘</button></div><button id="branch" hidden></button><span id="note"></span></div>
+</div>
+<figure hidden><svg id="map" viewBox="0 0 640 378" role="img" aria-label="Workflow diagram"></svg></figure>
+</article>
+<div class="controls"><nav hidden aria-label="Playback"><button id="prev">← Back</button><button id="play">Play</button><button id="next">Next →</button></nav>
+<a href="https://github.com/Alphabetsoup16/umbra/blob/main/docs/demo.md">Read the walkthrough ↗</a></div>
+</div>
+</section>
+<section id="install" class="pair">
+<div><div class="eyebrow">Apple Silicon · macOS</div><h2>Start with one <br>prediction.</h2>
+<p>Install the Rust CLI with Homebrew, then run the sample. Your agent settings stay untouched.</p></div>
+<div><div class="terminal"><div class="row">Terminal<button id="copy" aria-live="polite" hidden>Copy commands</button></div><pre><code id="cmd">brew install alphabetsoup16/tap/umbra
+umbra demo</code></pre></div>
+<div class="links"><a href="https://github.com/Alphabetsoup16/umbra#install-with-homebrew">Homebrew setup ↗</a><a href="https://pypi.org/project/umbra-cli/">Install with pip ↗</a></div></div>
+</section>
+<section class="pair faq"><h2>Before you connect</h2>
+<div>
+<details open><summary>When do hints appear?</summary><p>Run <code>umbra setup</code> to preview connections. After you connect your client and enable managed mode in a trusted project, automatic hints appear only when a pattern qualifies. See progress with <code>umbra status</code>.</p></details>
+<details><summary>What stays on my Mac?</summary><p>Umbra learns locally. Source sharing is off by default. If you enable it, named files can reach your agent and its provider. <a href="https://github.com/Alphabetsoup16/umbra/blob/main/docs/privacy.md">Review privacy controls ↗</a></p></details>
+<details><summary>How can I check a prediction?</summary><p>Run <code>umbra predict --summary</code> to compare forecasts with observed actions. A match tells you what the agent did. Measuring time or tokens saved requires a separate comparison.</p></details>
+<details><summary>Can I trace an agent’s edits?</summary><p>After Umbra has recorded activity, run <code>umbra why</code> with a file path to find the turns that changed it. <a href="https://github.com/Alphabetsoup16/umbra/blob/main/docs/guide.md">Open the guide ↗</a></p></details>
+</div></section>
+</main>
+<footer><a class="brand" href="./"><img src="mark.svg" alt="" width="30" height="30">Umbra</a><a href="https://github.com/Alphabetsoup16/umbra/blob/main/LICENSE">Apache 2.0</a><a href="https://github.com/Alphabetsoup16/umbra/issues/new/choose">Feedback ↗</a></footer>
+</body></html>
