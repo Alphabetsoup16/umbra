@@ -136,6 +136,15 @@ with tempfile.TemporaryDirectory() as tmp:
             events=[]
             mod.observe_tool(events,"repo_evidence",dict(args,path=path),dict(args,path="other.py",excerpt="text"))
             assert len(events[0])==2
+        events=[]
+        mod.observe_tool(events,"repo_map",args,{"success":False,"error":"PRIVATE_TEXT"})
+        mod.observe_tool(events,"repo_symbol",args,{"is_error":True})
+        mod.observe_tool(events,"repo_map",args,{"success":True},status="blocked")
+        mod.observe_tool(events,"repo_map",args,{"exit_code":0})
+        assert [e[1:] for e in events]==[["tool_error"],["search",True]]
+        for i in range(15):
+            mod.observe_tool(events,"repo_evidence" if i%2==0 else "repo_map",args,{})
+        assert len(events)==16 and all(e[1]!="tool_error" for e in events)
         start("s","t",6,"Review compute in demo")
         for path in ("untracked.py","credentials.py","sensitive.env","../file.py"):
             entry={"repo":"demo","path":path}

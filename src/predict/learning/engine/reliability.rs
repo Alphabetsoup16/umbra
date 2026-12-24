@@ -86,7 +86,8 @@ const BUCKETS: usize = 6 * N;
 // Signal and task are alternatives, never a sparse Cartesian product.
 const TASK: usize = BUCKETS + 3 * Signal::NAMES.len();
 const CONF: usize = TASK + 3 * assist::GOALS.len();
-const CELLS: usize = CONF + 2 * 2 * 2 * 5;
+const DESTINATION: usize = CONF + 2 * 2 * 2 * 5;
+const CELLS: usize = DESTINATION + N;
 const _: () = assert!(CELLS <= u128::BITS as usize);
 #[derive(Clone, Copy)]
 pub(super) struct Contest {
@@ -137,6 +138,13 @@ impl Pair {
             last,
             contest: Contest::new(history, learned, last),
         }
+    }
+    // Pool only proposals to leave a repeat for the same destination.
+    // Never mix "both switched" or history-led disagreements into this vote.
+    fn departure(self) -> Option<usize> {
+        self.contest
+            .filter(|c| c.history == self.last)
+            .map(|c| c.workflow)
     }
     fn confidence(&self, i: usize) -> usize {
         let p = self.p[i];
@@ -227,6 +235,10 @@ impl Router {
                 self.learn(key, c, label, seen);
             }
         }
+        if let Some(dest) = pair.departure() {
+            // A switch to the wrong destination also spends the session vote.
+            self.vote(DESTINATION + dest, dest == label, seen);
+        }
         for i in 0..2 {
             self.vote(pair.confidence(i), models::top(&pair.p[i]) == label, seen);
         }
@@ -254,6 +266,18 @@ impl Router {
             }
         }
         (0, 3)
+    }
+    // Challenger only. Never override a supported contextual choice.
+    fn specialist(&self, pair: Pair, d: &Decision) -> Option<usize> {
+        let dest = pair.departure()?;
+        if d.source != 3 {
+            return None;
+        }
+        let [miss, hit] = self.recent[DESTINATION + dest - BUCKETS].counts();
+        let n = miss + hit;
+        // Lower bound of a two-standard-error score interval above break-even.
+        let margin = 3. * hit as f64 - 2. * n as f64;
+        (n >= MIN_SUPPORT && margin > 2. * (2. * n as f64).sqrt()).then_some(dest)
     }
     fn decide(&self, pair: Pair, ctx: Context) -> Decision {
         let (expert, source) = self.select(pair, ctx);
@@ -305,6 +329,9 @@ pub(super) struct Reliability {
     sources: [usize; 4],
     wins: usize,
     losses: usize,
+    specialist: Grade,
+    opportunities: usize,
+    overrides: usize,
     selective: Policy,
     raw: Policy,
     prepare: Policy,
@@ -314,6 +341,18 @@ impl Reliability {
     pub(super) fn score(&mut self, r: &Router, pair: Pair, ctx: Context, label: usize) {
         let d = r.decide(pair, ctx);
         let base = usize::from(pair.contest.is_some_and(|c| r.use_workflow(c.bucket)));
+        let override_pick = r.specialist(pair, &d);
+        self.opportunities += usize::from(pair.departure().is_some() && d.source == 3);
+        self.overrides += usize::from(override_pick.is_some());
+        self.specialist.add(
+            if override_pick.is_some() {
+                pair.p[1]
+            } else {
+                d.p
+            },
+            pair.last,
+            label,
+        );
         let hit = d.pick == label;
         let old = models::top(&pair.p[base]) == label;
         self.wins += usize::from(hit && !old);
@@ -350,6 +389,8 @@ impl Reliability {
         "wins":self.wins,"losses":self.losses,
         "history":history.report(self.n),"learned":learned.report(self.n),
         "operation":base.report(self.n),"context":context.report(self.n),
+        "specialist":{"eligible":self.opportunities,"overrides":self.overrides,
+            "grade":self.specialist.report(self.n)},
         "raw":self.raw.report(self.n),"calibrated":self.selective.report(self.n),
         "shadow":{"silent":self.n-self.prepare.issued-self.suggest.issued,
         "prepare":self.prepare.report(self.n),"suggest":self.suggest.report(self.n),
@@ -467,6 +508,37 @@ mod tests {
         for _ in 0..count {
             r.update(p, c, y, &mut 0);
         }
+    }
+
+    #[test]
+    fn specialist_needs_independent_precise_switches_and_preserves_control() {
+        let mut r = Router::default();
+        let ctx = Context::default();
+        let offer = |last: usize| {
+            let mut h = [0.; N];
+            h[last] = 1.;
+            Pair::new(h, [0., 1., 0., 0., 0.], last)
+        };
+        let p = offer(0);
+        let mut seen = 0;
+        for _ in 0..100 {
+            r.update(p, ctx, 1, &mut seen);
+        }
+        assert_eq!(r.specialist(p, &r.decide(p, ctx)), None);
+        teach(&mut r, offer(2), ctx, 1, MIN_SUPPORT - 1);
+        let decision = r.decide(p, ctx);
+        assert_eq!(decision.pick, 0);
+        assert_eq!(r.specialist(p, &decision), Some(1));
+        let mut scores = Reliability::default();
+        scores.score(&r, p, ctx, 1);
+        let report = scores.report();
+        assert_eq!(report["specialist"]["grade"]["hits"], 1);
+        assert_eq!(report["context"]["hits"], 0);
+        assert_eq!(report["shadow"]["delivered"], 0);
+        teach(&mut r, offer(3), ctx, 2, 4);
+        assert_eq!(r.specialist(p, &decision), None);
+        teach(&mut r, p, ctx, 0, 32);
+        assert_eq!(r.specialist(p, &r.decide(p, ctx)), None);
     }
 
     #[test]

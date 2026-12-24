@@ -193,6 +193,7 @@ fn scored_pairs_are_not_trained_twice() -> Result<()> {
     let mut next = json!({"recent":["inspect","edit"]});
     f.adapt(&state, &mut next, "debug", "", &mut scores)?;
     assert!(scores["ensemble_v1"].is_array());
+    assert_eq!(scores["routing_v1"], json!([[true, true], [true, true]]));
     assert!(scores.get("training").is_none());
     assert_eq!(Engine::load(&f)?.unwrap().history.len(), 1);
     Ok(())
@@ -711,6 +712,30 @@ fn timing_learns_delayed_outcome_effect_without_changing_baseline() {
             < before["switch_brier"].as_f64().unwrap()
     );
     assert_eq!(control["timing"]["coverage"]["failure"], 0);
+}
+
+#[test]
+fn run_vote_requires_comparable_prior_evidence() {
+    let mut m = Engine::default();
+    let x = sample("inspect");
+    let repeat = point(x.action());
+    let next = sample("edit").action();
+    for _ in 0..8 {
+        for other in [
+            Features::encode(&json!(["inspect", "inspect"]), "codex", "debug", "").unwrap(),
+            Features::encode(&json!(["inspect"]), "antigravity", "debug", "").unwrap(),
+            Features::encode(&json!(["inspect"]), "codex", "debug", "failed").unwrap(),
+        ] {
+            m.train(other, next);
+        }
+    }
+    m.train(x, next);
+    m.train(x, next);
+    assert_eq!(m.challengers(x, repeat, x.action()), [x.action(); 2]);
+    m.train(x, next);
+    assert_eq!(m.challengers(x, repeat, x.action()), [x.action(), next]);
+    m.train(x, x.action());
+    assert_eq!(m.challengers(x, repeat, x.action()), [x.action(); 2]);
 }
 
 #[test]

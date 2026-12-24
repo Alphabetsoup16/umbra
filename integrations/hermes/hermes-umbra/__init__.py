@@ -18,11 +18,25 @@ _ENV = {"HOME": str(_HOME), "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/
         "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
 
 
-def observe_tool(events, name, args=None, result=None):
+def observe_tool(events, name, args=None, result=None, *, status=None):
     # Coalesce bursts and piggyback on Stop instead of starting a CLI per read.
     label = {"umbra_search":"search", "repo_map":"search", "repo_symbol":"search",
              "repo_evidence":"inspect", "umbra_why":"inspect", "verify_patch":"attempt"}.get(name)
-    if label and len(events)<16:
+    if label and len(events)<=16:
+        data=result if isinstance(result,dict) else {}
+        states=(status,data.get("status"))
+        if any(state in ("blocked","denied","canceled","cancelled") for state in states):
+            return
+        code=data.get("exit_code")
+        failed=("failed" in states or data.get("success") is False or data.get("is_error") is True
+                or data.get("isError") is True or (type(code) is int and code!=0))
+        if failed:
+            # Only a category crosses the boundary, never the failing operand or reason.
+            if len(events)<16 and (not events or events[-1][1]!="tool_error"):
+                events.append([int(time.time()),"tool_error"])
+            return
+        if data.get("error"):
+            return
         item=[int(time.time()),label]
         # Only a successful read with a matching explicit path is evidence.
         if isinstance(args,dict) and isinstance(result,dict) and args.get("repo")==result.get("repo"):
@@ -37,7 +51,18 @@ def observe_tool(events, name, args=None, result=None):
                     and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,159}",path)
                     and all(part and not part.startswith(".") for part in path.split("/"))):
                 item.append(path)
-        if not events or item!=events[-1]:
+        if len(item)==2 and ("success" in states or data.get("success") is True or (type(code) is int and code==0)):
+            item.append(True)
+        # Keep the original operation budget and coalescing. Markers are expendable.
+        previous=next((e for e in reversed(events) if e[1]!="tool_error"),None)
+        if previous and previous[:2]==item[:2] and (len(previous)<3 or previous[2] is True) and (len(item)<3 or item[2] is True):
+            return
+        if item!=previous:
+            if len(events)==16:
+                marker=next((i for i,e in enumerate(events) if e[1]=="tool_error"),None)
+                if marker is None:
+                    return
+                events.pop(marker)
             events.append(item)
 
 
@@ -247,8 +272,6 @@ def register(ctx):
             return {"context":hint}
 
     def observe(tool_name,session_id,task_id,turn_id,**kwargs):
-        if kwargs.get("status") in ("blocked","failed","canceled","cancelled"):
-            return
         args=kwargs.get("args")
         result=kwargs.get("result")
         if isinstance(result,str):
@@ -258,13 +281,11 @@ def register(ctx):
                 result=json.loads(result)
             except (ValueError,RecursionError):
                 return
-        if isinstance(result,dict) and (result.get("error") or result.get("success") is False):
-            return
         aliases=[d["repo"] for d in (args,result) if isinstance(d,dict) and "repo" in d]
         with lock:
             item=active.get((session_id,task_id,turn_id))
             if item and aliases and all(alias==item[0] for alias in aliases):
-                observe_tool(item[1],tool_name,args,result)
+                observe_tool(item[1],tool_name,args,result,status=kwargs.get("status"))
 
     def finish(session_id,task_id,turn_id,**kwargs):
         with lock:

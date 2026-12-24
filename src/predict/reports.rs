@@ -148,6 +148,52 @@ fn stats(db: &Connection, project: &[u8], at: i64) -> Result<V> {
     }
     Ok(result)
 }
+// Both dashboard and project reports use the same paired denominator.
+// Older rows can compare experts, but never invent a missing shadow vote.
+fn comparisons(row: &mut V, scores: &V) {
+    let [votes, correct, changed, switched, _] = list(&scores["ensemble_v1"]) else {
+        return;
+    };
+    use crate::predict::learning::engine::NAMES;
+    if list(votes).len() != NAMES.len()
+        || !list(votes)
+            .iter()
+            .chain([correct, changed, switched])
+            .all(V::is_boolean)
+    {
+        return;
+    }
+    let pair = |row: &mut V, name: &str, hit: &V, change: &V| {
+        let m = &mut row[name];
+        inc(m, "graded");
+        add(m, "hits", n(hit));
+        add(m, "wins", n(hit) * (1 - n(correct)));
+        add(m, "losses", n(correct) * (1 - n(hit)));
+        add(m, "changes", n(changed));
+        add(m, "exact_changes", n(changed) * n(hit));
+        add(m, "detected", n(changed) * n(change));
+        add(m, "false_alarms", (1 - n(changed)) * n(change));
+    };
+    pair(row, "selected", correct, switched);
+    for (name, hit) in NAMES.iter().zip(list(votes)) {
+        if hit != correct {
+            inc(
+                &mut row["experts"][*name],
+                if hit == true { "wins" } else { "losses" },
+            );
+        }
+    }
+    let routing = list(&scores["routing_v1"]);
+    if routing.len() == 2
+        && routing
+            .iter()
+            .all(|p| list(p).len() == 2 && list(p).iter().all(V::is_boolean))
+    {
+        for (name, p) in ["vote", "run"].into_iter().zip(routing) {
+            pair(row, name, &p[0], &p[1]);
+        }
+    }
+}
 fn observed(result: &mut V, host: &str, action: &str, exposed: bool, scores: &V) {
     inc(&mut result["hosts"], host);
     inc(&mut result["actions"], action);
@@ -402,6 +448,9 @@ fn collect(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<(V, V
         let mut scores: V = serde_json::from_str(&raw)?;
         if view == "--stats" {
             observed(&mut out, &host, &action, exposed, &scores);
+            if !exposed && scores["ensemble_v1"].is_array() {
+                comparisons(&mut out["routing"][&host], &scores);
+            }
         }
         let mut e = scores.get_mut("v3").map(V::take).unwrap_or_default();
         let c = &mut collection[if host.is_empty() { "unknown" } else { &host }];

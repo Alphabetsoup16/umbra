@@ -589,6 +589,31 @@ fn weekly_evidence_is_scoped_bounded_and_separate_from_forecasts() -> Result<()>
 }
 
 #[test]
+fn shadow_pairs_exclude_legacy_and_invalid_challengers() {
+    let mut row = json!({});
+    let mut scores =
+        json!({"ensemble_v1":[[true,false,true,false,false,true],false,true,false,[false,true]]});
+    super::comparisons(&mut row, &scores);
+    assert!(row.get("vote").is_none());
+    scores["routing_v1"] = json!([[true, true], [false, "invalid"]]);
+    super::comparisons(&mut row, &scores);
+    assert!(row.get("vote").is_none());
+    scores["routing_v1"] = json!([[true, true], [false, false]]);
+    super::comparisons(&mut row, &scores);
+    scores["ensemble_v1"][1] = json!(true);
+    scores["ensemble_v1"][2] = json!(false);
+    scores["routing_v1"] = json!([[false, true], [true, false]]);
+    super::comparisons(&mut row, &scores);
+    assert_eq!(
+        row["vote"],
+        json!({"graded":2,"hits":1,"wins":1,"losses":1,"changes":1,"exact_changes":1,"detected":1,"false_alarms":1})
+    );
+    assert_eq!(row["run"]["false_alarms"], 0);
+    assert_eq!(row["selected"]["graded"], 4);
+    assert_eq!(row["experts"]["neural"]["wins"], 3);
+}
+
+#[test]
 fn delivery_requires_ordered_evidence_in_one_stream() -> Result<()> {
     for (session, scope, reset, linked, time, matched) in [
         ("a", "rev", false, false, 11, true),

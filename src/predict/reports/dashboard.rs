@@ -91,6 +91,7 @@ fn score(row: &mut V, host: &str, scores: &V) {
     observed(&mut stats, host, "", false, &input);
     let trial = &stats["adaptive"][host];
     if !trial.is_null() {
+        comparisons(&mut row["routing"], scores);
         inc(row, "graded");
         for name in ["changes", "change_hits"] {
             add(row, name, n(&trial[name]))

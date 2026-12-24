@@ -144,6 +144,37 @@ impl Engine {
         let sum: f32 = p.iter().sum();
         p.map(|n| n / sum)
     }
+    // A hard vote gives categorical and probabilistic experts equal scale.
+    // The second challenger changes that choice only when recent, comparable
+    // runs support one destination over all other outcomes combined.
+    fn challengers(&self, x: Features, support: Distribution, pick: usize) -> [usize; 2] {
+        if self.history.is_empty() {
+            return [pick; 2];
+        }
+        let best = top(&support);
+        let vote = if support[best] == support[pick] {
+            pick
+        } else {
+            best
+        };
+        let mut counts = [0usize; N];
+        for (past, next) in &self.history {
+            if past.action() == x.action()
+                && past.run_index() == x.run_index()
+                && past.0[4] == x.0[4]
+                && past.0[6] == x.0[6]
+            {
+                counts[*next] += 1;
+            }
+        }
+        // A two-observation prior on the vote dampens rare transitions.
+        let total = counts.iter().sum::<usize>();
+        let route = counts
+            .iter()
+            .position(|n| 2 * n > total + 2)
+            .unwrap_or(vote);
+        [vote, route]
+    }
     fn issue(&self, x: Features, base: [usize; 3], t: i64) -> V {
         let l = self.linear.predict(x);
         let m = self.network.predict(x);
@@ -156,21 +187,22 @@ impl Engine {
             std::array::from_fn(|i| m[i]),
         ];
         let mut mix = [0.; N];
-        for (p, loss) in experts.iter().zip(self.loss) {
-            // Discounted mistakes, with a small floor so a specialist can recover.
+        let votes = experts.map(|p| top(&p));
+        let mut support = [0.; N];
+        for ((p, loss), vote) in experts.iter().zip(self.loss).zip(votes) {
             let weight = 0.01 + (-0.55 * loss).exp();
+            support[vote] += weight;
             for (v, score) in mix.iter_mut().zip(p) {
                 *v += score * weight
             }
         }
-        let votes = experts.map(|p| top(&p));
         // Seed the first trial with the workflow prior, before repetition has evidence.
         let pick = if self.history.is_empty() {
             base[0]
         } else {
             top(&mix)
         };
-        json!({"v":VERSION,"at":t,"x":x.0,"votes":votes,"pick":pick,"switch":[l[N]>0.5,m[N]>0.5]})
+        json!({"v":VERSION,"at":t,"x":x.0,"votes":votes,"pick":pick,"shadow":self.challengers(x,support,pick),"switch":[l[N]>0.5,m[N]>0.5]})
     }
     fn settle(&mut self, trial: &V, target: usize, t: i64) -> Option<V> {
         if trial["v"] != VERSION || !age(t, &trial["at"], NEXT.2) {
@@ -240,6 +272,15 @@ impl Frame<'_> {
         };
         if let Some(settled) = engine.settle(old, x.action(), self.t) {
             engine.save(self)?;
+            // Grade frozen choices only. Never recompute after training.
+            if let [a, b] = arr(&old["shadow"])
+                && let Some(last) = old["x"][1].as_u64().and_then(|v| v.checked_sub(1))
+                && [a, b]
+                    .iter()
+                    .all(|v| v.as_u64().is_some_and(|i| i < N as u64))
+            {
+                scores["routing_v1"] = json!([a, b].map(|v| [v == x.action(), v != last]));
+            }
             scores["ensemble_v1"] = settled;
         } else if pending["v"] == VERSION {
             if !age(self.t, &pending["at"], LEARN_SECONDS) {

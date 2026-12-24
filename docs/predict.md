@@ -94,6 +94,14 @@ During training, replay records the two choices **before** intervening operation
 
 Read `sequence_replay.alignment.routing` for session votes and qualifying cases. Each client's `alignment.routing` reports disagreements, available wins (workflow alone was correct), overrides and their wins and losses relative to history. An override can leave both predictors wrong. Routed hits equal history hits plus wins minus losses. Compare change hits and false alarms separately before judging usefulness.
 
+#### Comparing routing choices
+
+The `routing` section of `umbra predict --stats --json` compares the selected
+forecast with two alternatives. `vote` counts each expert’s top choice with
+its reliability weight. `run` also checks similar recent repetitions.
+Only choices recorded before the outcome can score. Older records may
+support fewer comparisons. Neither alternative changes live hints.
+
 #### When to stay silent
 
 Look under `sequence_replay.by_host.<host>.alignment.reliability` in `umbra predict --replay --json`. This comparison runs automatically in memory during reports. It never fetches files, sends a prompt, alters live hint settings or trains the installed model.
@@ -103,7 +111,12 @@ Look under `sequence_replay.by_host.<host>.alignment.reliability` in `umbra pred
 | `next` | Next operation within 30 seconds | Existing compact GRU with project and task adjustments |
 | `third` | Third operation within five minutes | Workflow model described above |
 
-Both use the same session-disjoint split and separate reliability counts. The compact model covers four actions. It preserves the history estimate for a check and divides the remaining probability among the four. A check interrupts the compact model. The next history-only forecast counts in comparisons as `history_only`, earns no votes and cannot trigger a simulated intervention.
+The `specialist` comparison tests whether a specific change of direction
+has enough support to replace a fallback prediction. It cannot displace
+a supported contextual decision. Compare its exact change hits and false
+alarms against `context` on the same events. It runs only in replay.
+
+Both horizons use the same session-disjoint split and separate reliability counts. The compact model covers four actions. It preserves the history estimate for a check and divides the remaining probability among the four. A check interrupts the compact model. The next history-only forecast counts in comparisons as `history_only`, earns no votes and cannot trigger a simulated intervention.
 
 1. **Freeze the choices.** The two forecasts use only evidence available at issue time. Incomplete or interrupted windows earn no credit.
 2. **Resolve disagreements.** Start with the observed signal, then try the task and finally the operation rule. The signal can identify failure, retry, recovery, a tool result or novelty within the last eight confirmed file targets. Unsupported cases fall back to history. The signal and task rules share evidence by disagreement type across the project. A supported rule may favor either expert.

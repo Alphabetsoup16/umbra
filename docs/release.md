@@ -16,7 +16,7 @@ When upgrading, verify the documented commands, installation paths and existing 
 
 ### Comparing separate histories
 
-When maintaining a downstream checkout, set `UMBRA_RELEASE_PEER` to its root during source packaging. The exporter compares both committed trees before writing an archive. New, removed or edited differences block export. Review each difference locally and keep approved fingerprints one per line in the peer checkout’s private `.git/umbra-overlay` file. Never bulk-approve the output. Identical files need no entries. The package always comes from the release checkout. Single-checkout builds need no peer.
+Build the CLI and every distribution from this repository alone. The exporter checks the committed file list, model weights and adapter digests. It rejects the retired `UMBRA_RELEASE_PEER` setting. Review a candidate here with its tests and attribution before changing any digest. Never overlay files from an experiment during packaging.
 
 ## Before inviting anyone
 

@@ -28,15 +28,11 @@ class Verification(unittest.TestCase):
         with self.assertRaises(ValueError):
             bench.budget(dict(run,stress={}))
 
-    def test_overlay_requires_exact_review(self):
-        public={b"core":b"one",b"extension":b"stub"}
-        peer={**public,b"extension":b"model"}
-        approved={r.hashlib.sha256(b"extension\0stub\0model").hexdigest()}
-        r.check_overlay(public,peer,approved)
-        r.check_overlay(public,public,approved)
-        for drift in ({**peer,b"extension":b"new"},{**peer,b"private":b"new"},{b"core":b"one"}):
-            with patch("sys.stderr"),self.assertRaises(SystemExit):
-                r.check_overlay(public,drift,approved)
+    def test_retired_peer_is_rejected_before_reading_any_tree(self):
+        with patch.dict(os.environ, {"UMBRA_RELEASE_PEER": "unexpected"}), patch.object(r, "git") as git:
+            with self.assertRaisesRegex(SystemExit, "Retired peer"):
+                r.build()
+            git.assert_not_called()
 
     def test_candidate_required(self):
         for value in ("","relative"):

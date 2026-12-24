@@ -95,42 +95,13 @@ def version(files):
     return v
 
 
-def inventory(root):
-    # Compare committed modes and object IDs only. Never copy peer files.
-    raw = subprocess.check_output(["git", "--no-replace-objects", "ls-tree", "-rz", "HEAD"],
-                                  cwd=root, env={k:v for k,v in os.environ.items() if not k.startswith("GIT_")})
-    return dict(entry.split(b"\t",1)[::-1] for entry in raw.split(b"\0") if entry)
-
-
-def check_overlay(public, peer, approved):
-    # A delta disappearing is safe. New or edited differences need review.
-    differences = {name for name in public.keys() | peer.keys() if public.get(name) != peer.get(name)}
-    def signature(name):
-        return hashlib.sha256(b"\0".join((name,public.get(name,b""),peer.get(name,b"")))).hexdigest()
-    changed = sorted(name for name in differences if signature(name) not in approved)
-    if changed:
-        for name in changed:
-            print(signature(name), repr(name) if name in public else "(peer-only)",file=sys.stderr)
-        raise SystemExit(f"Review {len(changed)} unapproved tree differences")
-
-
-def check_peer(public):
-    peer = os.environ.get("UMBRA_RELEASE_PEER")
-    if peer:
-        root = Path(peer).resolve(strict=True)
-        if root == ROOT or not (root/".git").exists():
-            raise SystemExit("Expected a separate peer checkout")
-        approved = (root/".git/umbra-overlay")
-        check_overlay(public, inventory(root),
-                      set(approved.read_text().split()) if approved.is_file() else set())
-
-
 def build():
+    if os.environ.get("UMBRA_RELEASE_PEER"):
+        raise SystemExit("Retired peer export. Build only from the reviewed production commit.")
     tree = git("rev-parse", "--verify", "HEAD^{tree}").strip().decode()
     output = io.BytesIO()
     records = {}
     entries = git("ls-tree", "-rz", tree).rstrip(b"\0").split(b"\0")
-    check_peer(dict(entry.split(b"\t",1)[::-1] for entry in entries))
     for record in entries:
         info, raw = record.split(b"\t", 1)
         mode, kind, blob = info.decode().split()
