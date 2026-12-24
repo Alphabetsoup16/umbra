@@ -1,16 +1,16 @@
 ![Umbra — Give your agent intuition.](docs/umbra.svg)
 
-# Personalized prediction for coding agents
+# Umbra · Local workflow prediction for coding agents
 
-When a test fails, will your agent inspect a caller, edit the code or run another check? Umbra learns from the steps it can observe in your Git projects, predicts what comes next and checks its forecast against what happens.
+Umbra is a Rust CLI that learns how you work in Git with **OpenAI Codex** and **Google Antigravity**. It predicts the next step, checks what actually happened and keeps a local history you can inspect.
 
-**[Latest release](https://github.com/Alphabetsoup16/umbra/releases/latest) · Apple Silicon macOS · Apache 2.0**
+When a test fails, do you usually open the caller or edit the implementation? Run `umbra demo` to see a prediction match. Try `umbra demo --edit` to see the same prediction miss. Both examples use sample data.
 
-**Start using Umbra today.** [Find a symbol](#locate-a-symbol-without-connecting-an-agent) immediately. For personalized hints, [connect your agent](#connect-your-agent) and choose managed mode in each trusted project. Once a pattern qualifies, Umbra offers hints automatically. You can check progress at any time with `umbra status`.
+**[Install on Apple Silicon](#try-it) · [Play the demo](https://alphabetsoup16.github.io/umbra/#demo) · [Latest release](https://github.com/Alphabetsoup16/umbra/releases/latest) · Apache 2.0**
 
-**New in 6.0.1** · Umbra now counts simple `fd` and `fdfind` searches as searches. Matching a filename never counts as reading its contents.
-
-**In 6.0.0** · Shadow evaluation now distinguishes file overlap from measured read volume. Run `umbra predict --summary` to see observed tool counts, how often those reads overlapped with proposed context and whether the client reported token usage. [Adaptive routing](docs/predict.md#turn-accounting-and-adaptive-routing) learns locally in shadow. It never attaches discovered files. Existing source sharing still requires an explicit file list and project consent.
+- **Explore a repository now.** [Find a symbol](#locate-a-symbol-without-connecting-an-agent) without connecting an agent.
+- **Learn from your work.** [Connect your agent](#connect-your-agent) and choose managed mode in a trusted project. Umbra offers automatic hints once a pattern qualifies. Check progress with `umbra status`.
+- **Check the evidence.** Run `umbra predict --summary` to compare observed reads with proposed context. Overlap alone doesn’t prove savings. [Adaptive routing](docs/predict.md#turn-accounting-and-adaptive-routing) stays in shadow. Sharing source requires explicit project consent and named files.
 
 [Public roadmap](ROADMAP.md) · [First-week feedback](https://github.com/Alphabetsoup16/umbra/issues/new?template=feedback.yml)
 
