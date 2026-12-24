@@ -53,7 +53,7 @@ h3{font-size:clamp(32px,3.4vw,48px);margin:17px 0}
 #choices{gap:12px}
 #read{border-color:var(--mint)}
 #note{font:14px var(--mono);color:var(--slate)}
-figure{margin:0}
+figure{margin:0;container-type:inline-size}
 #map{display:block;width:100%;overflow:visible}
 #map text{font:500 16px var(--mono);fill:var(--paper)}
 #map .hint{fill:var(--slate);font-size:13px;letter-spacing:1px}
@@ -99,11 +99,26 @@ header{height:72px}nav{gap:16px;font-size:14px}.repo{padding:7px 11px}
 .bar button span{display:none}.bar button{text-align:center}
 .controls{align-items:center}.controls nav{width:100%;justify-content:space-between;gap:4px}
 button{padding:10px 12px}#play{min-width:80px}#story{font-size:16px}figure{margin:15px 0 0}
-#map text{font-size:19px}#map .hint{font-size:15px}
+
 footer,.links{font-size:13px;gap:14px;flex-wrap:wrap}.row,pre{padding:14px}pre{font-size:14px}
 }
 @media(max-width:410px){
 header nav{gap:11px;font-size:13px}.repo{padding:6px;border:none}
 .primary,.secondary{font-size:14px;padding:0 10px}
 .controls button{font-size:12px;padding:10px 8px}#play{min-width:68px}
+}
+
+@container (max-width:550px){
+ #map text{font-size:21px}
+ #map .hint{font-size:18px}
+}
+@container (max-width:410px){
+ #map text{font-size:27px}
+ #map .hint{font-size:23px;letter-spacing:0}
+}
+@media(max-width:740px){
+ .bar button,.controls button,#choices button,#branch{min-height:44px}
+ .sectiontop{gap:8px;margin-bottom:18px}
+ article{padding:12px 0}
+ .controls{padding-top:16px}
 }
