@@ -8,7 +8,9 @@ When a test fails, will your agent inspect a caller, edit the code or run anothe
 
 **Start using Umbra today.** [Find a symbol](#locate-a-symbol-without-connecting-an-agent) immediately. For personalized hints, [connect your agent](#connect-your-agent) and choose managed mode in each trusted project. Once a pattern qualifies, Umbra offers hints automatically. You can check progress at any time with `umbra status`.
 
-**New in 6.0.0** · Shadow evaluation now distinguishes file overlap from measured read volume. Run `umbra predict --summary` to see observed tool counts, how often those reads overlapped with proposed context and whether the client reported token usage. [Adaptive routing](docs/predict.md#turn-accounting-and-adaptive-routing) learns locally in shadow. It never attaches discovered files. Existing source sharing still requires an explicit file list and project consent.
+**New in 6.0.1** · Umbra now counts simple `fd` and `fdfind` searches as searches. Matching a filename never counts as reading its contents.
+
+**In 6.0.0** · Shadow evaluation now distinguishes file overlap from measured read volume. Run `umbra predict --summary` to see observed tool counts, how often those reads overlapped with proposed context and whether the client reported token usage. [Adaptive routing](docs/predict.md#turn-accounting-and-adaptive-routing) learns locally in shadow. It never attaches discovered files. Existing source sharing still requires an explicit file list and project consent.
 
 [Public roadmap](ROADMAP.md) · [First-week feedback](https://github.com/Alphabetsoup16/umbra/issues/new?template=feedback.yml)
 
