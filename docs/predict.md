@@ -595,14 +595,63 @@ Clients may omit these fields. Missing receipts count toward closed turns only.
 Token totals cover measured turns. Generic usage, text, paths and replies are not
 read for costs. Hourly aggregates share the existing 168-hour retention and forget path.
 
-With the existing source grant, the shadow selector verifies the complete tracked
-dependency set against the index and HEAD, then projects a call outline for explicit
-structure questions or function bodies for other tasks. Uncertain dependencies,
-unsafe content, dirty inputs or excessive size cause abstention. Recent reads only
-estimate reuse. The verification input is bounded to 16 KiB and three files.
-Both projected evidence and the separate live source route stay within 1,536 bytes.
-`collection.<host>.adaptive_shadow` compares projected bytes with the same missing
-functions in full. It excludes preparation, agent reasoning and follow-up reads.
+### Graded context in shadow
+
+For eligible managed Codex and Antigravity requests with source permission,
+one bounded scan builds a candidate from Go, Rust or TypeScript. There is
+no persistent graph, extra model or background index. The shadow route
+sends no excerpts or test suggestions.
+
+1. **Find the entry point.** Request words identify candidates. Resolve up to
+   eight functions over two call edges. Reject ambiguous bindings, unknown
+   inputs and unsupported calls. A lexical match alone is insufficient.
+2. **Verify the files.** Compare the tracked working bytes, index and HEAD.
+   The 16 KiB verification budget covers up to three production files and
+   optionally one test. A test that breaks a tie must also pass verification.
+   An unrelated dirty test cannot displace a valid production choice.
+3. **Check recent reads.** Within the same session and revision, a successful
+   read can count for up to 120 seconds. A later partial read invalidates it.
+   When supplied, the byte count must match. This estimates reuse. It cannot
+   prove that a model still has a file in context.
+4. **Spend at most 1,536 bytes.** Explicit structural questions favor call
+   edges. Otherwise keep whole bodies when they fit. Under pressure, reserve
+   room for every signature and retain the entry body first, then helpers
+   matching the request, then nearer helpers. Mark missing bodies explicitly.
+   Abstain if even the entry and required outlines cannot fit.
+5. **Look for a test.** A same-package Go test or directly imported Rust or
+   TypeScript test can suggest an affected file. This is a heuristic. It
+   cannot prove coverage, grant test trust, start a check or replace a suite.
+
+In `umbra predict --stats --json`, `collection.<host>.adaptive_shadow`
+counts bodies, outlines, graded packets and reuse candidates. `test_leads`
+counts overlapping proposals with a test lead. Only the presence of a lead
+is recorded, never its name. Projected bytes compare the same missing
+functions with and without compression. Count actual costs separately.
+
+### Paired repair pilot
+
+Six synthetic three-file integer repairs per client, two each in Go, Rust
+and TypeScript. Each pair used the same question and files in separate
+checkouts. Order alternated. The test harness appended the native selector's
+excerpts to the treatment prompt. The ordinary arm used client tools alone.
+Three packets contained full definitions and three omitted an oversized helper.
+The harness verified the expected edit across inputs 0–200 locally and required
+the old and new integers and a corrected sample output. All 24 replies matched.
+
+| Client | Tool attempts | Total tokens | Uncached tokens |
+| --- | ---: | ---: | ---: |
+| Codex | 12 → 3 | 224,837 → 112,811 | 24,400 → 20,697 |
+| Antigravity | 33 → 25 | 268,608 → 252,246 | 130,297 → 130,108 |
+
+Totals include output. Uncached totals exclude reported cache reads.
+Antigravity completed 18 file reads in each arm. Failed reads fell from
+15 to 7. Four of six Antigravity pairs and two Codex pairs used more
+uncached tokens. Codex saved 3,111 uncached tokens on the three complete
+packets and 592 on the three mixed ones. These are single runs on small
+tasks, with variable cache state. They measure prompt supplementation,
+not live hook delivery or a win over the previous selector. Test targeting
+and cross-turn reuse need independent validation. Neither client qualifies
+for automatic delivery from this pilot.
 
 ### How to read the 5.0 shadow comparison
 
