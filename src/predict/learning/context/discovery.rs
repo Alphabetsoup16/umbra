@@ -128,6 +128,7 @@ fn inputs_known(signature: &str, expr: &str) -> bool {
 
 fn test_source(path: &str) -> bool {
     path.ends_with("_test.go")
+        || path.ends_with("_test.rs")
         || path.ends_with(".test.ts")
         || path.ends_with(".spec.ts")
         || path
@@ -143,6 +144,7 @@ fn pick<'a>(files: &'a BTreeMap<&'a str, String>, prompt: &str) -> Option<Vec<&'
 struct Resolution<'a> {
     paths: Vec<&'a str>,
     chain: Chain<'a>,
+    witness: Option<&'a str>,
     index: BTreeMap<&'a str, navigation::Functions<'a>>,
 }
 fn resolve<'a>(files: &'a BTreeMap<&'a str, String>, prompt: &str) -> Option<Resolution<'a>> {
@@ -229,47 +231,31 @@ fn resolve<'a>(files: &'a BTreeMap<&'a str, String>, prompt: &str) -> Option<Res
         return winner.map(|(paths, chain)| Resolution {
             paths,
             chain,
+            witness: None,
             index,
         });
     }
     let mut selected = None;
-    let mut scanned_tests = 0;
-    for (&file, source) in files.iter().filter(|(p, _)| p.ends_with("_test.go")) {
-        let tests = navigation::Functions::new(file, source);
-        for test in tests.names() {
-            scanned_tests += 1;
-            if scanned_tests > 64 {
-                return None;
-            }
-            let Some(label) = test.strip_prefix("Test") else {
-                continue;
-            };
+    graded::go_calls(files, |file, label, key| {
+        for (i, _) in supported.iter().enumerate().filter(|(_, (path, name, _))| {
+            key == name.as_str() && linked(file, &files[file], &files[path], path, name)
+        }) {
             let words = navigation::words(label);
-            if words.len() < 2 || !words.is_subset(&terms) {
-                continue;
-            }
-            let body = navigation::mask(file, tests.window(test)?);
-            for (key, qualified) in calls(body.split_once('{')?.1) {
-                if qualified {
-                    continue;
+            if words.len() >= 2 && words.is_subset(&terms) {
+                if selected.is_some_and(|(prior, _)| prior != i) {
+                    return None;
                 }
-                for (i, (path, name, _)) in supported.iter().enumerate() {
-                    if key.as_str() == name.as_str()
-                        && linked(file, source, &files[path], path, name)
-                    {
-                        if selected.is_some_and(|prior| prior != i) {
-                            return None;
-                        }
-                        selected = Some(i);
-                    }
-                }
+                selected = Some((i, file));
             }
         }
-    }
-    let (paths, chain) = supported.swap_remove(selected?).2;
+        Some(())
+    })?;
+    let (pos, witness) = selected?;
+    let (paths, chain) = supported.swap_remove(pos).2;
     Some(Resolution {
         paths,
         chain,
+        witness: Some(witness),
         index,
     })
 }
@@ -405,44 +391,14 @@ fn structural(prompt: &str) -> bool {
     structural_request(prompt) && !pattern!(r"(?i)\b(and|also|then|or|why|how|change|fix|repair|debug|return|returns|value|values|output|compute|test|implement|update|with|plus)\b").is_match(prompt)
 }
 
-fn project(
-    index: &BTreeMap<&str, navigation::Functions<'_>>,
-    paths: &[&str],
-    chain: &Chain<'_>,
-    compact: bool,
-) -> Option<(usize, usize, bool)> {
-    let mut bodies = String::new();
-    let mut edges = String::new();
-    for &path in paths {
-        let functions = &index[path];
-        writeln!(bodies, "{path}").ok()?;
-        if compact {
-            writeln!(edges, "{path}").ok()?;
-        }
-        for (_, name, _) in chain.iter().filter(|(p, _, _)| *p == path) {
-            let window = functions.window(name)?;
-            writeln!(bodies, "{}", window.trim_end()).ok()?;
-            if compact {
-                let code = navigation::mask(path, window);
-                let (_, expr) = code.split_once('{')?;
-                write!(edges, "{name} ->").ok()?;
-                for (callee, _) in calls(expr) {
-                    write!(edges, " {}", callee.as_str()).ok()?;
-                }
-                edges.push('\n');
-            }
-        }
-    }
-    let outline = compact && edges.len() < bodies.len();
-    let selected = if outline { &edges } else { &bodies };
-    (selected.len() <= PACKET && safe(selected)).then_some((bodies.len(), selected.len(), outline))
-}
+#[path = "graded.rs"]
+mod graded;
 
 pub(super) fn select(
     root: &Path,
     prompt: &str,
     head: &str,
-    mut recent: impl FnMut(&str) -> bool,
+    mut recent: impl FnMut(&str, usize) -> bool,
 ) -> Option<Plan> {
     if prompt.contains(['/', '\\', '`'])
         || pattern!(r"\w\.\w|(?i)\b(?:only these|credentials?|secrets?|passwords?)\b")
@@ -466,22 +422,34 @@ pub(super) fn select(
         room -= text.len() as u64;
         files.insert(path, text);
     }
-    let Resolution {
-        paths: chosen,
-        chain,
-        index,
-    } = resolve(&files, prompt)?;
-    let packet = verified_files(root, &chosen, Some(head), Some(&files))?;
-    if !safe(&packet) {
+    let graph = resolve(&files, prompt)?;
+    let chosen = &graph.paths;
+    // A tie depends on its test witness. An optional test lead, in
+    // contrast, must never evict an otherwise valid production packet.
+    let lead = graph.witness.or_else(|| graded::affected(&files, &graph));
+    let verify = |paths: &[&str]| {
+        verified_files(root, paths, Some(head), Some(&files)).is_some_and(|packet| safe(&packet))
+    };
+    let test_lead = lead.is_some_and(|path| {
+        let mut checked = chosen.clone();
+        checked.push(path);
+        checked.sort_unstable();
+        verify(&checked)
+    });
+    if !test_lead && (graph.witness.is_some() || !verify(chosen)) {
         return None;
     }
     // Verify the entire chain before projecting any subset. Reuse is a
     // shadow estimate, never a claim about provider cache contents.
-    let missing: Vec<_> = chosen.iter().copied().filter(|p| !recent(p)).collect();
+    let missing: Vec<_> = chosen
+        .iter()
+        .copied()
+        .filter(|p| !recent(p, files[p].len()))
+        .collect();
     if missing.is_empty() {
         return Some(Plan::Reuse);
     }
-    let (full, bytes, outline) = project(&index, &missing, &chain, structural(prompt))?;
+    let view = graded::pack(&graph, &missing, prompt)?;
     Some(Plan::Adaptive(
         if missing.len() < chosen.len() {
             15
@@ -491,7 +459,8 @@ pub(super) fn select(
             13
         },
         Projection {
-            sizes: [full, bytes, usize::from(outline)],
+            sizes: [view.full, view.text.len(), view.kind],
+            test_lead,
             files: missing
                 .iter()
                 .map(|&path| (path.to_owned(), files[path].len()))
@@ -692,6 +661,20 @@ fn matching_go_tests_only_break_verified_ties() {
 }
 
 #[test]
+fn a_test_cannot_resolve_duplicate_package_definitions() {
+    let body = "package api\nfunc accountBalance(x int) int {return x}";
+    let files = BTreeMap::from([
+        ("one.go", body.to_owned()),
+        ("two.go", body.to_owned()),
+        (
+            "a_test.go",
+            "package api\nfunc TestPaymentReversal(t *testing.T) {accountBalance(2)}".to_owned(),
+        ),
+    ]);
+    assert!(pick(&files, "Check account balance after payment reversal").is_none());
+}
+
+#[test]
 fn structural_questions_are_narrow_and_body_budget_fails_closed() {
     let mixed = "List dependencies of carton stamp and repair it";
     assert!(requests_source(mixed) && !structural(mixed));
@@ -727,9 +710,9 @@ fn structural_questions_are_narrow_and_body_budget_fails_closed() {
             src.replace("x+1", &format!("x{}+1", " ".repeat(PACKET))),
         )]);
         let found = resolve(&files, "Trace carton stamp").unwrap();
-        assert!(project(&found.index, &found.paths, &found.chain, false).is_none());
-        let (body, outline, used) =
-            project(&found.index, &found.paths, &found.chain, true).unwrap();
-        assert!(used && body > PACKET && outline < PACKET);
+        assert!(graded::pack(&found, &found.paths, "Trace carton stamp").is_none());
+        let view =
+            graded::pack(&found, &found.paths, "Trace dependencies of carton stamp").unwrap();
+        assert!(view.kind == 1 && view.full > PACKET && view.text.len() < PACKET);
     }
 }

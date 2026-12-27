@@ -591,7 +591,7 @@ fn record(
         let send = direct && crate::predict::context_allowed(&conn, &project)?;
         // Fetch at most once, only when an otherwise eligible bundle exists.
         let reads = std::cell::OnceCell::new();
-        let recent = |path: &str| {
+        let recent = |path: &str, bytes: usize| {
             if e["restart"] == true || payload["detached"] == true {
                 return false;
             }
@@ -615,9 +615,11 @@ fn record(
             });
             entries.as_ref().is_some_and(|(items, now)| {
                 id(&project, &[path]).is_ok_and(|tag| {
-                    arr(items)
-                        .iter()
-                        .any(|r| r[0] == tag && age(*now, &r[1], REUSE_SECONDS))
+                    arr(items).iter().any(|r| {
+                        r[0] == tag
+                            && age(*now, &r[1], REUSE_SECONDS)
+                            && (r[2].is_null() || r[2].as_u64() == Some(bytes as u64))
+                    })
                 })
             })
         };
@@ -627,6 +629,11 @@ fn record(
             super::context::evaluate(scope, host, prompt, send, shadow, recent);
         if let Some(projection) = size {
             e["projection"] = json!(projection.sizes);
+            if projection.test_lead
+                && let Some(metrics) = e["projection"].as_array_mut()
+            {
+                metrics.push(json!(true));
+            }
             let mut targets = Vec::with_capacity(projection.files.len());
             for (path, bytes) in projection.files {
                 targets.push((id(&project, &[&path])?, bytes, false));

@@ -962,6 +962,15 @@ class Hooks(unittest.TestCase):
             tool_name="Read",tool_input=dict(file_path=str(self.cwd/"bill.go"),limit=1),
             tool_response=dict(success=True,bytes_read=5)))
         observe("short",13)
+        read("short-count","bill.go",success=True,bytes_read=5)
+        observe("short-count",13)
+        read("known","bill.go",success=True,bytes_read=len(entry))
+        observe("known",15)
+        read("changed","bill.go",success=True)
+        self.cli("hook","codex","PostToolUse",payload=dict(session_id="changed",cwd=str(self.cwd),
+            tool_name="Read",tool_input=dict(file_path=str(self.cwd/"bill.go"),limit=1),
+            tool_response=dict(success=True,bytes_read=5)))
+        observe("changed",13)
         read("one","bill.go",success=True)
         observe("other",13)
         observe("one",15)
@@ -1037,6 +1046,46 @@ class Hooks(unittest.TestCase):
             self.assertEqual(summary["turn_usage"],stats["turn_usage"][host])
         self.cli("predict","--forget")
         self.assertFalse(self.cli("predict","--stats").get("turn_usage"))
+
+    def test_contract_graded_context_is_silent_and_rechecks_test_evidence(self):
+        self.cli("mode","managed")
+        self.cli("predict","--context-on")
+        def commit():
+            self.git("add",".")
+            self.git("-c","user.name=test","-c","user.email=t@example.invalid","commit","-qm","fixture")
+        def ask(i,question):
+            reply=self.cli("hook","codex","UserPromptSubmit",
+                payload=dict(cwd=str(self.cwd),session_id=str(i),prompt=question))
+            with storage.store(self.home) as db:
+                raw,=db.execute("SELECT scores FROM episodes ORDER BY rowid DESC LIMIT 1").fetchone()
+            # The existing navigation hint can include a path, never the projection.
+            self.assertNotIn("bill_test.go",raw)
+            for key in ("TestFreightBill","freightBill","tax(2)","body omitted"):
+                self.assertNotIn(key,raw+json.dumps(reply))
+            row=json.loads(raw)["v3"]
+            self.assertNotIn("context_sent",row)
+            return row.get("projection")
+        main=self.cwd/"bill.go"
+        tests=self.cwd/"bill_test.go"
+        main.write_text("package ship\nfunc freightBill(n int) int { return tax(n) }\nfunc tax(n int) int {return n"+"+1"*800+"}\n")
+        tests.write_text("package ship\nimport \"testing\"\nfunc TestFreightBill(t *testing.T) { tax(2) }\n")
+        commit()
+        q="Fix freight bill"
+        full,size,kind,lead=ask(1,q)
+        self.assertTrue(full>1536>=size and kind==2 and lead is True)
+        tests.write_text(tests.read_text()+"// edit\n")
+        self.assertEqual(ask(2,q),[full,size,kind])
+        stats=self.cli("predict","--stats")["collection"]["codex"]["adaptive_shadow"]
+        self.assertEqual((stats["graded"],stats["test_leads"]),(2,1))
+        main.write_text("package ship\nfunc freightBill(n int) int { return n }\nfunc freightRate(n int) int {return n+1}\n")
+        tests.write_text(tests.read_text().replace("tax(2)","freightBill(2)"))
+        commit()
+        q="Check freight bill and freight rate"
+        self.assertTrue(ask(3,q)[3])
+        tests.write_text(tests.read_text()+"// stale\n")
+        self.assertIsNone(ask(4,q))
+        self.cli("predict","--context-off")
+        self.assertIsNone(ask(5,q))
 
     def test_adaptive_shadow_budget_and_mixed_scope(self):
         self.cli("mode","managed")

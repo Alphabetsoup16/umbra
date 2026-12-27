@@ -12,7 +12,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 # Commit the new digest only after reviewing the path diff (docs/release.md).
-MANIFEST = "532b2887e00a799e4d21698c30b723c3b9c5c9ae883a26e22fea63d2154d34e5"
+MANIFEST = "6fd4230dfb8da721bdf5d965ba8d8123c9450747f458922280c531e4bba89f32"
 
 
 ENGINE = "src/predict/learning/engine/"

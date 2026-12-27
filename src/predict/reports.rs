@@ -468,12 +468,15 @@ fn collect(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<(V, V
         inc(c, reason);
         if reason == "eligible" && e["origin"] == "request" {
             let metric = &e["projection"];
-            if let (Some(full @ 1..=32768), Some(bytes @ 1..=1536), Some(outline @ 0..=1)) =
+            if let (Some(full @ 1..=32768), Some(bytes @ 1..=1536), Some(outline @ 0..=2)) =
                 (metric[0].as_i64(), metric[1].as_i64(), metric[2].as_i64())
                 && bytes <= full
             {
                 let counts = &mut c["adaptive_shadow"];
-                inc(counts, if outline == 1 { "outline" } else { "bodies" });
+                inc(counts, ["bodies", "outline", "graded"][outline as usize]);
+                if metric[3] == true {
+                    inc(counts, "test_leads");
+                }
                 add(counts, "body_bytes", full);
                 add(counts, "selected_bytes", bytes);
             }
@@ -1023,9 +1026,11 @@ pub(crate) fn summary_text(v: &V) -> String {
         if let Some(metrics) = h.get("adaptive_shadow") {
             let _ = writeln!(
                 text,
-                "  Shadow · {} outlines · {} bodies · {} reuse candidates · projected bytes {} / {}",
+                "  Shadow · {} outlines · {} bodies · {} graded · {} test leads · {} reuse candidates · projected bytes {} / {}",
                 n(&metrics["outline"]),
                 n(&metrics["bodies"]),
+                n(&metrics["graded"]),
+                n(&metrics["test_leads"]),
                 n(&metrics["reuse_candidates"]),
                 n(&metrics["selected_bytes"]),
                 n(&metrics["body_bytes"])

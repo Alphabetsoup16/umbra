@@ -808,6 +808,7 @@ fn requests_source(prompt: &str) -> bool {
 #[derive(Debug, PartialEq)]
 pub(super) struct Projection {
     pub(super) sizes: [usize; 3],
+    pub(super) test_lead: bool,
     pub(super) files: Vec<(String, usize)>,
 }
 
@@ -817,7 +818,7 @@ pub(super) fn evaluate(
     prompt: &str,
     send: bool,
     shadow: bool,
-    recent: impl FnMut(&str) -> bool,
+    recent: impl FnMut(&str, usize) -> bool,
 ) -> (u8, u8, Option<String>, Option<Projection>) {
     let verify = (send || shadow) && requests_source(prompt);
     let (prior, mut current) = plan(

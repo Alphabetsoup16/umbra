@@ -32,13 +32,14 @@ pub(crate) const WINDOWS: [(&str, usize, i64); 4] = [
     ("workflow", 3, 300),
     ("session", 8, 3600),
 ];
-pub(super) const USAGE_ARMS: [&str; 6] = [
+pub(super) const USAGE_ARMS: [&str; 7] = [
     "ordinary",
     "source",
     "hint",
     "shadow_outline",
     "shadow_body",
     "shadow_reuse",
+    "shadow_graded",
 ];
 pub(crate) const TOOLS: [&str; 5] = ["search", "inspect", "edit", "attempt", "check"];
 fn s(v: &V) -> &str {
@@ -417,7 +418,12 @@ impl Frame<'_> {
         let fp = if !replay && action == "inspect" && e["requested"].is_string() {
             fingerprint(project, json!([fp, "requested", e["requested"]]))?
         } else if !replay && action == "inspect" && e["target"].is_string() {
-            fingerprint(project, json!([fp, e["target"]]))?
+            // A range or changed byte count is a new observation, even
+            // when the client omits call IDs and both reads share a second.
+            fingerprint(
+                project,
+                json!([fp, e["target"], e["partial"], e["read_bytes"], e["tool_ok"]]),
+            )?
         } else {
             fp
         };
@@ -796,6 +802,8 @@ impl Frame<'_> {
                     "shadow_reuse"
                 } else if e["projection"][2] == 1 {
                     "shadow_outline"
+                } else if e["projection"][2] == 2 {
+                    "shadow_graded"
                 } else if e["projection"].is_array() {
                     "shadow_body"
                 } else {
@@ -864,14 +872,15 @@ impl Frame<'_> {
                     .filter(|r| age(t, &r[1], REUSE_SECONDS))
                     .cloned()
                     .collect();
-                if action == "inspect"
-                    && e["tool_ok"] == true
-                    && e["partial"] != true
-                    && e["target"].is_string()
-                    && crate::predict::context_allowed(db, project)?
-                {
+                if action == "inspect" && e["target"].is_string() {
+                    // Even a partial follow-up invalidates the older whole-file assumption.
                     reads.retain(|r| r[0] != e["target"]);
-                    reads.push(json!([e["target"], t]));
+                    if e["tool_ok"] == true
+                        && e["partial"] != true
+                        && crate::predict::context_allowed(db, project)?
+                    {
+                        reads.push(json!([e["target"], t, e["read_bytes"]]));
+                    }
                 }
                 if !reads.is_empty() {
                     data["recent_reads"] = json!(&reads[reads.len().saturating_sub(8)..]);
