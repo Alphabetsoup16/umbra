@@ -665,48 +665,170 @@ fn confirm(question: &str) -> Result<bool> {
     ))
 }
 
-fn project_choice(store: &Path, explicit: bool, apply: bool) -> Result<Option<String>> {
+struct Project {
+    root: PathBuf,
+    id: String,
+    git: (u64, u64),
+    activity: Option<String>,
+}
+
+fn identity(root: &Path) -> Result<(u64, u64)> {
+    let m = root.join(".git").symlink_metadata()?;
+    Ok((m.dev(), m.ino()))
+}
+
+// History provides paths, never consent. Bound both SQLite work and filesystem probes.
+fn recent_projects(
+    home: &Path,
+    store: &Path,
+    live: &rusqlite::Connection,
+    choices: &mut Vec<Project>,
+) -> Result<()> {
+    let Some(history) = crate::store::read_only(store, "history")? else {
+        return Ok(());
+    };
+    let now = crate::store::now()?;
+    let window = [now - 7. * 86400., now];
+    let mut paths = history.prepare("
+        WITH recent AS (
+          SELECT * FROM (SELECT repo_root,harness,created_at FROM edit_provenance ORDER BY id DESC LIMIT 2048)
+          UNION ALL
+          SELECT * FROM (SELECT repo_root,harness,created_at FROM turn_checkpoints ORDER BY id DESC LIMIT 256)
+        )
+        SELECT repo_root,harness FROM recent WHERE harness IN ('codex','antigravity')
+        AND length(repo_root) BETWEEN 1 AND 1024 AND unixepoch(created_at) BETWEEN ? AND ?
+        GROUP BY repo_root,harness ORDER BY max(created_at) DESC,repo_root,harness LIMIT 32")?;
+    let mut active = live.prepare(
+        "SELECT 1 FROM sessions WHERE project=? AND host=? AND seen BETWEEN ? AND ?
+        AND NOT EXISTS (SELECT 1 FROM config WHERE project=sessions.project)",
+    )?;
+    let mut rows = paths.query(window)?;
+    while let Some(row) = rows.next()? {
+        let path: String = row.get(0)?;
+        let host: String = row.get(1)?;
+        let root = PathBuf::from(&path);
+        if path.chars().any(char::is_control)
+            || root == home
+            || !root.starts_with(home)
+            || root.components().any(|p| {
+                matches!(
+                    p,
+                    std::path::Component::ParentDir | std::path::Component::CurDir
+                )
+            })
+            || crate::predict::excluded(store, home, "auto", &root)
+        {
+            continue;
+        }
+        let git = root.join(".git");
+        let id = crate::store::digest(&[git.to_str().ok_or("Invalid root")?])?;
+        if !active.exists(rusqlite::params![id, host, window[0], now])? {
+            continue;
+        }
+        if !directory(home, &git, false).unwrap_or(false)
+            || git.join("commondir").try_exists().unwrap_or(true)
+            || !git
+                .join("HEAD")
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file())
+        {
+            continue;
+        }
+        if let Some(existing) = choices.iter_mut().find(|p| p.id == id) {
+            if let Some(label) = &mut existing.activity {
+                label.push_str(&format!(" + {host}"));
+            }
+        } else if choices.len() < 8
+            && let Ok(git) = identity(&root)
+        {
+            choices.push(Project {
+                root,
+                id,
+                git,
+                activity: Some(host),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn projects(home: &Path, store: &Path, explicit: bool) -> Result<Vec<Project>> {
     use crate::store::{Scope, mode, read_only};
-    let project = match Scope::at(Path::new(".")) {
-        Ok(scope) => scope,
+    let live = read_only(store, "live")?;
+    let mut choices = Vec::new();
+    match Scope::at(Path::new(".")) {
+        Ok(scope) => {
+            let root = scope.root;
+            let id = scope.project;
+            let current = match &live {
+                Some(db) => mode(db, &id)?,
+                None => "advisory".into(),
+            };
+            match current.as_str() {
+                "managed" => {
+                    println!("Already managed · {root:?} · keeping existing test approvals")
+                }
+                "advisory" => choices.push(Project {
+                    git: identity(&root)?,
+                    root,
+                    id,
+                    activity: None,
+                }),
+                _ if explicit => {
+                    return Err("Project disabled. Review umbra mode before connecting.".into());
+                }
+                _ => println!("Project disabled · keeping coordination off"),
+            }
+        }
         Err(e) if explicit => return Err(e),
         Err(_) => {
-            println!(
-                "For project hints, run umbra setup --apply inside a Git checkout with a commit."
-            );
-            return Ok(None);
-        }
-    };
-    let current = match read_only(store, "live")? {
-        Some(db) => mode(&db, &project.project)?,
-        None => "advisory".into(),
-    };
-    let root = project.root;
-    match current.as_str() {
-        "managed" => {
-            println!("Already managed · {root:?} · keeping existing test approvals");
-            return Ok(None);
-        }
-        "advisory" => (),
-        _ if explicit => {
-            return Err("Project disabled. Review umbra mode before connecting.".into());
-        }
-        _ => {
-            println!("Project disabled · keeping coordination off");
-            return Ok(None);
+            println!("To include another project, run setup inside its Git checkout with a commit.")
         }
     }
-    println!("Optional managed mode · {root:?} and its linked worktrees
-Enables claim checks and allows qualified hints under your Predict settings. Changing mode clears existing test approvals. No source sharing or test permissions are granted.");
-    if !apply || !explicit && !interactive() {
-        println!("To include this project, use umbra setup --apply --managed.");
-        return Ok(None);
+    // Never leak unrelated checkout names to redirected output or automation.
+    if !explicit
+        && interactive()
+        && let Some(db) = live
+        && recent_projects(home, store, &db, &mut choices).is_err()
+    {
+        eprintln!("Recent project list incomplete. Run setup inside any missing checkout.");
     }
-    if !explicit && !confirm("Enable managed mode for this project?")? {
-        println!("Project stays advisory.");
-        return Ok(None);
+    Ok(choices)
+}
+
+fn review(choices: &[Project], account: bool) -> Result<Option<Vec<&Project>>> {
+    if account {
+        println!(
+            "Your selection also applies all listed account-wide changes. Type hooks for those changes alone."
+        );
     }
-    Ok(Some(project.project))
+    print!("Enter project numbers separated by commas or type all [Enter cancels] ");
+    std::io::stdout().flush()?;
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    match line.trim() {
+        "" => Ok(None),
+        "hooks" if account => Ok(Some(vec![])),
+        "all" => Ok(Some(choices.iter().collect())),
+        numbers => {
+            let mut selected: Vec<&Project> = Vec::new();
+            for part in numbers.split(',') {
+                let Some(i) = part
+                    .trim()
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| (1..=choices.len()).contains(n))
+                else {
+                    return Err("Invalid selection. No client or project changes.".into());
+                };
+                let p = &choices[i - 1];
+                if !selected.iter().any(|q| q.id == p.id) {
+                    selected.push(p);
+                }
+            }
+            Ok(Some(selected))
+        }
+    }
 }
 
 pub fn run(home: &Path, store: &Path, args: &[&str]) -> Result<i32> {
@@ -731,10 +853,10 @@ pub fn run(home: &Path, store: &Path, args: &[&str]) -> Result<i32> {
         return Err("Use a private, absolute home directory".into());
     }
     // Explicit project selection must fail before creating even the lock directory.
-    let selected = if explicit {
-        project_choice(store, true, apply)?
+    let choices = if remove || doctor {
+        vec![]
     } else {
-        None
+        projects(home, store, explicit)?
     };
     let ledger = home.join(LEDGER);
     let dir = ledger.parent().unwrap();
@@ -972,29 +1094,66 @@ pub fn run(home: &Path, store: &Path, args: &[&str]) -> Result<i32> {
     if doctor && clients.is_empty() {
         println!("No client configured · launcher check only");
     }
-    if !remove
-        && apply
-        && !changes.is_empty()
-        && !clients.is_empty()
-        && interactive()
+    let account = !remove && !changes.is_empty() && !clients.is_empty();
+    if !choices.is_empty() {
+        println!("Optional managed mode · includes linked worktrees
+Enables claim checks and qualified hints under your Predict settings. Switching clears test approvals. No source sharing or test permissions are granted.");
+        for (i, p) in choices.iter().enumerate() {
+            println!(
+                "  {}. {:?} · {}",
+                i + 1,
+                p.root,
+                p.activity.as_deref().unwrap_or("current")
+            );
+        }
+        if !explicit && (!apply || !interactive()) {
+            println!(
+                "Choose projects in a terminal with umbra setup --apply. Scripts can use --managed --apply for the current project only."
+            );
+        }
+    }
+    let selection = if !apply {
+        Some(vec![])
+    } else if interactive() && !explicit && !choices.is_empty() {
+        review(&choices, account)?
+    } else if interactive()
+        && account
         && !confirm(&format!(
             "Apply the listed account-wide changes for {}?",
             clients.join(", ")
         ))?
     {
+        None
+    } else if explicit {
+        Some(choices.iter().collect())
+    } else {
+        Some(vec![])
+    };
+    let Some(selected) = selection else {
         println!("Cancelled. No client or project changes.");
         return Ok(0);
-    }
-    let project = if remove || doctor || explicit {
-        selected
-    } else {
-        project_choice(store, explicit, apply)?
     };
     let enable = || -> Result<()> {
-        if let Some(id) = &project {
-            crate::predict::configure_project(store, "managed", Some(id))?;
-            println!("Managed mode enabled. Check hint progress with umbra status.");
+        if selected.is_empty() {
+            return Ok(());
         }
+        let mut ids = Vec::new();
+        for p in &selected {
+            let recent = p.activity.is_some();
+            if recent && !directory(home, &p.root.join(".git"), false)? {
+                return Err("Project unavailable. Review setup again.".into());
+            }
+            let scope = crate::store::Scope::at(&p.root)?;
+            if scope.root != p.root || scope.project != p.id || identity(&p.root)? != p.git {
+                return Err("Project changed. Review setup again.".into());
+            }
+            ids.push((p.id.as_str(), recent));
+        }
+        crate::predict::manage_reviewed(store, &ids)?;
+        println!(
+            "Managed projects enabled · {}. Check hint progress with umbra status.",
+            ids.len()
+        );
         Ok(())
     };
     let guide = || {

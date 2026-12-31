@@ -111,16 +111,17 @@ For a daily installation from source, add rustfmt, Clippy, Node.js 22.13+ and Py
 
 Read [what stays on your machine](docs/privacy.md) before connecting. Hooks are **account-wide** and can retain prompt excerpts, file paths and untracked file contents in Git checkpoints. A qualified hint can enter the conversation and reach the client’s model provider. [Review the controls](docs/predict.md#automatic-hints).
 
-From a trusted Git checkout with at least one commit, preview which clients and files would change. This command writes nothing.
+Preview the clients, settings and projects Umbra found. Run this inside a trusted Git checkout with a commit to include it on your first day. This command writes nothing.
 
 ```sh
 umbra setup
 ```
 
-Apply only if you want hooks for **every listed client**. In a terminal, setup asks two separate questions when connecting a new client in an advisory checkout.
+In a terminal, review **all listed account-wide changes** and choose projects in one step. Umbra can suggest recent Codex and Antigravity projects from local activity. It never scans your home folder.
 
-1. **Apply account-wide changes?** Check the client list. Enter cancels. Answer yes to connect.
-2. **Enable managed mode here?** Answer yes for project coordination and qualified hints. Enter keeps this project advisory while installing the hooks.
+- Enter project numbers like `1,3` or type `all` to manage the listed projects you choose, including linked worktrees.
+- Type `hooks` to apply only the listed client changes when offered.
+- Press Enter to cancel. Unselected projects keep their current mode.
 
 ```sh
 umbra setup --apply

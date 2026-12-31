@@ -36,10 +36,11 @@ def check(binary, root):
         def setup(*args, **kw):
             return run(native, "setup", *args, **kw)
 
-        def answer(*values, account=False):
+        def terminal_setup(*values, account=False, code=0, during=None):
             master, slave = pty.openpty()
             try:
-                with subprocess.Popen([cli, "setup", "--apply"], cwd=home, env=env,
+                cmd = [cli, "setup"] + (["--apply"] if values else [])
+                with subprocess.Popen(cmd, cwd=home, env=env,
                                       stdin=slave, stdout=slave, stderr=subprocess.PIPE) as proc:
                     try:
                         output = bytearray()
@@ -49,16 +50,21 @@ def check(binary, root):
                             assert time.monotonic()<deadline,output
                             if select.select([master],[],[],0.1)[0]:
                                 output.extend(os.read(master,4096))
-                                if b"[y/N]" in output:
+                                if b"[Enter cancels]" in output:
                                     assert sent < len(values),output
                                     if account and sent == 0:
-                                        assert b"Account-wide hooks" in output and b"Apply the listed" in output
+                                        assert b"Account-wide hooks" in output and b"all listed account-wide" in output
                                     else:
-                                        assert b"Enable managed mode" in output
+                                        assert b"Enter project numbers" in output
+                                    if during:
+                                        during()
                                     os.write(master, values[sent]+b"\n")
                                     sent += 1
                                     output.clear()
-                        assert sent == len(values) and proc.returncode==0,output
+                        while select.select([master],[],[],0)[0]:
+                            output.extend(os.read(master,4096))
+                        assert sent == len(values) and proc.returncode==code,output
+                        return output.decode()
                     finally:
                         if proc.poll() is None:
                             proc.kill()
@@ -110,9 +116,11 @@ def check(binary, root):
         plugin.symlink_to(config.parent)
         setup("--apply", code=1)
         plugin.unlink()
-        answer(b"", account=True)
+        terminal_setup(b"", account=True)
         assert config.read_text() == prior and not claude.exists() and ledger.read_bytes() == original
-        answer(b"yes", b"n", account=True)
+        terminal_setup(b"yes", account=True, code=1)
+        assert config.read_text()==prior and ledger.read_bytes()==original
+        terminal_setup(b"hooks", account=True)
         state = json.loads(config.read_text())
         assert state["custom"] == "Résumé" and state["hooks"]["Stop"][0]["command"] == "echo keep"
         assert len(state["hooks"]["Stop"]) == 2 and (plugin / "plugin.json").is_file()
@@ -123,9 +131,9 @@ def check(binary, root):
             return json.loads(run(cli,"status","--json"))["mode"]
         assert mode()=="advisory"
         setup("--managed")
-        answer(b"")
+        terminal_setup(b"")
         assert mode()=="advisory"
-        answer(b"yes")
+        terminal_setup(b"1")
         assert mode()=="managed"
         assert "learning silently" in run(cli,"status")
         with sqlite3.connect(home/"isolated/live/state.sqlite") as db:
@@ -140,6 +148,59 @@ def check(binary, root):
         run(cli,"mode","advisory")
         setup("--managed","--apply")
         assert mode()=="managed"
+        # Real client formats, isolated history. A project needs both path and session evidence.
+        def project(client, name):
+            root = home/name
+            run("git", "init", "-q", root)
+            run("git", "-C", root, "-c", "user.name=Fixture", "-c", "user.email=f@example.invalid",
+                "commit", "--allow-empty", "-qm", "initial")
+            (root/"app.js").write_text("export const value = 1;")
+            payload = (dict(session_id=name, tool_name="apply_patch",
+                            tool_input=dict(patch="*** Begin Patch\n*** Update File: app.js\n@@\n*** End Patch"))
+                       if client=="codex" else dict(conversationId=name, stepIdx=1,
+                            toolCall=dict(name="edit_file", args=dict(TargetFile=str(root/"app.js")))))
+            subprocess.run([cli,"hook",client,"PostToolUse"], cwd=root,env=env,check=True,capture_output=True,
+                           input=json.dumps(dict(payload,cwd=str(root))),text=True,timeout=12)
+            subprocess.run([cli,"hook",client,"Stop"], cwd=root,env=env,check=True,capture_output=True,
+                           input=json.dumps(dict(payload,cwd=str(root))),text=True,timeout=12)
+            return root
+
+        def in_repo(root,*args):
+            return subprocess.check_output([cli,*args],cwd=root,env=env,text=True,timeout=12)
+
+        def managed(root):
+            return json.loads(in_repo(root,"status","--json"))["mode"]=="managed"
+
+        first=project("codex","apricot")
+        second=project("antigravity","coconut")
+        assert "apricot" not in setup()
+        preview=terminal_setup()
+        assert 'apricot" · codex' in preview and 'coconut" · antigravity' in preview,preview
+        assert "apricot" not in setup("--managed")
+        setup("--apply")
+        terminal_setup(b"1,99",code=1)
+        assert not managed(first) and not managed(second)
+        terminal_setup(b"all",code=1,during=lambda: in_repo(second,"mode","off"))
+        assert not managed(first) and "coconut" not in terminal_setup()
+        in_repo(second,"mode","advisory")
+        assert "coconut" not in terminal_setup()
+        third=project("antigravity","blueberry")
+        terminal_setup(b"1")
+        assert managed(third) != managed(first)
+        terminal_setup(b"all")
+        assert managed(first) and managed(third) and not managed(second)
+        assert "apricot" not in terminal_setup()
+        stale=project("codex","durian")
+        moved=home/"moved"
+        terminal_setup(b"all",code=1,during=lambda: stale.rename(moved))
+        stale.symlink_to(moved)
+        assert "durian" not in terminal_setup() and not managed(moved)
+        stale.unlink()
+        moved.rename(stale)
+        assert "durian" in terminal_setup()
+        with sqlite3.connect(home/"isolated/live/state.sqlite") as live:
+            live.execute("UPDATE sessions SET seen=0")
+        assert "durian" not in terminal_setup()
         # A replacement at the stable location must preserve settings and the original backup.
         replacement = native.with_suffix(".new")
         shutil.copy2(native, replacement)

@@ -230,7 +230,7 @@ pub(super) fn launch() -> io::Result<i32> {
         ["symbol", opts @ ..] => Some(navigation::scan(opts, false)),
         ["search", opts @ ..] => Some(navigation::scan(opts, true)),
         ["mode", setting @ ("managed" | "advisory" | "off")] => {
-            Some(predict::configure_project(&store, setting, None))
+            Some(predict::configure_project(&store, setting))
         }
         [cmd @ ("claim" | "guard" | "release" | "recover"), opts @ ..]
             if !words.contains(&"--") =>

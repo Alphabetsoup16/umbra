@@ -69,13 +69,9 @@ pub(crate) fn intake(
     Ok(())
 }
 
-pub(crate) fn configure_project(
-    home: &Path,
-    setting: &str,
-    setup_project: Option<&str>,
-) -> Result<serde_json::Value> {
+pub(crate) fn configure_project(home: &Path, setting: &str) -> Result<serde_json::Value> {
     let s = Scope::at(Path::new("."))?;
-    apply_policy(home, &s, setting, setup_project).map_err(|err| {
+    apply_policy(home, &s, setting).map_err(|err| {
         let state = policy_snapshot(home, &s);
         Box::new(PolicyFailure {
             state,
@@ -122,36 +118,55 @@ fn policy_snapshot(home: &Path, s: &Scope) -> Value {
     state
 }
 
-fn apply_policy(
-    home: &Path,
-    s: &Scope,
-    setting: &str,
-    setup_project: Option<&str>,
-) -> Result<Value> {
+fn apply_policy(home: &Path, s: &Scope, setting: &str) -> Result<Value> {
     let mut live = open(home, "live", uid())?;
     let db = live.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    // An installation retry must never reset approvals or override an opt-out.
-    if let Some(expected) = setup_project {
-        if s.project != expected || setting != "managed" {
-            return Err("Project changed during setup".into());
-        }
-        match mode(&db, &s.project)?.as_str() {
-            "managed" => return Ok(serde_json::json!({"mode":"managed"})),
-            "advisory" => (),
-            _ => return Err("Project disabled. Review umbra mode before connecting.".into()),
+    write_policy(home, &db, &s.project, setting)?;
+    db.commit()?;
+    Ok(serde_json::json!({"mode":setting}))
+}
+
+// Serialize the entire review against opt-outs and concurrent grants.
+pub(crate) fn manage_reviewed(home: &Path, projects: &[(&str, bool)]) -> Result<()> {
+    let mut live = open(home, "live", uid())?;
+    let db = live.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let mut pending = Vec::new();
+    for &(id, recent) in projects {
+        let policy: Option<String> = db
+            .query_row("SELECT mode FROM config WHERE project=?", [id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        match policy.as_deref() {
+            Some("managed") => continue,
+            None => pending.push(id),
+            Some("advisory") if !recent => pending.push(id),
+            _ => return Err("Project policy changed. Review setup again.".into()),
         }
     }
+    for id in pending {
+        write_policy(home, &db, id, "managed")?;
+    }
+    db.commit()?;
+    Ok(())
+}
+
+fn write_policy(
+    home: &Path,
+    db: &rusqlite::Connection,
+    project: &str,
+    setting: &str,
+) -> Result<()> {
     // Grant creation takes the same lock first. Re-entry also clears dormant older grants.
-    if setting != "managed" || mode(&db, &s.project)? != "managed" {
-        revoke_project_context(home, &s.project)?;
+    if setting != "managed" || mode(db, project)? != "managed" {
+        revoke_project_context(home, project)?;
     }
     // Mode changes revoke all test grants, including re-selecting the same mode.
     db.execute(
         "INSERT OR REPLACE INTO config VALUES(?,?,NULL)",
-        params![s.project, setting],
+        params![project, setting],
     )?;
-    db.commit()?;
-    Ok(serde_json::json!({"mode":setting}))
+    Ok(())
 }
 
 // Regranting must not revive a pre-revocation read or an open probe.
