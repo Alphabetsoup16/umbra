@@ -1,4 +1,4 @@
-//! Optional syntax fallback. Only the verified buffer enters the parser, never a project path.
+//! Bounded Tree-sitter queries through the installed ast-grep. Only the verified buffer enters the parser, never a project path.
 use super::{PACKET, Plan, plain_text, safe};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -18,18 +18,21 @@ fn executable() -> Option<&'static str> {
     .find(|s| Path::new(s).is_file())
 }
 
-pub(super) fn trace(path: &str, src: &str, target: &str) -> Option<Plan> {
-    if !src.contains(target) || src.len() > 65536 || !plain_text(src) {
-        return None;
-    }
-    let exe = executable()?;
-    let (lang, decl, call) = match path.rsplit_once('.')?.1 {
+fn grammar(path: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match path.rsplit_once('.')?.1 {
         "go" => ("Go", "function_declaration", "call_expression"),
         "ts" => ("TypeScript", "function_declaration", "call_expression"),
         "rs" => ("Rust", "function_item", "call_expression"),
         "py" => ("Python", "function_definition", "call"),
         _ => return None,
-    };
+    })
+}
+
+pub(super) fn trace(path: &str, src: &str, target: &str) -> Option<Plan> {
+    if !src.contains(target) || src.len() > 65536 || !plain_text(src) {
+        return None;
+    }
+    let (lang, decl, call) = grammar(path)?;
     let rules = format!(
         "id: def
 language: {lang}
@@ -48,27 +51,153 @@ rule:
   not:
     inside: {{kind: {call}, field: function}}"
     );
-    let mut cmd = Command::new(exe);
+    let rows = scan(src, &rules, Duration::from_millis(75))?;
+    select(path, src, target, &rows)
+}
+
+fn scan(src: &str, rules: &str, budget: Duration) -> Option<String> {
+    let mut cmd = Command::new(executable()?);
     cmd.current_dir("/")
         .env_clear()
         .env("RAYON_NUM_THREADS", "1")
-        .args(["scan", "--stdin", "--inline-rules", &rules, "--json=stream"]);
+        .args(["scan", "--stdin", "--inline-rules", rules, "--json=stream"]);
     let (input, mut writer) = std::io::pipe().ok()?;
     let bytes = src.as_bytes().to_owned();
     std::thread::Builder::new()
         .spawn(move || writer.write_all(&bytes))
         .ok()?;
-    let out = crate::subprocess::execute_input(
-        cmd,
-        Duration::from_millis(75),
-        crate::LIMIT,
-        input.into(),
-    )
-    .ok()?;
+    let out = crate::subprocess::execute_input(cmd, budget, crate::LIMIT, input.into()).ok()?;
     if out.code != 0 || !out.stderr.is_empty() {
         return None;
     }
-    select(path, src, target, std::str::from_utf8(&out.stdout).ok()?)
+    String::from_utf8(out.stdout).ok()
+}
+
+// The parser gets fixed rules only. Neither the user's identifier nor
+// repository paths enter its arguments. A syntax match is not name resolution.
+fn direct(path: &str, src: &str, target: &str, budget: Duration) -> Option<bool> {
+    let (lang, _, call) = grammar(path)?;
+    let rules = format!(
+        "id: direct\nlanguage: {lang}\nrule:\n  kind: identifier\n  inside: {{kind: {call}, field: function}}"
+    );
+    let output = scan(src, &rules, budget)?;
+    let mut found = false;
+    for line in output.lines() {
+        let row: serde_json::Value = serde_json::from_str(line).ok()?;
+        if row["ruleId"] != "direct" {
+            return None;
+        }
+        let (_, _, text) = span(src, &row)?;
+        found |= text == target;
+    }
+    Some(found)
+}
+
+pub(in crate::predict::learning) fn callers(
+    root: &Path,
+    head: &str,
+    prompt: &str,
+) -> Option<Vec<(String, bool)>> {
+    if prompt.len() > 200 || !prompt.is_ascii() || prompt.bytes().any(|b| b.is_ascii_control()) {
+        return None;
+    }
+    let captures = pattern!(
+        r"(?i)^(?:who calls|what calls|which files call|",
+        r"(?:find|show|list|trace|inspect) (?:all |the )?callers (?:of|for)) ",
+        r"([a-z_][a-z_0-9]{2,79})(?:\(\))?[?.]?$"
+    )
+    .captures(prompt.trim())?;
+    let target = captures.get(1)?.as_str();
+    if !safe(prompt) {
+        return None;
+    }
+    executable()?;
+    let mut cmd = crate::store::git_command(root);
+    cmd.args(["ls-files", "-z", "--", "*.go", "*.ts", "*.rs", "*.py"]);
+    let out = crate::subprocess::execute_with_limit(cmd, Duration::from_millis(60), 65536).ok()?;
+    if out.code != 0 {
+        return None;
+    }
+    let listing = std::str::from_utf8(&out.stdout).ok()?;
+    let eligible: Vec<_> = listing
+        .split_terminator('\0')
+        .filter(|p| super::super::input::eligible(p))
+        .take(257)
+        .collect();
+    if !(2..=256).contains(&eligible.len()) {
+        return None;
+    }
+    // Use the index for the cheap text baseline. Pass the name over stdin,
+    // never to a shell or the process list. No lazy fetch or text conversion.
+    let mut cmd = crate::store::git_command(root);
+    cmd.env("GIT_NO_LAZY_FETCH", "1")
+        .args([
+            "--no-replace-objects",
+            "--literal-pathspecs",
+            "grep",
+            "--cached",
+            "--threads=1",
+            "--no-textconv",
+            "-l",
+            "-z",
+            "-w",
+            "-F",
+            "-f",
+            "-",
+            "--",
+        ])
+        .args(&eligible);
+    let (input, mut writer) = std::io::pipe().ok()?;
+    writeln!(writer, "{target}").ok()?;
+    drop(writer);
+    let matches =
+        crate::subprocess::execute_input(cmd, Duration::from_millis(60), 1024, input.into())
+            .ok()?;
+    if matches.code != 0 || !matches.stderr.is_empty() {
+        return None;
+    }
+    let paths: Vec<_> = std::str::from_utf8(&matches.stdout)
+        .ok()?
+        .split_terminator('\0')
+        .collect();
+    if !(2..=4).contains(&paths.len()) {
+        return None;
+    }
+    let dir = std::fs::File::open(root).ok()?;
+    let mut files = BTreeMap::new();
+    for &path in &paths {
+        if !eligible.contains(&path) {
+            return None;
+        }
+        files.insert(
+            path,
+            crate::navigation::read_bounded(&dir, path, 16384).ok()?,
+        );
+    }
+    // Verify the whole sample against HEAD and the index before parsing.
+    if !safe(&super::verified_files(
+        root,
+        &paths,
+        Some(head),
+        Some(&files),
+    )?) {
+        return None;
+    }
+    let until = std::time::Instant::now() + Duration::from_millis(90);
+    let mut picks = Vec::new();
+    for (path, src) in files {
+        let budget = until.checked_duration_since(std::time::Instant::now())?;
+        picks.push((path.to_owned(), direct(path, &src, target, budget)?));
+    }
+    Some(picks)
+}
+
+fn span<'a>(src: &'a str, row: &serde_json::Value) -> Option<(usize, usize, &'a str)> {
+    let range = &row["range"]["byteOffset"];
+    let start = usize::try_from(range["start"].as_u64()?).ok()?;
+    let end = usize::try_from(range["end"].as_u64()?).ok()?;
+    let text = src.get(start..end)?;
+    (text == row["text"].as_str()?).then_some((start, end, text))
 }
 
 fn select(path: &str, src: &str, target: &str, rows: &str) -> Option<Plan> {
@@ -78,13 +207,7 @@ fn select(path: &str, src: &str, target: &str, rows: &str) -> Option<Plan> {
     let mut others = BTreeSet::new();
     for line in rows.lines() {
         let row: serde_json::Value = serde_json::from_str(line).ok()?;
-        let span = &row["range"]["byteOffset"];
-        let start = usize::try_from(span["start"].as_u64()?).ok()?;
-        let end = usize::try_from(span["end"].as_u64()?).ok()?;
-        let text = src.get(start..end)?;
-        if text != row["text"].as_str()? {
-            return None;
-        }
+        let (start, end, text) = span(src, &row)?;
         match row["ruleId"].as_str()? {
             "call" => calls.push((start, text)),
             "other" => {
@@ -159,6 +282,22 @@ fn select(path: &str, src: &str, target: &str, rows: &str) -> Option<Plan> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_direct_invocations_qualify() {
+        if executable().is_none() {
+            return;
+        }
+        for (p, src) in [
+            ("a.py", "def f(): return charge() + obj.quote()"),
+            ("a.rs", "fn f(){ charge(); obj.quote(); }"),
+            ("a.ts", "function f(){ charge(); obj.quote(); }"),
+            ("a.go", "package a\nfunc f(){ charge(); obj.quote() }"),
+        ] {
+            assert_eq!(direct(p, src, "charge", Duration::from_secs(1)), Some(true));
+            assert_eq!(direct(p, src, "quote", Duration::from_secs(1)), Some(false));
+        }
+    }
 
     #[test]
     fn rejects_untrusted_ranges() {

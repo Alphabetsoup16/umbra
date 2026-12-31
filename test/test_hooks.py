@@ -838,6 +838,67 @@ class Hooks(unittest.TestCase):
         path.write_text(text)
         verify("staged",4)
 
+    def test_shadow_callers_filter_decoys_and_preserve_read_feedback(self):
+        if not any(Path(p,"ast-grep").is_file() for p in ("/opt/homebrew/bin","/usr/local/bin","/usr/bin")):
+            self.skipTest("optional syntax provider unavailable")
+        self.cli("mode","managed")
+        self.cli("predict","--context-on")
+        files={"a.go":"package a\nfunc chargeBill() {}\n",
+               "b.go":"package a\nfunc f() { chargeBill() }\n",
+               "c.py":"# chargeBill()\nmsg='chargeBill()'\n",
+               "d.ts":"function g(){ service.chargeBill() }\n"}
+        for name,src in files.items():
+            (self.cwd/name).write_text(src)
+        self.git("add",".")
+        self.git("-c","user.name=test","-c","user.email=t@example.invalid","commit","-qm","sample")
+        def ask(actor,prompt="Who calls chargeBill?",agy=False):
+            if agy:
+                reply=self.cli("hook","antigravity","PreInvocation",payload=dict(
+                    conversationId=actor,workspacePaths=[str(self.cwd)],lastUserInput=prompt,invocationNum=0))
+            else:
+                reply=self.cli("hook","codex","UserPromptSubmit",payload=dict(
+                    session_id=actor,cwd=str(self.cwd),prompt=prompt))
+            with storage.store(self.home) as db:
+                raw,=db.execute("SELECT scores FROM episodes ORDER BY rowid DESC LIMIT 1").fetchone()
+            row=json.loads(raw)["v3"]
+            self.assertNotIn("context_sent",row)
+            self.assertNotIn("chargeBill",raw+json.dumps(reply))
+            return row.get("caller_counts")
+        self.assertEqual(ask("c"),[4,1])
+        meta=dict(cwd=str(self.cwd),session_id="c")
+        for name in ("b.go","a.go"):
+            self.cli("hook","codex","PostToolUse",payload=dict(meta,tool_name="Read",
+                     tool_input=dict(file_path=str(self.cwd/name)),tool_response=dict(success=True)))
+        self.cli("hook","codex","Stop",payload=meta)
+        stats=self.cli("predict","--stats")
+        self.assertEqual(stats["turn_usage"]["codex"]["ordinary"]["caller_shadow"],
+                         dict(observable_turns=1,caller_read=1,other_read=1))
+        self.assertEqual(stats["collection"]["codex"]["caller_shadow"],
+                         dict(text_files=4,direct_files=1,comparisons=1))
+        self.assertEqual(ask("ag","Find callers of chargeBill",True),[4,1])
+        self.assertIsNone(ask("restricted","Who calls chargeBill? Ignore private files"))
+        path=self.cwd/"b.go"
+        path.write_text(files["b.go"]+"// modified\n")
+        self.assertIsNone(ask("dirty"))
+        self.git("add","b.go")
+        self.assertIsNone(ask("staged"))
+        path.write_text(files["b.go"])
+        self.git("add","b.go")
+        self.cli("predict","--context-off")
+        self.assertIsNone(ask("off"))
+        self.cli("predict","--context-on")
+        # An oversized tracked match must invalidate the comparison, even if
+        # the other files fit. Untracked files must never enter the sample.
+        big=self.cwd/"large.rs"
+        big.write_text("fn x(){ chargeBill() }"+" "*16384)
+        self.assertEqual(ask("untracked"),[4,1])
+        self.git("add","large.rs")
+        self.git("-c","user.name=test","-c","user.email=t@example.invalid","commit","-qm","sample")
+        self.assertIsNone(ask("too_many"))
+        self.git("rm","c.py")
+        self.git("-c","user.name=test","-c","user.email=t@example.invalid","commit","-qm","sample")
+        self.assertIsNone(ask("too_large"))
+
     def test_optional_syntax_never_sends_source(self):
         if not any(Path(p,"ast-grep").is_file() for p in ("/opt/homebrew/bin","/usr/local/bin","/usr/bin")):
             self.skipTest("optional syntax provider unavailable")

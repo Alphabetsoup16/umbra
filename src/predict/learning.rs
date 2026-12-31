@@ -200,6 +200,10 @@ impl Frame<'_> {
                 && crate::predict::context_allowed(db, project)?
                 && st["exposed"] != true
             {
+                if probe["callers"].is_array() {
+                    rows.push(("caller_read", i64::from(probe["direct_read"] == true), 1));
+                    rows.push(("other_read", i64::from(probe["other_read"] == true), 1));
+                }
                 if probe["nn"].is_array() {
                     rows.push(("neural", i64::from(probe["nn_hit"] == true), 1));
                 }
@@ -696,6 +700,10 @@ impl Frame<'_> {
                 v["context_v1"] = route.clone();
                 if let Some(plan) = e.get("context_v2") {
                     v["context_v2"] = plan.clone();
+                    if let Some(files) = e["callers"].as_array() {
+                        v["caller_counts"] =
+                            json!([files.len(), files.iter().filter(|f| f[1] == true).count()]);
+                    }
                     if let Some(picks) = e["nn"].as_array() {
                         v["nn_count"] = json!(picks.len());
                     }
@@ -830,8 +838,12 @@ impl Frame<'_> {
                     let choice = self.evidence_policy(s(&data["meter"]), band)?;
                     data["evidence"] = json!({"files":e["proposed"],"bytes":bytes,"band":band,"choice":choice,"trial":EvidencePolicy::trial(choice,band)});
                 }
-                if !exposed && e["nn"].is_array() {
-                    data["evidence"]["nn"] = e["nn"].clone();
+                if !exposed {
+                    for field in ["nn", "callers"] {
+                        if e[field].is_array() {
+                            data["evidence"][field] = e[field].clone();
+                        }
+                    }
                 }
             } else if continuing && st["closed"] != true && st["meter"].is_string() {
                 if !exposed
@@ -848,6 +860,16 @@ impl Frame<'_> {
                         && e["target"].is_string()
                     {
                         probe["observed"] = json!(true);
+                        if let Some(file) =
+                            arr(&probe["callers"]).iter().find(|f| f[0] == e["target"])
+                        {
+                            let key = if file[1] == true {
+                                "direct_read"
+                            } else {
+                                "other_read"
+                            };
+                            probe[key] = json!(true);
+                        }
                         if arr(&probe["nn"]).contains(&e["target"]) {
                             probe["nn_hit"] = json!(true);
                         }

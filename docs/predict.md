@@ -543,6 +543,30 @@ The script compiles a temporary helper and runs it with networking disabled. All
 
 These examples test specific failure modes. They cannot establish a user's intent, predict real-world precision or enable a recommendation. Keep thresholds fixed during evaluation and use fresh examples after changes.
 
+## Direct caller discovery
+
+In a managed repository with source context enabled, a question such as
+“Who calls settleInvoice?” starts an optional local comparison for Codex
+and Antigravity. It runs in shadow. The comparison never supplies a source
+snippet, changes a hint or executes project code.
+
+Git finds exact identifiers in the index. If several files match, Umbra
+checks the matched buffers against the index and HEAD before using the
+installed ast-grep Tree-sitter parsers. It looks for bare calls such as
+`settleInvoice(x)`. It cannot resolve aliases, dynamic dispatch, method
+calls or which definition a name refers to. Use language tooling for that.
+
+The comparison covers up to 256 eligible Go, Python, Rust and TypeScript
+files. It needs two to four matching files within a combined 16 KiB packet
+and a 90 ms parser budget. A missing parser, oversized match, modified
+candidate or failed check means no comparison. This is a bounded sample.
+
+In `umbra predict --stats --json`, the collection field `caller_shadow`
+counts comparisons, text matches and direct-call files. Under `turn_usage`,
+`caller_read` and `other_read` count unexposed turns with successful reads
+from each group before editing. One turn can count in both. A definition
+or comment can be useful too. Fewer matches alone do not establish savings.
+
 ## Local neural discovery
 
 Eligible Codex and Antigravity source requests also run a frozen 216-byte

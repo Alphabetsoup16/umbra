@@ -28,6 +28,7 @@ macro_rules! pattern {
 mod constants;
 mod discovery;
 mod structure;
+pub(super) use structure::callers;
 
 fn plain_text(text: &str) -> bool {
     !text

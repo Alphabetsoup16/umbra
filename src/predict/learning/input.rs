@@ -628,6 +628,19 @@ fn record(
         let mut neural = Vec::new();
         let (prior, plan, candidate, size) =
             super::context::evaluate(scope, host, prompt, send, shadow, recent, &mut neural);
+        if used_grant
+            && matches!(
+                (host, event),
+                ("codex", "UserPromptSubmit") | ("antigravity", "PreInvocation")
+            )
+            && let Some(matches) = super::context::callers(&scope.root, &scope.head, prompt)
+        {
+            let mut tags = Vec::new();
+            for (path, call) in matches {
+                tags.push((id(&project, &[&path])?, call));
+            }
+            e["callers"] = json!(tags);
+        }
         if !neural.is_empty() {
             e["nn"] = json!(
                 neural
@@ -993,7 +1006,14 @@ fn finalize_context(
 ) -> Result<Option<String>> {
     if !crate::predict::context_allowed(db, project)? {
         let fields = event.as_object_mut().ok_or("event")?;
-        for field in ["context_v1", "context_v2", "projection", "proposed", "nn"] {
+        for field in [
+            "context_v1",
+            "context_v2",
+            "projection",
+            "proposed",
+            "nn",
+            "callers",
+        ] {
             fields.remove(field);
         }
         return Ok(None);
@@ -1014,7 +1034,7 @@ fn revocation_before_commit_discards_all_granted_plans() -> Result<()> {
     db.execute("DELETE FROM context_grants", [])?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     for packet in [None, Some(String::from("fixture"))] {
-        let mut e = json!({"origin":"request","context_v1":1,"context_v2":13,"projection":[9,6,1],"nn":["hash"],"proposed":[["hash",9,false]]});
+        let mut e = json!({"origin":"request","context_v1":1,"context_v2":13,"projection":[9,6,1],"callers":[["hash",true]],"nn":["hash"],"proposed":[["hash",9,false]]});
         assert_eq!(finalize_context(&tx, b"p", &mut e, packet)?, None);
         assert_eq!(e, json!({"origin":"request"}));
     }
