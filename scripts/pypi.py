@@ -63,12 +63,10 @@ separate results for each and no source text in the reply.
 
 ## Connect an agent
 
-Run `umbra setup` to preview the changes for detected clients. Review the scope
-before running `umbra setup --apply` in a trusted Git project with a commit.
-Confirm the listed account changes in a terminal. Enter cancels. At the separate
-project prompt, answer yes for managed claims and qualified hints for this project and
-its linked worktrees. Enter keeps advisory mode. Changing mode clears test
-approvals. Scripts can opt in with `umbra setup --apply --managed`.
+Run `umbra setup` in a trusted Git project to review clients and choose managed
+projects in one step. Enter cancels. Preview with `umbra setup --check`.
+Changing mode clears existing test approvals. Scripts can opt in with
+`umbra setup --apply --managed`.
 Check installed files with `umbra doctor --setup`. In a fresh trusted agent
 session, ask about a file and verify requests and tools with `umbra status`.
 

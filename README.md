@@ -70,7 +70,11 @@ Check the formula version before installing. Homebrew can lag behind PyPI. To bu
 
 ### Upgrade an existing installation
 
-If you installed with Homebrew, update the tap and upgrade in place. Keep your existing installation method. Mixing Homebrew and a standalone copy can leave your shell and your agents using different versions.
+On builds with the update command, run `umbra update` to upgrade the active installation. Use `umbra update --check` for a read-only preview. Already current or ahead? Umbra keeps your build. There are no background checks.
+
+Homebrew uses the official Umbra tap. The dedicated Python environment uses pip. Standalone Apple Silicon installations use the native executable from the SHA-256 checked PyPI wheel. An upgrade replaces local executable customizations. [See update checks and recovery](docs/release.md#updating-the-cli).
+
+**On 6.1.0 and earlier**, use the [Python upgrade instructions](docs/release.md#python-installation), a reviewed standalone build, or the Homebrew commands below. Keep your existing installation method. Mixing Homebrew and a standalone copy can leave your shell and your agents using different versions.
 
 ```sh
 brew update
@@ -78,7 +82,7 @@ brew upgrade alphabetsoup16/tap/umbra
 umbra --version
 ```
 
-If you connected an agent, run `umbra setup` to preview changes. Review them before running `umbra setup --apply`, then check `umbra doctor --setup` and start a fresh thread. If the version looks wrong, compare `type -a umbra` with `/opt/homebrew/opt/umbra/bin/umbra --version`.
+If you connected an agent, run `umbra setup` to review changes, then check `umbra doctor --setup` and start a fresh thread. If the version looks wrong, compare `type -a umbra` with `/opt/homebrew/opt/umbra/bin/umbra --version`.
 
 **Upgrades preserve your Predict setting.** To enable [automatic hints](docs/predict.md#automatic-hints), run `umbra predict --auto` inside a Git project. The setting covers managed projects in this data home. Check `umbra status` for progress. Use `umbra predict --shadow` to return to silent learning.
 
@@ -111,7 +115,7 @@ For a daily installation from source, add rustfmt, Clippy, Node.js 22.13+ and Py
 
 Read [what stays on your machine](docs/privacy.md) before connecting. Hooks are **account-wide** and can retain prompt excerpts, file paths and untracked file contents in Git checkpoints. A qualified hint can enter the conversation and reach the client’s model provider. [Review the controls](docs/predict.md#automatic-hints).
 
-Preview the clients, settings and projects Umbra found. Run this inside a trusted Git checkout with a commit to include it on your first day. This command writes nothing.
+Run this inside a trusted Git checkout with a commit to include it on your first day. Use `umbra setup --check` for a read-only preview.
 
 ```sh
 umbra setup
@@ -124,7 +128,6 @@ In a terminal, review **all listed account-wide changes** and choose projects in
 - Press Enter to cancel. Unselected projects keep their current mode.
 
 ```sh
-umbra setup --apply
 umbra doctor --setup
 ```
 
@@ -145,7 +148,7 @@ If you connected a client, disconnect before uninstalling with Homebrew. Review 
 
 If you chose managed mode, you’re done. Managed mode enables claim checks and allows qualified hints. Switching from advisory clears existing test approvals. Source sharing and test execution require separate permission.
 
-Already connected? Run `umbra setup --apply` in another trusted project to get the same choice. In scripts, use `umbra setup --managed` to preview and `umbra setup --managed --apply` to opt in. Setup preserves existing managed approvals and leaves disabled projects off.
+Already connected? Run `umbra setup` in another trusted project to get the same choice. In scripts, use `umbra setup --managed` to preview and `umbra setup --managed --apply` to opt in. Setup preserves existing managed approvals and leaves disabled projects off.
 
 New installations already have automatic hints enabled. If status says **shadow** or **off**, check why before resuming. `umbra predict --auto` resumes collection and enables qualified hints across managed projects in this Umbra home.
 

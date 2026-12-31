@@ -5,7 +5,7 @@ Use the existing Umbra CLI from Hermes. No background worker or model is require
 ## Standalone
 
 1. Create a private `umbra.json` in the profile root (`$HERMES_HOME`, default `~/.hermes`). Use mode 0600, absolute real Git checkout roots and short aliases.
-2. Run `umbra setup` to review the detected locations. Use `umbra setup --apply` to install the adapter in configured profiles. Setup skips profiles with an embedded `workspace-evidence` integration and never creates repository aliases.
+2. Run `umbra setup` in a terminal to review the detected locations and install the adapter in configured profiles. Use `umbra setup --check` to preview only. Setup skips profiles with an embedded `workspace-evidence` integration and never creates repository aliases.
 3. Enable the plugin and toolset `hermes-umbra` in that profile. Start a new session. Ask where a symbol is defined in the named alias.
 
 ```json

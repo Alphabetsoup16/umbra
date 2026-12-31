@@ -18,6 +18,7 @@ mod setup;
 mod status;
 mod store;
 mod transcript;
+mod update;
 mod writer;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 use serde_json::{Value, json};

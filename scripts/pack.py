@@ -76,7 +76,7 @@ def formula(version, sha, repository):
   def caveats
     <<~EOS
       Run umbra demo to try a prediction without connecting an agent.
-      Preview optional account-wide hooks with #{{opt_bin}}/umbra setup.
+      Review optional account-wide hooks with #{{opt_bin}}/umbra setup.
       Upgrades preserve your Predict setting. See umbra predict --help for controls.
     EOS
   end

@@ -39,7 +39,7 @@ def check(binary, root):
         def terminal_setup(*values, account=False, code=0, during=None):
             master, slave = pty.openpty()
             try:
-                cmd = [cli, "setup"] + (["--apply"] if values else [])
+                cmd = [cli, "setup"] + ([] if values else ["--check"])
                 with subprocess.Popen(cmd, cwd=home, env=env,
                                       stdin=slave, stdout=slave, stderr=subprocess.PIPE) as proc:
                     try:
@@ -77,6 +77,10 @@ def check(binary, root):
         assert not ledger.exists()
         # The demo works before setup, even outside Git. No dependencies or files.
         before = set(home.rglob("*"))
+        assert "update [--check]" in run(native,"update","--help")
+        run(native,"update","--force",code=1)
+        run(native,"update","--check","--apply",code=1)
+        run(native,"update","--apply","--apply",code=1)
         assert "MATCH" in run(native, "demo")
         assert "MISS" in run(native, "demo", "--edit")
         assert run(native, "demo", "--html") == (Path(__file__).resolve().parents[1]/"docs/demo.html").read_text()

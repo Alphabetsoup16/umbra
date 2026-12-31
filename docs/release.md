@@ -8,6 +8,15 @@ Umbra targets Apple Silicon Macs with Git. Keep candidates local until the owner
 
 When upgrading, verify the documented commands, installation paths and existing single-symbol JSON fields. Additional JSON fields may appear. Use the command exit status and named fields instead of parsing terminal formatting. Experimental replay metrics and model weights can change as the evaluation improves. Run `umbra doctor --setup` after upgrading. Review any changes to the installed executable before renewing shared test approvals.
 
+## Updating the CLI
+
+Run `umbra update` to install a newer stable version or `umbra update --check` for a read-only check. Only those explicit requests contact release services for updates. Check `umbra --version` and `umbra doctor --setup` afterward. Review any hook changes separately. Existing shared test grants can become stale when the executable changes.
+
+- Homebrew reads the tap formula from GitHub. Applying runs `brew update` followed by a targeted formula upgrade. Homebrew manages its own dependencies and trust prompts.
+- The dedicated PyPI environment installs the exact wheel from PyPI with dependencies and index resolution disabled. Other virtual environments should use their own package manager.
+- Standalone Apple Silicon builds use the same wheel. Umbra checks its SHA-256 against PyPI metadata, extracts only the CLI, checks signature integrity and version, then replaces the binary atomically. This trusts the PyPI publisher. An ad hoc signature does not establish developer identity.
+- A failed check exits with an error. If staging is blocked, check for a running update before inspecting the adjacent `.umbra-update` directory. Preserve any previous binary before moving interrupted staging aside. For package manager errors, inspect the manager output and verify the installed version before retrying.
+
 ## Source review
 
 - Review the release tree, author metadata, examples and issue forms for private data. Keep internal development history, model training artifacts and checkpoint refs out of the public repository.
@@ -71,10 +80,10 @@ Use a clean account. Compare the checksums with a trusted copy, run `shasum -a 2
 ./umbra --version
 mkdir -p "$HOME/.local/lib/umbra"
 install -m 700 ./umbra "$HOME/.local/lib/umbra/umbra-native"
-~/.local/lib/umbra/umbra-native setup
+~/.local/lib/umbra/umbra-native setup --check
 ```
 
-Preview is read-only. For CLI use alone you can stop here and invoke the executable directly. After reviewing every destination and the privacy policy, use `~/.local/lib/umbra/umbra-native setup --apply`. Check `~/.local/bin/umbra doctor --setup`. Use the absolute path if the launcher is outside PATH. Confirm delivery separately in each trusted client.
+Preview is read-only. For CLI use alone you can stop here and invoke the executable directly. After reviewing every destination and the privacy policy, use `~/.local/lib/umbra/umbra-native setup`. Check `~/.local/bin/umbra doctor --setup`. Use the absolute path if the launcher is outside PATH. Confirm delivery separately in each trusted client.
 
 For manual upgrades, pause clients, preserve the last verified binary, install the replacement in a new file in the same directory, verify its hash and atomically rename it over the old binary. Preview setup again. For rollback first disconnect using the current installer, restore the previous binary and preview its setup. For removal preview `umbra setup --remove`, add `--apply` after review and remove the executable separately. Homebrew users must disconnect before uninstalling the formula. History and grants remain until separately removed.
 
@@ -112,7 +121,7 @@ python3 -m venv "$HOME/.local/share/umbra-cli"
 source "$HOME/.local/share/umbra-cli/bin/activate"
 python -m pip install --only-binary=:all: umbra-cli
 umbra --version
-umbra setup
+umbra setup --check
 ```
 
-Review the preview before choosing `umbra setup --apply`. The stable environment path keeps hooks working after deactivation. Other environments can run local commands but cannot connect hooks. Upgrade in the activated environment with `python -m pip install --upgrade --only-binary=:all: umbra-cli`. Check `umbra doctor --setup` afterward. Before uninstalling, preview `umbra setup --remove`, disconnect with `umbra setup --remove --apply`, then run `python -m pip uninstall umbra-cli`.
+Review the preview before running `umbra setup`. The stable environment path keeps hooks working after deactivation. Other environments can run local commands but cannot connect hooks. Upgrade in the activated environment with `python -m pip install --upgrade --only-binary=:all: umbra-cli`. Check `umbra doctor --setup` afterward. Before uninstalling, preview `umbra setup --remove`, disconnect with `umbra setup --remove --apply`, then run `python -m pip uninstall umbra-cli`.

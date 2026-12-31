@@ -25,6 +25,12 @@ pub(super) fn launch() -> io::Result<i32> {
         return Err(io::Error::other("invalid home"));
     };
 
+    if let ["update", opts @ ..] = words.as_slice() {
+        return Ok(update::run(&home, opts).map(|_| 0).unwrap_or_else(|err| {
+            eprintln!("Update failed. {err}");
+            1
+        }));
+    }
     let store = match value("UMBRA_HOME").or_else(|| value("AGENT_MEMORY_HOME")) {
         Some(path) => {
             let p = PathBuf::from(path);

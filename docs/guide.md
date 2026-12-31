@@ -35,13 +35,13 @@ Read [privacy and removal](privacy.md) first. The installer checks `~/.codex`, `
 **Preview** from the stable installation path. The examples below use a manual installation. With Homebrew, substitute `/opt/homebrew/opt/umbra/bin/umbra` for `~/.local/lib/umbra/umbra-native`. This lists intended changes without writing files.
 
 ```sh
-~/.local/lib/umbra/umbra-native setup
+~/.local/lib/umbra/umbra-native setup --check
 ```
 
-**Apply** only if you want all listed changes. The launcher points to the installed executable. In a terminal, review the current list again. Enter cancels account changes. If you confirm them, the separate managed-mode question controls just the checkout and its linked worktrees. Noninteractive --apply accepts all detected clients. Preview in the same environment first.
+**Apply** only if you want all listed changes. The launcher points to the installed executable. In a terminal, review the current list again. Enter cancels account changes. Choose projects in that same review. Noninteractive --apply accepts all detected clients. Preview in the same environment first.
 
 ```sh
-~/.local/lib/umbra/umbra-native setup --apply
+~/.local/lib/umbra/umbra-native setup
 ~/.local/bin/umbra doctor --setup
 ```
 
@@ -161,7 +161,7 @@ The native CLI uses the system SQLite library. Linked worktrees share a project.
 - In 3.1, `umbra status` distinguishes recent session records from a sample of the latest 128 project events within seven days. Requests and tool signals can come from different turns. An absent signal may have aged out. After a real read, requests alone suggest checking tool hooks. Tools alone suggest starting a thread inside the checkout. A Hermes session can record coordination without a prediction event. Look for an approved alias and an attributed Umbra tool.
 - `umbra status` reports recent activity in the current Git project. Add `--json` for integrations. `umbra doctor` reports the schema and database size. Missing or inaccessible coordination is an error. Activity is a last observation, not proof of a running process.
 - `umbra review NAME` checks tracked symbol candidates including untouched callers, dependency manifests and the scope of the current diff. Inspect source and tests before relying on lexical matches. A changed test file proves no test result. Prefer existing helpers, built-ins and installed libraries before introducing new code. Check risks, reproduce the bug, verify the smallest complete fix, then review the diff for unrelated changes. Adapted from the [Ponytail skill](https://github.com/DietrichGebert/ponytail/blob/main/skills/ponytail/SKILL.md).
-- Run `umbra setup` to preview, then `umbra setup --apply` in a terminal. One review covers all listed client changes and up to eight projects. Enter numbers separated by commas or `all` for managed coordination, including linked worktrees. Use `hooks` when offered for client changes alone. Enter cancels.
+- Run `umbra setup` in a terminal. Use `umbra setup --check` to preview only. One review covers all listed client changes and up to eight projects. Enter numbers separated by commas or `all` for managed coordination, including linked worktrees. Use `hooks` when offered for client changes alone. Enter cancels.
 - Setup offers the current checkout first. Other suggestions require a recent edit or checkpoint and a matching Codex or Antigravity session within seven days. Umbra checks a bounded slice of local history and skips projects with an explicit mode, linked or unsafe paths and projects outside your home. Sessions can expire sooner. Recent project names are omitted when input or output is redirected. If a project is missing, run setup inside its trusted checkout after the first commit.
 - Without a terminal, setup leaves project modes alone unless you explicitly use `umbra setup --managed --apply`. That flag always targets only the current project. Preview with `umbra setup --managed`. Repeating setup preserves managed grants and never reactivates disabled projects.
 - New projects default to advisory. `umbra mode managed` opts this project into managed claims. `umbra mode off` stops coordination events. `umbra mode advisory` restores observation. Mode changes clear test trust and preserve claims and work. To suppress events for one client set `UMBRA_COORD=off` in its environment. History and checkpoints remain separate.

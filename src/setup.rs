@@ -355,6 +355,41 @@ fn disconnect_image(
 use providers::{FormerClient, Targets, Template, previous_client, targets};
 
 // Discovery produces a plan. Only the transaction below can write it.
+pub(crate) fn validate_home(home: &Path) -> Result<()> {
+    if home.canonicalize()? != home
+        || home.metadata()?.uid() != uid()
+        || home.metadata()?.mode() & 0o022 != 0
+        || home
+            .to_str()
+            .is_none_or(|s| s.chars().any(char::is_control))
+    {
+        return Err("Use a private, absolute home directory".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn installation(home: &Path, remove: bool) -> Result<PathBuf> {
+    let exe = std::env::current_exe()?.canonicalize()?;
+    let local = home.join(".local/lib/umbra/umbra-native");
+    let wheel = home.join(".local/share/umbra-cli/bin/umbra");
+    let brew = Path::new("/opt/homebrew/opt/umbra/bin/umbra");
+    let stable = if brew.canonicalize().ok().as_ref() == Some(&exe) {
+        brew
+    } else if exe == wheel && directory(home, wheel.parent().unwrap(), false)? {
+        &wheel
+    } else {
+        if !remove && (exe != local || !directory(home, local.parent().unwrap(), false)?) {
+            return Err("Install the executable in ~/.local/lib/umbra/umbra-native or use the reviewed Homebrew formula or the dedicated PyPI path ~/.local/share/umbra-cli/bin/umbra first.".into());
+        }
+        &local
+    };
+    let meta = exe.metadata()?;
+    if !remove && (meta.uid() != uid() || meta.mode() & 0o122 != 0o100) {
+        return Err("Unsafe executable ownership or permissions".into());
+    }
+    Ok(stable.to_owned())
+}
+
 mod providers {
     use super::*;
     pub(super) enum Template {
@@ -549,24 +584,7 @@ mod providers {
     }
 
     fn launcher(home: &Path, remove: bool) -> Result<Template> {
-        let exe = std::env::current_exe()?.canonicalize()?;
-        let local = home.join(".local/lib/umbra/umbra-native");
-        let wheel = home.join(".local/share/umbra-cli/bin/umbra");
-        let brew = Path::new("/opt/homebrew/opt/umbra/bin/umbra");
-        let stable = if brew.canonicalize().ok().as_ref() == Some(&exe) {
-            brew
-        } else if exe == wheel && directory(home, wheel.parent().unwrap(), false)? {
-            &wheel
-        } else {
-            if !remove && (exe != local || !directory(home, local.parent().unwrap(), false)?) {
-                return Err("Install the executable in ~/.local/lib/umbra/umbra-native or use the reviewed Homebrew formula or the dedicated PyPI path ~/.local/share/umbra-cli/bin/umbra first.".into());
-            }
-            &local
-        };
-        let meta = exe.metadata()?;
-        if !remove && (meta.uid() != uid() || meta.mode() & 0o122 != 0o100) {
-            return Err("Unsafe executable ownership or permissions".into());
-        }
+        let stable = installation(home, remove)?;
         Ok(Template::Text(format!(
             "#!/bin/sh\n# Umbra local launcher\n# Umbra native v1\nexec {} \"$@\"\n",
             quote(stable.to_str().ok_or("Executable path")?)
@@ -834,7 +852,8 @@ fn review(choices: &[Project], account: bool) -> Result<Option<Vec<&Project>>> {
 pub fn run(home: &Path, store: &Path, args: &[&str]) -> Result<i32> {
     let explicit = args.contains(&"--managed");
     let (remove, apply, doctor) = match args {
-        ["setup"] | ["setup", "--managed"] => (false, false, false),
+        ["setup"] => (false, interactive(), false),
+        ["setup", "--check" | "--managed"] => (false, false, false),
         ["setup", "--apply"]
         | ["setup", "--managed", "--apply"]
         | ["setup", "--apply", "--managed"] => (false, true, false),
@@ -843,15 +862,7 @@ pub fn run(home: &Path, store: &Path, args: &[&str]) -> Result<i32> {
         ["doctor", "--setup"] => (false, false, true),
         _ => return Err("See umbra setup --help".into()),
     };
-    if home.canonicalize()? != home
-        || home.metadata()?.uid() != uid()
-        || home.metadata()?.mode() & 0o022 != 0
-        || home
-            .to_str()
-            .is_none_or(|s| s.chars().any(char::is_control))
-    {
-        return Err("Use a private, absolute home directory".into());
-    }
+    validate_home(home)?;
     // Explicit project selection must fail before creating even the lock directory.
     let choices = if remove || doctor {
         vec![]
@@ -1094,7 +1105,7 @@ pub fn run(home: &Path, store: &Path, args: &[&str]) -> Result<i32> {
     if doctor && clients.is_empty() {
         println!("No client configured · launcher check only");
     }
-    let account = !remove && !changes.is_empty() && !clients.is_empty();
+    let account = !remove && (!changes.is_empty() || stale);
     if !choices.is_empty() {
         println!("Optional managed mode · includes linked worktrees
 Enables claim checks and qualified hints under your Predict settings. Switching clears test approvals. No source sharing or test permissions are granted.");
@@ -1108,7 +1119,7 @@ Enables claim checks and qualified hints under your Predict settings. Switching 
         }
         if !explicit && (!apply || !interactive()) {
             println!(
-                "Choose projects in a terminal with umbra setup --apply. Scripts can use --managed --apply for the current project only."
+                "Choose projects in a terminal with umbra setup. Scripts can use --managed --apply for the current project only."
             );
         }
     }
@@ -1116,13 +1127,7 @@ Enables claim checks and qualified hints under your Predict settings. Switching 
         Some(vec![])
     } else if interactive() && !explicit && !choices.is_empty() {
         review(&choices, account)?
-    } else if interactive()
-        && account
-        && !confirm(&format!(
-            "Apply the listed account-wide changes for {}?",
-            clients.join(", ")
-        ))?
-    {
+    } else if interactive() && account && !confirm("Apply the listed account-wide changes?")? {
         None
     } else if explicit {
         Some(choices.iter().collect())
@@ -1202,7 +1207,7 @@ Enables claim checks and qualified hints under your Predict settings. Switching 
             );
         } else {
             println!(
-                "{} · review account-wide changes before running umbra setup --apply.",
+                "{} · run umbra setup in a terminal to review changes.",
                 if installed {
                     "Upgrade or repair"
                 } else {

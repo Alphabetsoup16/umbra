@@ -12,7 +12,7 @@
     "",
     "First session",
     "  umbra map --limit 5         Explore a Git project without connecting an agent",
-    "  umbra setup                 Preview account-wide connections",
+    "  umbra setup                 Review and connect agents",
     "  umbra status                Check for activity after your first agent turn",
     "  umbra predict --summary     Review seven days of measured outcomes",
     "",
@@ -76,6 +76,9 @@
     },
     {
       "command": "status"
+    },
+    {
+      "command": "update"
     },
     {
       "command": "setup"
@@ -634,12 +637,20 @@
         "Always fails open (exits 0) and logs unexpected errors to hook-errors.log."
       ]
     },
+    "update": {
+      "summary": "Upgrade the active installation to the latest stable release",
+      "usage": "umbra update [--check]",
+      "details": [
+        "Use --check to preview without installing. Updates follow the current Homebrew, PyPI or standalone installation. Standalone installs use the checksummed Apple Silicon wheel.",
+        "Client hooks, project choices and approvals are never changed. Review setup and any stale test approvals after upgrading."
+      ]
+    },
     "setup": {
       "summary": "Preview, connect or remove account-wide agent hooks",
-      "usage": "umbra setup [--managed | --remove] [--apply]",
+      "usage": "umbra setup [--check | [--managed | --remove] [--apply]]",
       "details": [
-        "Interactive --apply combines account changes and project selection. Choose listed project numbers or all, type hooks for client changes alone when offered, or press Enter to cancel. Suggestions use recent local Codex and Antigravity activity. --managed targets only the current checkout and its linked worktrees. Switching enables claim checks and clears test approvals. Managed and disabled projects are preserved.",
-        "Preview is read-only. Review every client before using --apply. Run umbra doctor --setup to check installed files, then umbra status in a project to verify activity."
+        "Interactive setup combines account changes and project selection. Choose listed project numbers or all, type hooks for client changes alone when offered, or press Enter to cancel. Suggestions use recent local Codex and Antigravity activity. --managed targets only the current checkout and its linked worktrees. Switching enables claim checks and clears test approvals. Managed and disabled projects are preserved.",
+        "Use --check for a read-only preview. Without a terminal, setup only previews unless given --apply. Run umbra doctor --setup to check installed files, then umbra status in a project to verify activity."
       ]
     }
   }

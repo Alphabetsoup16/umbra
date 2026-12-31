@@ -587,7 +587,7 @@ def main():
         package_test.check(binary, lab)
         if args.install:
             publish(binary, Path.home().resolve())
-            print("Preview with ~/.local/lib/umbra/umbra-native setup")
+            print("Preview with ~/.local/lib/umbra/umbra-native setup --check")
 
 
 if __name__ == "__main__":
