@@ -543,6 +543,21 @@ The script compiles a temporary helper and runs it with networking disabled. All
 
 These examples test specific failure modes. They cannot establish a user's intent, predict real-world precision or enable a recommendation. Keep thresholds fixed during evaluation and use fresh examples after changes.
 
+## Local neural discovery
+
+Eligible Codex and Antigravity source requests also run a frozen 216-byte
+network on the bounded Go, Rust or TypeScript discovery snapshot. It uses
+file names, declarations, early text, body words and prefixes. Offline-only
+features are zeroed. No model server, new index or network access is needed.
+The two highest candidates must pass source verification. Boundary ties
+abstain. These picks never supply a hint or source packet.
+
+In `umbra predict --stats --json`, look for `neural_shadow` under each
+client in `collection` for offers and file counts. Under `turn_usage` each
+client and route counts observable turns and turns with a matching successful
+read before editing. Only unexposed turns with observed reads qualify.
+Overlap measures relevance, not saved calls or tokens.
+
 ## Symbol discovery
 
 The 1.1 experiment starts with one known name. During the ordinary tracked-file scan, the lab build collects definition locations and looks for simple direct calls inside that function. It reads no additional files, starts no service and stores no index. Calls are lexical candidates. A shared name cannot prove the identity of a runtime target.

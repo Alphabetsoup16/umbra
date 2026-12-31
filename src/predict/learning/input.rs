@@ -625,8 +625,17 @@ fn record(
         };
         let shadow = payload["named"] == true;
         used_grant = send || shadow;
+        let mut neural = Vec::new();
         let (prior, plan, candidate, size) =
-            super::context::evaluate(scope, host, prompt, send, shadow, recent);
+            super::context::evaluate(scope, host, prompt, send, shadow, recent, &mut neural);
+        if !neural.is_empty() {
+            e["nn"] = json!(
+                neural
+                    .iter()
+                    .map(|p| id(&project, &[p.as_str()]))
+                    .collect::<Result<Vec<_>>>()?
+            );
+        }
         if let Some(projection) = size {
             e["projection"] = json!(projection.sizes);
             if projection.test_lead
@@ -984,7 +993,7 @@ fn finalize_context(
 ) -> Result<Option<String>> {
     if !crate::predict::context_allowed(db, project)? {
         let fields = event.as_object_mut().ok_or("event")?;
-        for field in ["context_v1", "context_v2", "projection", "proposed"] {
+        for field in ["context_v1", "context_v2", "projection", "proposed", "nn"] {
             fields.remove(field);
         }
         return Ok(None);
@@ -1005,7 +1014,7 @@ fn revocation_before_commit_discards_all_granted_plans() -> Result<()> {
     db.execute("DELETE FROM context_grants", [])?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     for packet in [None, Some(String::from("fixture"))] {
-        let mut e = json!({"origin":"request","context_v1":1,"context_v2":13,"projection":[9,6,1],"proposed":[["hash",9,false]]});
+        let mut e = json!({"origin":"request","context_v1":1,"context_v2":13,"projection":[9,6,1],"nn":["hash"],"proposed":[["hash",9,false]]});
         assert_eq!(finalize_context(&tx, b"p", &mut e, packet)?, None);
         assert_eq!(e, json!({"origin":"request"}));
     }

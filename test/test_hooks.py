@@ -1124,6 +1124,32 @@ class Hooks(unittest.TestCase):
         self.cli("predict","--context-off")
         self.assertIsNone(request(5,prompt))
 
+    def test_neural_probe_without_dependency_chain(self):
+        self.cli("mode","managed")
+        self.cli("predict","--context-on")
+        path=self.cwd/"freight.go"
+        path.write_text("package costs\nconst defaultPrice = 27183\n")
+        self.git("add",".")
+        self.git("-c","user.name=test","-c","user.email=t@example.invalid","commit","-qm","sample")
+        def emit(event,**fields):
+            return self.cli("hook","codex",event,payload=dict(session_id=str(i),cwd=str(self.cwd),**fields))
+        for i in range(3):
+            if i==1:
+                path.write_text(path.read_text()+"// dirty\n")
+            if i==2:
+                self.cli("predict","--context-off")
+            result=emit("UserPromptSubmit",prompt="Inspect freight bill")
+            self.assertNotIn("27183",json.dumps(result))
+            emit("PostToolUse",tool_name="Read",tool_input=dict(file_path=str(path)),
+                 tool_response=dict(success=True))
+            emit("Stop")
+            if i<2:
+                stats=self.cli("predict","--stats")
+                row=stats["turn_usage"]["codex"]["ordinary"]
+                self.assertEqual(row["neural_shadow"],dict(matched_turns=1,observable_turns=1))
+                self.assertNotIn("matched_turns",row)
+                self.assertEqual(stats["collection"]["codex"]["neural_shadow"],dict(offers=1,files=1))
+
     def test_evidence_feedback_is_multi_positive_bounded_and_private(self):
         self.cli("mode","managed")
         self.cli("predict","--context-on")
@@ -1146,6 +1172,7 @@ class Hooks(unittest.TestCase):
         self.assertEqual([row[k] for k in ("closed","observable_turns","matched_turns","matched_files","proposed_files")],
                          [5,3,2,3,6])
         self.assertEqual(row["shadow"],dict(hold=dict(above_cost=0,below_cost=2)))
+        self.assertEqual(row["neural_shadow"],dict(matched_turns=1,observable_turns=3))
         self.assertEqual(row["confirmed_bytes"],24)
         self.assertEqual(row["unknown_volume_turns"],1)
         self.assertEqual(row["missing_receipts"],5)

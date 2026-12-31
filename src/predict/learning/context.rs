@@ -819,6 +819,7 @@ pub(super) fn evaluate(
     send: bool,
     shadow: bool,
     recent: impl FnMut(&str, usize) -> bool,
+    neural: &mut Vec<String>,
 ) -> (u8, u8, Option<String>, Option<Projection>) {
     let verify = (send || shadow) && requests_source(prompt);
     let (prior, mut current) = plan(
@@ -830,7 +831,7 @@ pub(super) fn evaluate(
     if verify
         && matches!(host, "codex" | "antigravity")
         && matches!(current, Plan::Ordinary)
-        && let Some(candidate) = discovery::select(&scope.root, prompt, &scope.head, recent)
+        && let Some(candidate) = discovery::select(&scope.root, prompt, &scope.head, recent, neural)
     {
         current = candidate;
     }

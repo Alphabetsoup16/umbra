@@ -200,35 +200,46 @@ impl Frame<'_> {
                 && crate::predict::context_allowed(db, project)?
                 && st["exposed"] != true
             {
-                let files = arr(&probe["files"]);
-                let matched = files.iter().filter(|f| f[2] == true);
-                let hits = matched.clone().count() as i64;
-                let bytes: i64 = matched.map(|f| n(&f[1])).sum();
-                // Count the largest confirmed read per file. Ranges can overlap.
-                let confirmed: i64 = files.iter().map(|f| n(&f[3])).sum();
-                let unknown = files.iter().any(|f| f[2] == true && n(&f[3]) == 0);
-                let trial = i64::from(probe["trial"] == true);
-                rows.push(("trial", trial, 1));
-                rows.push(("confirmed", confirmed, i64::from(unknown)));
-                if !unknown {
-                    let win = i64::from(confirmed >= EvidencePolicy::cost(n(&probe["bytes"])));
-                    if let Some(band @ 1..=3) = probe["band"].as_u64() {
-                        rows.push((["", "read1", "read2", "read3"][band as usize], win, 1 - win));
-                    }
-                    if let Some(choice @ ("cold" | "hold" | "prepare")) = probe["choice"].as_str() {
-                        let key = match choice {
-                            "prepare" => "read_prepare",
-                            "hold" => "read_hold",
-                            _ => "read_cold",
-                        };
-                        rows.push((key, win, 1 - win));
-                    }
+                if probe["nn"].is_array() {
+                    rows.push(("neural", i64::from(probe["nn_hit"] == true), 1));
                 }
-                rows.extend([
-                    ("overlap", i64::from(hits > 0), 1),
-                    ("files", hits, files.len() as i64),
-                    ("volume", bytes, n(&probe["bytes"])),
-                ]);
+                if probe["files"].is_array() {
+                    let files = arr(&probe["files"]);
+                    let matched = files.iter().filter(|f| f[2] == true);
+                    let hits = matched.clone().count() as i64;
+                    let bytes: i64 = matched.map(|f| n(&f[1])).sum();
+                    // Count the largest confirmed read per file. Ranges can overlap.
+                    let confirmed: i64 = files.iter().map(|f| n(&f[3])).sum();
+                    let unknown = files.iter().any(|f| f[2] == true && n(&f[3]) == 0);
+                    let trial = i64::from(probe["trial"] == true);
+                    rows.push(("trial", trial, 1));
+                    rows.push(("confirmed", confirmed, i64::from(unknown)));
+                    if !unknown {
+                        let win = i64::from(confirmed >= EvidencePolicy::cost(n(&probe["bytes"])));
+                        if let Some(band @ 1..=3) = probe["band"].as_u64() {
+                            rows.push((
+                                ["", "read1", "read2", "read3"][band as usize],
+                                win,
+                                1 - win,
+                            ));
+                        }
+                        if let Some(choice @ ("cold" | "hold" | "prepare")) =
+                            probe["choice"].as_str()
+                        {
+                            let key = match choice {
+                                "prepare" => "read_prepare",
+                                "hold" => "read_hold",
+                                _ => "read_cold",
+                            };
+                            rows.push((key, win, 1 - win));
+                        }
+                    }
+                    rows.extend([
+                        ("overlap", i64::from(hits > 0), 1),
+                        ("files", hits, files.len() as i64),
+                        ("volume", bytes, n(&probe["bytes"])),
+                    ]);
+                }
             }
             buckets(
                 db,
@@ -685,6 +696,9 @@ impl Frame<'_> {
                 v["context_v1"] = route.clone();
                 if let Some(plan) = e.get("context_v2") {
                     v["context_v2"] = plan.clone();
+                    if let Some(picks) = e["nn"].as_array() {
+                        v["nn_count"] = json!(picks.len());
+                    }
                     if let Some(metrics) = e.get("projection") {
                         v["projection"] = metrics.clone();
                     }
@@ -816,6 +830,9 @@ impl Frame<'_> {
                     let choice = self.evidence_policy(s(&data["meter"]), band)?;
                     data["evidence"] = json!({"files":e["proposed"],"bytes":bytes,"band":band,"choice":choice,"trial":EvidencePolicy::trial(choice,band)});
                 }
+                if !exposed && e["nn"].is_array() {
+                    data["evidence"]["nn"] = e["nn"].clone();
+                }
             } else if continuing && st["closed"] != true && st["meter"].is_string() {
                 if !exposed
                     && !restart
@@ -831,6 +848,9 @@ impl Frame<'_> {
                         && e["target"].is_string()
                     {
                         probe["observed"] = json!(true);
+                        if arr(&probe["nn"]).contains(&e["target"]) {
+                            probe["nn_hit"] = json!(true);
+                        }
                         for file in probe["files"].as_array_mut().into_iter().flatten() {
                             if file[0] == e["target"] {
                                 file[2] = json!(true);

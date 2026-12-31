@@ -111,6 +111,9 @@ fn stats(db: &Connection, project: &[u8], at: i64) -> Result<V> {
                         row["matched_turns"] = json!(ok);
                         row["observable_turns"] = json!(no);
                     }
+                    "neural" => {
+                        row["neural_shadow"] = json!({"matched_turns":ok,"observable_turns":no})
+                    }
                     "files" => {
                         row["matched_files"] = json!(ok);
                         row["proposed_files"] = json!(no);
@@ -467,6 +470,10 @@ fn collect(db: &Connection, project: &[u8], at: i64, view: &str) -> Result<(V, V
         };
         inc(c, reason);
         if reason == "eligible" && e["origin"] == "request" {
+            if let Some(k @ 1..=2) = e["nn_count"].as_i64() {
+                inc(&mut c["neural_shadow"], "offers");
+                add(&mut c["neural_shadow"], "files", k);
+            }
             let metric = &e["projection"];
             if let (Some(full @ 1..=32768), Some(bytes @ 1..=1536), Some(outline @ 0..=2)) =
                 (metric[0].as_i64(), metric[1].as_i64(), metric[2].as_i64())

@@ -394,11 +394,132 @@ fn structural(prompt: &str) -> bool {
 #[path = "graded.rs"]
 mod graded;
 
+// Frozen 16-12-1 discovery student. Signed rows include the hidden bias.
+// Ordering only. The output is neither a probability nor permission to send.
+fn neural_score(x: &[f64; 16]) -> f64 {
+    const W: [i8; 216] = [
+        -41, 82, 20, -28, 0, 6, 4, -74, 6, 17, -76, -46, 37, 18, 12, 24, 68, -28, -16, -104, -9,
+        98, -12, -18, 10, 101, -49, -27, -88, 41, -19, -37, -14, -29, -59, -58, -65, 20, -15, -36,
+        -30, 106, -11, 56, 28, 54, -16, -29, 2, -43, -100, 82, -29, -35, 6, -23, -33, -13, -92,
+        -49, -4, -66, -53, 46, 21, -8, -44, 114, 56, 27, -10, -13, 51, 42, 36, 62, 34, -14, -37,
+        -108, 38, -32, -25, 59, -23, 35, 0, 65, 39, -14, -1, -39, -41, -52, 38, 21, 32, 26, 48, 37,
+        -37, 16, -34, -51, -109, -21, -9, -8, 24, 11, 105, -38, -26, -54, -63, -17, -27, -3, -3,
+        -72, 8, -26, -74, 23, -11, -9, -65, 16, 34, 93, 35, 121, -43, -24, -44, 39, -79, -6, -3,
+        -74, -100, 17, -31, 45, -4, 54, 60, 19, 4, 37, 0, -44, -39, 12, -43, -48, -10, -65, 46, 16,
+        33, 30, -65, -66, -3, -116, 62, -4, 48, 33, 69, 72, 127, 23, 2, 0, -20, -18, -101, 79, 48,
+        70, 118, 13, -2, 13, -21, -4, 1, -87, -34, 66, -1, 28, 48, 113, -30, -22, -103, 39, -54,
+        -13, 3, -10, -108, -109, 105, -103, -74, 40, -71, 127, 94, -87, 122, -91,
+    ];
+    W[..204]
+        .as_chunks::<17>()
+        .0
+        .iter()
+        .zip(&W[204..])
+        .map(|(unit, &out)| {
+            let y = x
+                .iter()
+                .zip(unit)
+                .map(|(v, &w)| v * f64::from(w))
+                .sum::<f64>()
+                + f64::from(unit[16]);
+            (y * 0.01666056270530433).tanh() * f64::from(out)
+        })
+        .sum()
+}
+
+#[test]
+fn discovery_checkpoint_matches_reference() {
+    for (x, y) in [
+        ([0.; 16], -244.69193727377748),
+        ([1.; 16], 282.3684002058663),
+        (std::array::from_fn(|i| i as f64 / 16.), 461.71135251004847),
+    ] {
+        assert!((neural_score(&x) - y).abs() < 1e-10);
+    }
+}
+
+// Reuse the bounded snapshot. Mask unavailable offline channels with zero.
+// No graph winner is required. No path order tie-break at the slot boundary.
+fn neural_candidates<'a>(
+    files: &BTreeMap<&'a str, String>,
+    prompt: &str,
+    mut recent: impl FnMut(&str, usize) -> bool,
+) -> Vec<&'a str> {
+    let terms = navigation::words(prompt);
+    let mut rows = Vec::new();
+    let mut peaks = [1.; 16];
+    let prefixes: std::collections::BTreeSet<_> = terms.iter().filter_map(|w| w.get(..5)).collect();
+    for (&path, src) in files {
+        let mut x = [0_f64; 16];
+        x[5] = hits(path, &terms).len() as f64;
+        let words = navigation::words(src);
+        x[8] = words.intersection(&terms).filter(|w| w.len() >= 3).count() as f64;
+        if x[5] + x[8] == 0. {
+            continue;
+        }
+        let names = navigation::Functions::new(path, src)
+            .names()
+            .collect::<Vec<_>>()
+            .join(" ");
+        x[6] = hits(&names, &terms).len() as f64;
+        x[7] = hits(
+            src.split_whitespace()
+                .take(96)
+                .collect::<Vec<_>>()
+                .join(" ")
+                .as_str(),
+            &terms,
+        )
+        .len() as f64;
+        x[9] = prefixes
+            .iter()
+            .filter(|p| words.iter().any(|s| s.starts_with(**p)))
+            .count() as f64;
+        for j in 5..10 {
+            peaks[j] = x[j].max(peaks[j]);
+        }
+        rows.push((path, x));
+    }
+    let mut scores = Vec::new();
+    for (path, mut x) in rows {
+        if recent(path, files[path].len()) {
+            continue;
+        }
+        for j in 5..10 {
+            x[j] /= peaks[j];
+        }
+        scores.push((path, neural_score(&x)));
+    }
+    scores.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
+    let cutoff = scores.get(2).map_or(f64::NEG_INFINITY, |v| v.1);
+    let mut picks: Vec<_> = scores
+        .into_iter()
+        .take_while(|(_, v)| *v > cutoff)
+        .map(|(p, _)| p)
+        .collect();
+    picks.sort_unstable();
+    picks
+}
+
+#[test]
+fn neural_boundary_abstains_and_filters_recent_reads() {
+    let files = BTreeMap::from(
+        ["a.go", "b.go", "c.go"].map(|p| (p, String::from("package costs\nfunc freightBill() {}"))),
+    );
+    assert!(neural_candidates(&files, "Fix freight", |_, _| false).is_empty());
+    assert!(neural_candidates(&files, "Fix absent", |_, _| false).is_empty());
+    assert_eq!(
+        neural_candidates(&files, "Fix freight", |p, _| p == "a.go"),
+        ["b.go", "c.go"]
+    );
+}
+
 pub(super) fn select(
     root: &Path,
     prompt: &str,
     head: &str,
     mut recent: impl FnMut(&str, usize) -> bool,
+    neural: &mut Vec<String>,
 ) -> Option<Plan> {
     if prompt.contains(['/', '\\', '`'])
         || pattern!(r"\w\.\w|(?i)\b(?:only these|credentials?|secrets?|passwords?)\b")
@@ -421,6 +542,12 @@ pub(super) fn select(
         let text = navigation::read_bounded(&dir, path, room.min(16384)).ok()?;
         room -= text.len() as u64;
         files.insert(path, text);
+    }
+    let picks = neural_candidates(&files, prompt, &mut recent);
+    if !picks.is_empty()
+        && verified_files(root, &picks, Some(head), Some(&files)).is_some_and(|body| safe(&body))
+    {
+        neural.extend(picks.into_iter().map(str::to_owned));
     }
     let graph = resolve(&files, prompt)?;
     let chosen = &graph.paths;
