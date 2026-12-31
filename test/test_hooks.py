@@ -2307,6 +2307,45 @@ class Hooks(unittest.TestCase):
         self.cli("hook","codex","PostToolUse",payload=payload)
         self.assertFalse(db.exists())
 
+    def test_shadow_outcomes_are_not_verified_checks(self):
+        import hashlib
+        self.cli("mode","managed")
+        head=subprocess.check_output(["git","rev-parse","HEAD"],cwd=self.cwd,text=True).strip()
+        def hook(cmd,reply,**extra):
+            payload=(dict(cwd=str(self.cwd),session_id="c",tool_name="Bash",
+                          tool_input={"command":cmd},tool_response=reply) if host=="codex"
+                     else dict(workspacePaths=[str(self.cwd)],conversationId="a",
+                               toolCall=dict(name="run_command",args={"CommandLine":cmd}),toolResult=reply))
+            self.assertEqual(self.cli("hook",host,"PostToolUse",payload=dict(payload,**extra)),{})
+        for host in ("codex","antigravity"):
+            hook("pytest PRIVATE_TEST",dict(exit_code=0))
+            hook("go test ./...",dict(exitCode=1))
+            hook("npm test",dict(success=True))
+            hook("cargo test",dict(exitCode=1,exit_code=0))
+            hook("pytest",dict(status="cancelled",exit_code=0))
+            hook("pytest",dict(exit_code=0),agent_id="child")
+            hook("pytest && echo ok",dict(exit_code=0))
+            hook("pytest --help",dict(exit_code=0))
+            stats=self.cli("predict","--stats")
+            self.assertEqual(stats["check_coverage"][host],dict(shell_zero=1,shell_nonzero=1,shell_unknown=2))
+            summary=self.cli("predict","--summary","--json")
+            self.assertEqual(summary["check_coverage"],stats["check_coverage"])
+            text=subprocess.check_output([os.environ["UMBRA_TEST_CLI"],"predict","--summary"],
+                                         cwd=self.cwd,env=self.env,text=True)
+            self.assertIn("shell exits 1 zero, 1 nonzero, 2 unknown (unverified)",text)
+            self.assertNotIn("check",stats["actions"])
+            with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
+                rows=db.execute("select project,scores from episodes where host=?",(host,)).fetchall()
+                self.assertTrue(rows)
+                for project,raw in rows:
+                    tag=hashlib.blake2b(json.dumps(["base-v1",head]).encode(),key=project,digest_size=16).hexdigest()
+                    self.assertEqual(json.loads(raw)["v3"]["base_tag"],tag)
+                    self.assertNotIn(head,raw)
+                    self.assertNotIn("PRIVATE_TEST",raw)
+        self.cli("mode","advisory")
+        hook("pytest PRIVATE_TEST",dict(exitCode=0))
+        self.assertEqual(self.cli("predict","--stats")["check_coverage"][host]["shell_zero"],1)
+
     def test_codex_check_attributed_without_guessing_or_granting(self):
         self.cli("mode","managed")
         self.cli("trust","python")
@@ -2330,7 +2369,9 @@ class Hooks(unittest.TestCase):
         check()
         del self.env["CODEX_THREAD_ID"]
         check()  # No ID and two plausible sessions.
-        self.assertEqual(self.cli("predict","--stats")["actions"]["check"],3)
+        stats=self.cli("predict","--stats")
+        self.assertEqual(stats["actions"]["check"],3)
+        self.assertEqual(stats["check_coverage"]["codex"],dict(runner_recorded=3,runner_unassigned=3))
         with closing(sqlite3.connect(self.home/"predict/state.sqlite")) as db:
             rows=db.execute("select json_extract(scores,'$.v3.sid') from episodes order by rowid").fetchall()
             self.assertEqual(rows,[rows[0],rows[0],rows[2],rows[0],rows[2]])

@@ -153,6 +153,20 @@ fn stats(db: &Connection, project: &[u8], at: i64) -> Result<V> {
                 }
                 continue;
             }
+            if let Some((kind, client @ ("codex" | "antigravity"))) = host.split_once(':') {
+                match kind {
+                    "runner" => {
+                        result["check_coverage"][client]["runner_recorded"] = json!(ok);
+                        result["check_coverage"][client]["runner_unassigned"] = json!(no);
+                        continue;
+                    }
+                    "shell_zero" | "shell_nonzero" | "shell_unknown" => {
+                        result["check_coverage"][client][kind] = json!(ok);
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             if host == "reservation:denied" {
                 result["denied_reservations"] = json!(ok);
                 continue;
@@ -932,6 +946,9 @@ fn summary(out: &V, events: &[V]) -> V {
     let mut result = json!({"version":env!("CARGO_PKG_VERSION"),"mode":"shadow",
         "window_days":out["window_days"],"eligible_events":out["eligible_events"],
         "excluded_events":out["excluded_events"],"by_host":{},"automatic_promotion":false});
+    if let Some(coverage) = out.get("check_coverage") {
+        result["check_coverage"] = coverage.clone();
+    }
     let reused: i64 = HOSTS
         .into_iter()
         .chain(["human"])
@@ -1002,6 +1019,17 @@ pub(crate) fn summary_text(v: &V) -> String {
         v["coordination"]["shared_results"], v["coordination"]["denied_reservations"]
     );
     for host in HOSTS {
+        if let Some(c) = v["check_coverage"].get(host) {
+            let _ = writeln!(
+                text,
+                "{host} · runner reports {} linked, {} unassigned · shell exits {} zero, {} nonzero, {} unknown (unverified)",
+                n(&c["runner_recorded"]),
+                n(&c["runner_unassigned"]),
+                n(&c["shell_zero"]),
+                n(&c["shell_nonzero"]),
+                n(&c["shell_unknown"])
+            );
+        }
         let h = &v["by_host"][host];
         if h.is_null() {
             continue;

@@ -739,6 +739,7 @@ fn record(
         host,
         t,
     };
+    let mut shell_exit = None;
     if matches!(event, "signal" | "PostToolUse") && matches!(host, "codex" | "antigravity") {
         if payload["skip_observation"] == true {
             return Ok(None);
@@ -746,8 +747,26 @@ fn record(
         if payload["shadow_managed"] == false {
             e["limited"] = json!(true);
         }
+        if payload["shadow_managed"] == true && !matches!(session, "" | "unknown-session") {
+            if payload["signal"] == "attempt"
+                && let exit @ ("zero" | "nonzero" | "unknown") = s(&payload["test_exit"])
+            {
+                shell_exit = Some(format!("shell_{exit}:{host}"));
+            }
+            // The study can verify a prior committed base without knowing
+            // the thread's original name, branch or checkout path.
+            if payload["tool_error"] != true
+                && matches!(scope.head.len(), 40 | 64)
+                && scope.head.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                e["base_tag"] = json!(id(&project, &["base-v1", &scope.head])?);
+            }
+        }
         if payload["tool_error"] == true {
             if payload["shadow_managed"] == true && !matches!(session, "" | "unknown-session") {
+                if let Some(key) = shell_exit {
+                    bucket(&db, &project, &key, t, 1, 0)?;
+                }
                 frame.tool_error(&actor)?;
                 db.commit()?;
             }
@@ -899,7 +918,26 @@ fn record(
         frame.trim()?;
     }
     if accepted + rejected > 0 {
-        frame.delivery(accepted, rejected)?;
+        if let Some(key) = shell_exit {
+            buckets(
+                &db,
+                &project,
+                t,
+                [(host, accepted, rejected), (key.as_str(), 1, 0)],
+            )?;
+        } else if event == "check" && matches!(host, "codex" | "antigravity") {
+            buckets(
+                &db,
+                &project,
+                t,
+                [
+                    (host, accepted, rejected),
+                    (&format!("runner:{host}"), accepted, rejected),
+                ],
+            )?;
+        } else {
+            frame.delivery(accepted, rejected)?;
+        }
     }
     db.commit()?;
     // Count successful commits without buffering events or writing another store.

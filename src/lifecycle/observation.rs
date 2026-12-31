@@ -583,6 +583,30 @@ impl Turn<'_> {
                 session: &actor,
                 name: self.event,
             };
+            // Count only process exits from literal test commands. A tool
+            // envelope can report success for a process that merely started.
+            let mut data = json!({});
+            if shadow
+                && !self.multi()
+                && target.as_ref().is_some_and(|t| t.signal == "attempt")
+                && let Some(Some(cmd)) = choice(args, COMMAND)
+                && !cmd.contains([';', '&', '|', '<', '>', '\n', '\r', '`', '$', '#'])
+                && !cmd.split_whitespace().any(|a| {
+                    matches!(
+                        a,
+                        "--help" | "-h" | "--version" | "--collect-only" | "--list"
+                    )
+                })
+            {
+                let mut codes = [p, &p["toolCall"], &p["tool_response"], &p["toolResult"]]
+                    .into_iter()
+                    .flat_map(exit_codes);
+                data["test_exit"] = json!(match codes.next() {
+                    Some(0) if !failed && codes.all(|v| v == 0) => "zero",
+                    Some(n) if n != 0 && codes.all(|v| v == n) => "nonzero",
+                    _ => "unknown",
+                });
+            }
             // Never consume a pending prompt, attach a path or credit an operation on error.
             if failed {
                 if let Some(Target {
@@ -591,16 +615,12 @@ impl Turn<'_> {
                     ..
                 }) = target
                 {
-                    let _ = event.dispatch_in(
-                        repo,
-                        &self.cwd,
-                        json!({"signal":signal,"tool_error":true}),
-                        &[],
-                    );
+                    data["signal"] = json!(signal);
+                    data["tool_error"] = json!(true);
+                    let _ = event.dispatch_in(repo, &self.cwd, data, &[]);
                 }
                 return Ok(true);
             }
-            let mut data = json!({});
             if self
                 .take(
                     &actor,

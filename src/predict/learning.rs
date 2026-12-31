@@ -728,6 +728,13 @@ impl Frame<'_> {
                 "boundary": boundary,
                 "origin": origin_label
             });
+            if blind
+                && origin_label == "tool"
+                && arr(&omit).is_empty()
+                && let Some(tag) = e.get("base_tag")
+            {
+                v["base_tag"] = tag.clone();
+            }
             if origin_label == "tool" && assigned {
                 if e["limited"] == true {
                     v["limited"] = json!(true);

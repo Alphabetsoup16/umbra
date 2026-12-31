@@ -181,7 +181,7 @@ umbra predict --stats
 umbra predict --readiness
 ```
 
-For a seven-day overview, use `umbra predict --summary`. [See what the summary excludes](docs/alpha.md#your-local-report).
+For a seven-day overview, use `umbra predict --summary`. Its [check coverage](docs/predict.md#check-coverage) separates test commands the agent tried from results Umbra verified. [See what the summary excludes](docs/alpha.md#your-local-report).
 
 Run `umbra predict --stats --json` to see [how the forecasts compare](docs/predict.md#adaptive-ranking). Under `adaptive`, compare `selected` with `repeat` and `common` on the same actions. Check `change_hits` to see whether Umbra anticipated a switch in activity. Under `different_file`, compare the shortlist with recently edited files. These scores appear as new outcomes arrive.
 

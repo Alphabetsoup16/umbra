@@ -17,7 +17,7 @@ Umbra Predict uses local events from connected clients to forecast the next acti
 |---|---|
 | `umbra predict` | Recent forecasts and ranked three-step branches for this checkout, branch and revision |
 | `umbra predict --why` | Recent event labels, ranking signals, suppressed actions and validated file references |
-| `umbra predict --summary` | [Seven-day local feedback summary](alpha.md#your-local-report) with only aggregate next-action metrics |
+| `umbra predict --summary` | [Seven-day local feedback summary](alpha.md#your-local-report) with aggregate forecasts and check coverage |
 | `umbra predict --stats` | Seven-day counters, agent trajectories, check outcomes and global disk usage |
 | `umbra predict --readiness` | Per-agent accuracy, coverage, baselines, lead time and unmet review criteria |
 | `umbra predict --replay` | Compare recorded forecasts with the current policy starting cold in memory |
@@ -542,6 +542,30 @@ The script compiles a temporary helper and runs it with networking disabled. All
 - **Negative controls** move the target, remove it and repeat it. Inspect order_changes, false_links_without_target and tie_links. Review any false link even when the script completes successfully.
 
 These examples test specific failure modes. They cannot establish a user's intent, predict real-world precision or enable a recommendation. Keep thresholds fixed during evaluation and use fresh examples after changes.
+
+## Check coverage
+
+If a client ran tests but Umbra shows no checks, run `umbra predict --summary`
+in that project. The optional `check_coverage` section in JSON distinguishes
+two kinds of evidence over the retained week.
+
+- **Runner reports** come from executed Umbra checks. Linked means Umbra
+  recorded the report for a session, even if the result was inconclusive.
+  Unassigned means it could not safely attach it. A reused result does not
+  count as another execution. Use the correct client on an already approved
+  suite, for example `umbra check node --host codex` or
+  `umbra check node --host antigravity`. Without a client the default is human.
+- **Shell exits** count observed hooks for recognized test commands in
+  managed Codex and Antigravity projects. Zero and nonzero refer to the
+  process exit code. Missing or conflicting codes are unknown. Even a zero
+  exit cannot prove that tests ran or covered an edit. Compound commands
+  and cancelled calls can be absent. These counts never grant test trust.
+
+On eligible unexposed tool observations, managed projects also record
+a keyed, project-specific fingerprint of the committed base in local
+Predict history. It records neither the commit ID nor uncommitted changes.
+It supports offline comparisons only. It cannot authorize source sharing,
+replace a test result or establish what a user meant.
 
 ## Repeated work
 
