@@ -57,6 +57,51 @@ fn words(v: &V) -> Vec<&str> {
 fn has(v: &V, k: &str) -> bool {
     arr(v).iter().any(|x| x == k)
 }
+// Compare only unexposed, pre-edit evidence in this turn. The existing
+// recent-read cache owns all file identities. Equal length does not prove
+// identical content, so a match can only be a shadow opportunity.
+fn measure_work(work: &mut V, prior: &V, event: &V, action: &str, now: i64) {
+    let ok = event["tool_ok"] == true;
+    let search = action == "search" && ok;
+    let pending = work["search"] == true;
+    let fresh = arr(prior)
+        .last()
+        .filter(|read| age(now, &read[1], REUSE_SECONDS));
+    if search {
+        work["searches"] = json!(n(&work["searches"]) + 1);
+        if !pending && work["ready"] == true && fresh.is_some() {
+            // Predict reuse once per search run, before the next read is known.
+            work["offers"] = json!(n(&work["offers"]) + 1);
+        }
+        if pending {
+            work["chains"] = json!(n(&work["chains"]) + 1);
+        }
+    }
+    work["search"] = json!(search);
+    if search {
+        return;
+    }
+    let bytes = n(&event["read_bytes"]);
+    let complete = action == "inspect"
+        && ok
+        && event["partial"] != true
+        && event["target"].is_string()
+        && (1..=16_777_216).contains(&bytes);
+    if complete {
+        work["reads"] = json!(n(&work["reads"]) + 1);
+        if work["ready"] == true
+            && fresh.is_some_and(|read| read[0] == event["target"] && n(&read[2]) == bytes)
+        {
+            if pending {
+                work["hits"] = json!(n(&work["hits"]) + 1);
+            }
+            work["repeats"] = json!(n(&work["repeats"]) + 1);
+            work["bytes"] = json!(n(&work["bytes"]) + bytes);
+        }
+    }
+    work["ready"] = json!(complete);
+}
+
 fn age(t: i64, v: &V, max: i64) -> bool {
     v.as_i64().is_some_and(|x| (t - max..=t).contains(&x))
 }
@@ -166,7 +211,8 @@ impl Frame<'_> {
     // Do not advance seen, train on a failed read or create a new episode.
     fn tool_error(&self, actor: &str) -> Result<()> {
         self.db.execute(
-            "UPDATE streams SET body=json_set(body,'$.tool_error',?1)
+            "UPDATE streams SET body=json_set(json_remove(body,'$.evidence.work.ready',
+            '$.evidence.work.search'),'$.tool_error',?1)
             WHERE scope=?2 AND actor=?3 AND host=?4 AND seen BETWEEN ?1-300 AND ?1
             AND json_extract(body,'$.closed')=0 AND coalesce(json_extract(body,'$.exposed'),0)=0
             AND coalesce(json_extract(body,'$.tool_error'),0)<=?1",
@@ -196,18 +242,31 @@ impl Frame<'_> {
                 rows.push(("cost", n(&cost[0]) + n(&cost[2]), n(&cost[1])));
             }
             if let Some(probe) = st.get("evidence")
-                && probe["observed"] == true
-                && crate::predict::context_allowed(db, project)?
                 && st["exposed"] != true
+                && crate::predict::context_allowed(db, project)?
             {
-                if probe["callers"].is_array() {
+                if let Some(work) = probe.get("work")
+                    && (n(&work["reads"]) > 0 || n(&work["searches"]) > 0)
+                {
+                    let repeats = n(&work["repeats"]);
+                    rows.push(("reads", repeats, n(&work["reads"])));
+                    rows.push(("prior_read", n(&work["hits"]), n(&work["offers"])));
+                    rows.push(("searches", n(&work["chains"]), n(&work["searches"])));
+                    if repeats > 0 {
+                        rows.push(("revisit", 1, n(&work["bytes"])));
+                        if measured {
+                            rows.push(("revisit_cost", 1, n(&cost[0]) + n(&cost[2]) - n(&cost[1])));
+                        }
+                    }
+                }
+                if probe["observed"] == true && probe["callers"].is_array() {
                     rows.push(("caller_read", i64::from(probe["direct_read"] == true), 1));
                     rows.push(("other_read", i64::from(probe["other_read"] == true), 1));
                 }
-                if probe["nn"].is_array() {
+                if probe["observed"] == true && probe["nn"].is_array() {
                     rows.push(("neural", i64::from(probe["nn_hit"] == true), 1));
                 }
-                if probe["files"].is_array() {
+                if probe["observed"] == true && probe["files"].is_array() {
                     let files = arr(&probe["files"]);
                     let matched = files.iter().filter(|f| f[2] == true);
                     let hits = matched.clone().count() as i64;
@@ -838,7 +897,8 @@ impl Frame<'_> {
                     let choice = self.evidence_policy(s(&data["meter"]), band)?;
                     data["evidence"] = json!({"files":e["proposed"],"bytes":bytes,"band":band,"choice":choice,"trial":EvidencePolicy::trial(choice,band)});
                 }
-                if !exposed {
+                if !exposed && crate::predict::context_allowed(db, project)? {
+                    data["evidence"]["work"] = json!({});
                     for field in ["nn", "callers"] {
                         if e[field].is_array() {
                             data["evidence"][field] = e[field].clone();
@@ -855,6 +915,11 @@ impl Frame<'_> {
                     if action == "edit" {
                         probe["frozen"] = json!(true);
                     } else if probe["frozen"] != true
+                        && let Some(work) = probe.get_mut("work")
+                    {
+                        measure_work(work, &st["recent_reads"], e, action, t);
+                    }
+                    if probe["frozen"] != true
                         && action == "inspect"
                         && e["tool_ok"] == true
                         && e["target"].is_string()

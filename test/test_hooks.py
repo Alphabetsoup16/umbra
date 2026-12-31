@@ -1078,6 +1078,52 @@ class Hooks(unittest.TestCase):
             self.assertEqual((c["request"],c["named_requests"],c["observation_only"]),(1,1,1))
             self.assertNotIn("source_context",c)
 
+    def test_work_shadow_counts_opportunities_without_claiming_savings(self):
+        self.cli("mode","managed")
+        self.cli("predict","--context-on")
+        ids=iter(range(100))
+        def emit(event,**fields):
+            return self.cli("hook","codex",event,payload=dict(session_id=str(i),cwd=str(self.cwd),**fields))
+        def read(size=12,ok=True,**args):
+            emit("PostToolUse",tool_use_id=str(next(ids)),tool_name="Read",
+                 tool_input=dict(file_path=str(self.cwd/"calc.py"),**args),
+                 tool_response=dict(success=ok,bytes_read=size))
+        def close():
+            emit("Stop",turn_usage=dict(input_tokens=300,cached_input_tokens=90,output_tokens=30))
+        for i in range(7):
+            emit("UserPromptSubmit",prompt="Inspect accounting")
+            read()
+            if i==0:
+                for _ in range(2):
+                    emit("PostToolUse",tool_use_id=str(next(ids)),tool_name="Grep",
+                         tool_input=dict(pattern="double"),tool_response=dict(success=True))
+                read()
+            if i==1:
+                read(offset=1)
+                read()
+            if i==2:
+                read(13)
+            if i==3:
+                read(ok=False)
+                read()
+            if i==4:
+                read()
+                self.cli("predict","--context-off")
+                self.cli("predict","--context-on")
+            if i==5:
+                with storage.store(self.home) as db,db:
+                    db.execute("UPDATE streams SET body=json_set(body,'$.recent_reads[0][1]',seen-121) WHERE json_array_length(body,'$.recent_reads')>0")
+                read()
+            close()
+            close()
+        row=self.cli("predict","--stats")["turn_usage"]["codex"]["ordinary"]
+        work=row["work_shadow"]
+        self.assertEqual((work["repeat_reads"],work["repeat_bytes"],work["repeat_turns"]),(1,12,1))
+        self.assertEqual((work["consecutive_searches"],work["successful_searches"]),(1,2))
+        self.assertEqual((work["reuse_hits"],work["reuse_forecasts"]),(1,1))
+        self.assertEqual((work["repeat_turn_uncached"],work["measured_repeat_turns"]),(240,1))
+        self.assertNotIn("calc.py",json.dumps(work))
+
     def test_usage_only_closed_in_scope_and_measured(self):
         self.cli("mode","managed")
         usage=dict(input_tokens=800,output_tokens=40,cached_input_tokens=300,extra="SECRET_USAGE")

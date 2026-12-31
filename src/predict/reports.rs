@@ -111,6 +111,17 @@ fn stats(db: &Connection, project: &[u8], at: i64) -> Result<V> {
                         row["matched_turns"] = json!(ok);
                         row["observable_turns"] = json!(no);
                     }
+                    "reads" | "searches" | "revisit" | "revisit_cost" | "prior_read" => {
+                        let (a, b) = match metric {
+                            "prior_read" => ("reuse_hits", "reuse_forecasts"),
+                            "reads" => ("repeat_reads", "sized_reads"),
+                            "searches" => ("consecutive_searches", "successful_searches"),
+                            "revisit" => ("repeat_turns", "repeat_bytes"),
+                            _ => ("measured_repeat_turns", "repeat_turn_uncached"),
+                        };
+                        row["work_shadow"][a] = json!(ok);
+                        row["work_shadow"][b] = json!(no);
+                    }
                     "caller_read" | "other_read" => {
                         row["caller_shadow"][metric] = json!(ok);
                         row["caller_shadow"]["observable_turns"] = json!(no);

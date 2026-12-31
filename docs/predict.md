@@ -543,6 +543,24 @@ The script compiles a temporary helper and runs it with networking disabled. All
 
 These examples test specific failure modes. They cannot establish a user's intent, predict real-world precision or enable a recommendation. Keep thresholds fixed during evaluation and use fresh examples after changes.
 
+## Repeated work
+
+In `predict --stats`, look for `work_shadow` under a client's turn usage.
+It appears only for eligible turns with context permission, no delivered
+assistance and at least one measured read or search before the first edit.
+
+- A repeat is a successful, sized, non-partial read of the same file at
+  the same byte count within two minutes, directly or after searches.
+  Consecutive searches may use different queries.
+- At the first successful search after a qualifying read, Umbra forecasts
+  whether the next read will revisit that file. A partial read or failure
+  breaks the chain.
+- `repeat_turn_uncached` covers the entire measured turn. Neither equal
+  lengths nor repeated work prove that a call could safely be skipped.
+
+This comparison uses the existing short-lived read cache. It never returns
+cached source, suppresses a tool or changes a hint.
+
 ## Direct caller discovery
 
 In a managed repository with source context enabled, a question such as
